@@ -1,0 +1,42 @@
+# Infy Ajans Paneli — VPS kurulumu (Hostinger KVM 1, Ubuntu 24.04)
+# Panel + Caddy (otomatik HTTPS sertifikası). Veriler sunucuda /opt/infy-data altında kalır.
+services:
+  panel:
+    build:
+      context: ..
+    restart: unless-stopped
+    env_file: /opt/infy-data/panel.env
+    environment:
+      PORT: "3030"
+      DB_FILE: /data/infy.db
+      NODE_ENV: production
+      TRUST_PROXY: "1"
+    volumes:
+      - /opt/infy-data:/data
+    expose:
+      - "3030"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [panel]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PANEL_DOMAIN: ${PANEL_DOMAIN:-panel.infy.com.tr}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  caddy_data:
+  caddy_config:

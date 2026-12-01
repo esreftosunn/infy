@@ -35,6 +35,14 @@ Canlı alan adınız örneğin `https://panel.infy.com.tr` ise:
 
 ## 3. Hızlı yayınlama seçenekleri
 
+### 0) Hostinger VPS (kullanılan yöntem: panel.infy.com.tr)
+- Sunucu: Hostinger KVM 1 (Ubuntu 24.04, Frankfurt). Kod: `esreftosunn/infy` reposunun `panel/` klasörü; site yayını (`deploy.yml`) bu klasörü FTP'den hariç tutar.
+- Kurulum (root, bir kez): `curl -fsSL https://raw.githubusercontent.com/esreftosunn/infy/main/panel/deploy/kurulum.sh | bash`
+  Docker, güvenlik duvarı (22/80/443), otomatik güvenlik güncellemeleri, Caddy (otomatik HTTPS) ve panel kurulur. Gizli ayarlar `/opt/infy-data/panel.env` (600), veriler `/opt/infy-data` altındadır.
+- DNS (Cloudflare): `panel` A kaydı → sunucu IP'si, **DNS only** (gri bulut). Sertifikayı Caddy alır.
+- Gizli anahtar ekleme: `infy-ayar ANTHROPIC_API_KEY` (değer gizli sorulur, panel yeniden başlar); `infy-ayar --liste` yalnızca adları gösterir.
+- Güncelleme: GitHub'da `panel/` değişince cron 5 dakika içinde yeniden derler (`/var/log/infy-guncelle.log`); elle `infy-guncelle --zorla`.
+
 ### A) Render (En kolay — `render.yaml` hazır)
 1. `infy-panel` klasörünü özel bir GitHub reposuna yükleyin (`.env` ve `.env.local` `.gitignore` ile hariçtir).
 2. Render → **New → Blueprint** seçip repoyu bağlayın (`render.yaml` otomatik algılanır, 1 GB `/data` diski açılır).
