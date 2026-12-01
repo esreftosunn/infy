@@ -37,7 +37,7 @@ Canlı alan adınız örneğin `https://panel.infy.com.tr` ise:
 
 ### A) Render (En kolay — `render.yaml` hazır)
 1. `infy-panel` klasörünü özel bir GitHub reposuna yükleyin (`.env` ve `.env.local` `.gitignore` ile hariçtir).
-2. Render → **New → Blueprint** seçip repoyu bağlayın (`render.yaml` otomatik algılanır, 5 GB `/data` diski açılır).
+2. Render → **New → Blueprint** seçip repoyu bağlayın (`render.yaml` otomatik algılanır, 1 GB `/data` diski açılır).
 3. Render → **Environment** sekmesinden yukarıdaki gizli anahtarları girin.
 
 ### B) Fly.io (`fly.toml` hazır)
