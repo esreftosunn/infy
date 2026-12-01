@@ -1,0 +1,15 @@
+node_modules
+.env
+.env.*
+data
+*.db
+*.db-wal
+*.db-shm
+*.infy
+.DS_Store
+test
+*.log
+.claude
+Claude outputs
+*.command
+.git

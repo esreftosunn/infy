@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Infy — İçerik Onayı</title><link rel="icon" type="image/png" href="/infy-logo.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Figtree:wght@400..700&display=swap"><link rel="stylesheet" href="/styles.css"></head>
+<body><main id="m" style="max-width:800px;margin:auto"></main>
+<script>
+const t = new URLSearchParams(location.search).get('t'); const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const safeUrl = (u) => { const s = String(u ?? '').trim(); return /^https?:/i.test(s) || /^\/(?!\/)/.test(s) ? s : '#'; };
+const ST = { taslak: 'Taslak', ic_kontrol: 'İç kontrol', marka_onayi: 'Onayınızı bekliyor', revize: 'Revize', yayina_hazir: 'Yayına hazır', yayinda: 'Yayında' };
+async function load() {
+  const r = await fetch('/api/client/' + t); const d = await r.json(); if (!r.ok) { m.innerHTML = '<h1>' + esc(d.error) + '</h1>'; return; }
+  m.innerHTML = `<div class="row" style="margin-bottom:12px"><img src="/infy-logo.png" alt="Infy" style="height:34px"><h1 style="margin:0;color:var(--p)">· ${esc(d.brand)}</h1></div><h2>${esc(d.campaign.name)}</h2><p>${esc(d.campaign.brief || '')}</p>` + d.deliverables.map((x) => `<div class="card" style="margin:8px 0"><b>${esc(x.influencer)}</b> · ${esc(x.type)} · sürüm ${+x.version} <span class="pill">${esc(ST[x.status] || x.status)}</span>
+  ${x.file_url ? `<div><a href="${esc(safeUrl(x.file_url))}" target="_blank" rel="noopener">Dosyayı görüntüle (v${x.version})</a></div>` : '<div class="muted">Dosya henüz yüklenmedi</div>'}${x.link ? `<div><a href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener">Yayın linki</a></div>` : ''}
+  ${x.status === 'marka_onayi' ? `<textarea id="c${+x.id}" maxlength="2000" placeholder="Yorumunuz"></textarea><div class="row"><button class="btn p" onclick="dec(${+x.id},${+x.version},'onay')">Onayla</button><button class="btn" onclick="dec(${+x.id},${+x.version},'revize')">Revize iste</button></div>` : ''}
+  ${d.approvals.filter((a) => a.deliverable_id === x.id).map((a) => `<div class="muted">${new Date(a.at).toLocaleString('tr-TR')} · v${a.version} · ${esc(a.decision)} · ${esc(a.comment)}</div>`).join('')}</div>`).join('');
+  const rr = await fetch('/api/client/' + t + '/report'); if (!rr.ok) return; const rep = await rr.json(); if (!rep.totals.contents_with_data) return;
+  const cur = rep.campaign.currency; const T = rep.totals;
+  const mo = (n) => n == null ? '—' : new Intl.NumberFormat('tr-TR', { style: 'currency', currency: cur }).format(n); const nf = (n) => n == null ? '—' : new Intl.NumberFormat('tr-TR').format(n);
+  m.insertAdjacentHTML('beforeend', `<h2>Kampanya sonuçları</h2><div class="kpi"><div>Toplam izlenme<b>${nf(T.views)}</b></div><div>Toplam etkileşim<b>${nf(T.engagement)}</b></div><div>Ort. etkileşim oranı<b>${T.avg_er == null ? '—' : '%' + nf(T.avg_er)}</b></div><div>CPM<b>${mo(T.cpm)}</b></div><div>Etkileşim başı maliyet<b>${mo(T.cpe)}</b></div><div>Veri olan içerik<b>${T.contents_with_data} / ${T.contents}</b></div></div>
+  <table style="margin-top:8px"><tr><th>Üretici</th><th>İçerik</th><th class="n">İzlenme</th><th class="n">Etkileşim</th><th class="n">ER</th></tr>${rep.deliverables.filter((x) => x.has_data).map((x) => `<tr><td>${esc(x.influencer)}</td><td>${esc(x.type_tr)}</td><td class="n">${nf(x.metrics.izlenme)}</td><td class="n">${nf(x.engagement)}</td><td class="n">${x.er == null ? '—' : '%' + nf(x.er)}</td></tr>`).join('')}</table>${rep.notes.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}`);
+}
+async function dec(id, version, decision) { const r = await fetch(`/api/client/${t}/deliverables/${id}/decision`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, decision, comment: document.getElementById('c' + id).value }) }); if (!r.ok) alert((await r.json()).error); load(); }
+load();
+</script></body></html>

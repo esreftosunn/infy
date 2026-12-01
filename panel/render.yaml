@@ -1,0 +1,59 @@
+services:
+  - type: web
+    name: infy-ajans-paneli
+    runtime: docker
+    rootDir: panel
+    region: frankfurt
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: infy-data
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      - key: PORT
+        value: "3030"
+      - key: DB_FILE
+        value: /data/infy.db
+      - key: APP_URL
+        sync: false
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: INITIAL_OWNER_PASSWORD
+        sync: false
+      - key: AI_PROVIDER
+        value: anthropic
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: META_ACCESS_TOKEN
+        sync: false
+      - key: META_IG_USER_ID
+        sync: false
+      - key: CANVA_CLIENT_ID
+        sync: false
+      - key: CANVA_CLIENT_SECRET
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        generateValue: true
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4.1-mini
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+      - key: PARASUT_ENV
+        value: production
+      - key: PARASUT_CLIENT_ID
+        sync: false
+      - key: PARASUT_CLIENT_SECRET
+        sync: false
+      - key: PARASUT_REDIRECT_URI
+        sync: false
+      - key: PARASUT_COMPANY_ID
+        sync: false

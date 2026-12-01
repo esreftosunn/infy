@@ -1,0 +1,75 @@
+# Infy Ajans Paneli — Bulut (Cloud) Kurulum Rehberi
+
+Uygulama tek bir Docker konteyneriyle (Node 22 + yerleşik SQLite + PDF üretimi için Chromium) herhangi bir bulut sağlayıcısında (Render, Railway, Fly.io veya VPS) doğrudan çalışır.
+
+## 1. Kalıcı veri (Önemli)
+Veritabanı (`infy.db`), yüklenen logolar/fotoğraflar (`uploads/`) ve şifreleme anahtarı `DB_FILE` dizininde tutulur.
+Bulutta **mutlaka kalıcı disk (Persistent Volume)** bağlayıp `/data` yoluna mount edin ve `DB_FILE=/data/infy.db` ayarlayın.
+
+## 2. Gerekli ortam değişkenleri (Gizli / Secret olarak girin)
+Canlı alan adınız örneğin `https://panel.infy.com.tr` ise:
+
+| Değişken | Örnek değer | Açıklama |
+|---|---|---|
+| `PORT` | `3030` | Sunucu portu |
+| `NODE_ENV` | `production` | Canlı mod: varsayılan `infy2026` şifresiyle giriş kapanır |
+| `INITIAL_OWNER_PASSWORD` | en az 12 karakter | İlk açılışta sahip hesabının başlangıç şifresi (girişten sonra değiştirmesi istenir). Diğer kullanıcılara sahip, Güvenlik ekranından geçici şifre verir |
+| `TRUST_PROXY` | `1` | Render/Fly gibi bir vekil sunucunun arkasında gerçek ziyaretçi IP’sini kullan (giriş deneme sınırı için) |
+| `SHARE_LINK_DAYS` | `90` | *(isteğe bağlı)* Müşteri onay bağlantılarının geçerlilik süresi |
+| `APP_URL` | `https://panel.infy.com.tr` | Canlı site adresi |
+| `DB_FILE` | `/data/infy.db` | Kalıcı disk üzerindeki SQLite dosyası |
+| `TOKEN_ENCRYPTION_KEY` | `openssl rand -hex 32` | OAuth token şifreleme anahtarı (AES-256-GCM) |
+| `OPENAI_API_KEY` | `sk-proj-...` | OpenAI Responses API anahtarı |
+| `OPENAI_MODEL` | `gpt-4.1-mini` | Infy Asistan modeli |
+| `GOOGLE_CLIENT_ID` | `...apps.googleusercontent.com` | Gmail OAuth istemci kimliği |
+| `GOOGLE_CLIENT_SECRET` | `GOCSPX-...` | Gmail OAuth gizli anahtarı |
+| `GOOGLE_REDIRECT_URI` | `https://panel.infy.com.tr/api/integrations/gmail/callback` | Google Cloud’a da aynen ekleyin |
+| `PARASUT_ENV` | `production` | Test için `staging`, canlı için `production` |
+| `PARASUT_CLIENT_ID` | `...` | Paraşüt OAuth istemci kimliği |
+| `PARASUT_CLIENT_SECRET` | `...` | Paraşüt OAuth gizli anahtarı |
+| `PARASUT_REDIRECT_URI` | `https://panel.infy.com.tr/api/integrations/parasut/callback` | Paraşüt DevHub’a da aynen ekleyin |
+| `PARASUT_COMPANY_ID` | *(isteğe bağlı)* | Birden fazla firma varsa hedef firma ID |
+| `META_ACCESS_TOKEN` | `EAAG...` | Meta Business Manager sistem kullanıcısı belirteci (`ads_read`) |
+| `META_API_VERSION` | `v26.0` | *(isteğe bağlı)* Marketing API sürümü |
+| `BACKUP_KEEP` | `14` | *(isteğe bağlı)* Saklanacak günlük yedek sayısı |
+
+## 3. Hızlı yayınlama seçenekleri
+
+### A) Render (En kolay — `render.yaml` hazır)
+1. `infy-panel` klasörünü özel bir GitHub reposuna yükleyin (`.env` ve `.env.local` `.gitignore` ile hariçtir).
+2. Render → **New → Blueprint** seçip repoyu bağlayın (`render.yaml` otomatik algılanır, 5 GB `/data` diski açılır).
+3. Render → **Environment** sekmesinden yukarıdaki gizli anahtarları girin.
+
+### B) Fly.io (`fly.toml` hazır)
+```bash
+fly launch --no-deploy
+fly volumes create infy_data --region fra --size 3
+fly secrets set APP_URL=https://infy-ajans-paneli.fly.dev TOKEN_ENCRYPTION_KEY=$(openssl rand -hex 32) OPENAI_API_KEY=...
+fly deploy
+```
+
+### C) Kendi sunucun (Docker / VPS)
+```bash
+docker build -t infy-panel .
+docker run -d --name infy-panel --restart unless-stopped \
+  -p 3030:3030 -v infy_data:/data --env-file .env.prod infy-panel
+```
+
+## 4. Bilgisayardaki verileri canlıya taşıma
+1. Bilgisayardaki panelde sahip hesabıyla **Güvenlik → Taşıma → Paketi indir** (`infy-tasima-GG.infy`: tüm kayıtlar + yüklenen görseller).
+2. Canlı panelde `INITIAL_OWNER_PASSWORD` ile gir, şifreni değiştir, **Güvenlik → Taşıma paketini yükle**: dosyayı seç, şifreni yaz.
+3. Canlıdaki tüm kayıtlar paketteki verilerle değişir (önce otomatik yedek alınır). Herkesin oturumu kapanır; bilgisayardaki e-posta ve şifrenle yeniden gir.
+4. Taşınmayanlar: Gmail/Paraşüt/Canva bağlantıları, Claude API anahtarları, iki adımlı doğrulama (başka şifreleme anahtarına bağlı). Canlıda yeniden bağla.
+5. Paket dosyası müşteri ve finans verisi içerir: aktarımdan sonra bilgisayarından ve indirilenlerden sil.
+
+## 5. Ekip kullanıcıları
+Sahip, **Güvenlik → Kullanıcılar** ekranından gerçek e-postayla kullanıcı ekler (geçici şifre bir kez gösterilir, ilk girişte değiştirilir), rolünü değiştirir ya da erişimini kapatır. Rol, e-posta değişince veya erişim kapanınca o kişinin oturumları ve Claude anahtarları iptal olur. En az bir etkin sahip kalmak zorundadır. Demo hesapları (`pm@infy.local` vb.) canlıda kullanılmıyorsa erişimini kapat.
+
+## 6. Canlıya almadan önce güvenlik listesi
+- Canlı modda (`NODE_ENV=production` ya da `APP_URL` https) varsayılan `infy2026` şifresiyle giriş kapalıdır; ilk girişi `INITIAL_OWNER_PASSWORD` ile yapın.
+- Panel kendi sayfası dışından gelen yazma isteklerini reddeder (CSRF), dış görselleri yalnızca herkese açık https adreslerinden çeker (SSRF), yüklenen görsellerin içeriğini doğrular, oturum anahtarlarını veritabanında özet olarak tutar.
+- Varsayılan `infy2026` şifresi ilk girişte zorunlu olarak değiştirilir; ajans sahibi hesabında Güvenlik ekranından iki adımlı doğrulamayı açın.
+- `APP_URL` `https://` ile başlıyorsa oturum çerezi `Secure` olarak gönderilir.
+- Günlük yedekler `/data/backups` altında, veritabanıyla aynı diskte tutulur. Disk arızasına karşı Güvenlik ekranından yedekleri düzenli olarak indirip başka bir yerde saklayın.
+- Sohbette paylaşılan OpenAI, Gmail ve Paraşüt gizli anahtarlarını kendi panellerinden yenileyip yalnızca canlı sunucunun **Environment / Secrets** ekranına girin.
+- İleride PostgreSQL / Supabase’e geçmek isterseniz rol tabanlı RLS şeması `db/supabase_schema.sql` dosyasında hazırdır.
