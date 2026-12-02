@@ -144,19 +144,87 @@ body:has(.login){background:var(--ink)}
 details>summary{cursor:pointer}
 pre{white-space:pre-wrap;font-size:12px;background:#fbf9fb;border:1px solid var(--line);border-radius:10px;padding:10px}
 
+/* ---------- Mobil ---------- */
+.mbar,.tabbar,.nscrim,.nclose{display:none}
+.tw{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:12px;max-width:100%}
+.card .tw{border-radius:0}
+.cards{grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr))}
+.rkgrid{grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr))}
+.ideas{grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))}
+.form{grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr))}
+
 @media(max-width:900px){
-  .layout{grid-template-columns:1fr}
-  nav{position:sticky;top:0;z-index:10;height:auto;flex-direction:row;align-items:center;overflow-x:auto;overflow-y:hidden;padding:8px 10px;gap:2px}
-  nav .logo{padding:0 8px 0 2px}nav .logo img{height:24px}
-  nav .grp,nav .foot{display:none}
-  nav a{white-space:nowrap;padding:6px 10px}
-  nav a.on::before{left:10px;right:10px;top:auto;bottom:0;width:auto;height:2px}
-  main{padding:18px 14px 40px}
-  h1{font-size:23px}
+  :root{--mbar:52px;--tabbar:60px}
+  .layout{grid-template-columns:minmax(0,1fr)}
+  /* Üst çubuk */
+  .mbar{display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:30;background:var(--ink);color:#fff;height:calc(var(--mbar) + env(safe-area-inset-top));padding:env(safe-area-inset-top) 10px 0 max(6px,env(safe-area-inset-left))}
+  .mbar .mmenu{display:grid;place-items:center;width:44px;height:44px;border:0;background:none;color:#fff;border-radius:10px;cursor:pointer}
+  .mbar .mmenu svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  .mbar .mlogo img{height:22px;display:block}
+  .mbar .mtitle{flex:1;min-width:0;text-align:right;font-family:var(--display);font-weight:650;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:8px;color:#f3e9f0}
+  /* Soldan açılan menü */
+  nav.side{position:fixed;top:0;left:0;bottom:0;z-index:50;width:min(300px,86vw);height:100dvh;padding:calc(18px + env(safe-area-inset-top)) 12px calc(14px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));transform:translateX(-105%);transition:transform .22s ease;box-shadow:0 0 40px rgba(0,0,0,.35);overscroll-behavior:contain}
+  body.navopen nav.side{transform:none}
+  nav.side a{padding:11px 12px;font-size:15px}
+  nav.side .grp{font-size:12.5px}
+  nav.side .foot a{padding:6px 0;display:inline-block}
+  .nclose{display:grid;place-items:center;position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;width:40px;height:40px;border:0;border-radius:10px;background:rgba(255,255,255,.08);color:#fff;font-size:24px;line-height:1;cursor:pointer}
+  .nscrim{display:block;position:fixed;inset:0;z-index:45;background:rgba(20,6,16,.5);opacity:0;pointer-events:none;transition:opacity .2s}
+  body.navopen .nscrim{opacity:1;pointer-events:auto}
+  body.navopen{overflow:hidden}
+  /* Alt sekme çubuğu */
+  .tabbar{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;z-index:30;background:#fff;border-top:1px solid var(--line);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);box-shadow:0 -6px 20px rgba(38,16,31,.06)}
+  .tabbar a,.tabbar button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:var(--tabbar);border:0;background:none;font:inherit;font-size:11px;font-weight:600;color:var(--m);text-decoration:none;cursor:pointer;padding:0 2px;-webkit-tap-highlight-color:transparent}
+  .tabbar svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .tabbar .on{color:var(--p)}
+  .tabbar span{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  main{padding:16px max(14px,env(safe-area-inset-right)) calc(var(--tabbar) + env(safe-area-inset-bottom) + 28px) max(14px,env(safe-area-inset-left))}
+  #toast{left:12px;right:12px;bottom:calc(var(--tabbar) + env(safe-area-inset-bottom) + 12px);max-width:none}
+  /* Dokunmatik boyutlar; iOS'ta odaklanınca yakınlaşmasın diye 16px */
+  input,select,textarea{font-size:16px;padding:9px 11px}
+  input[type=checkbox],input[type=radio]{width:20px;height:20px}
+  .btn{min-height:42px;padding:9px 16px;font-size:14.5px}
+  .btn.s{min-height:34px;padding:6px 12px;font-size:13.5px}
+  .btn{white-space:normal;max-width:100%;text-align:center}
+  .row>h1.grow,.row>h2.grow{flex-basis:100%}
+  .board3 .col{min-height:0}
+  .card h3{align-items:flex-start}
+  .tabs a{padding:12px 14px}
+  h1{font-size:23px;margin-bottom:12px}
+  h2{font-size:17px;margin-top:22px}
   .hide-m{display:none}
+  /* Formlar tek sütun; satır içi "grid-column:span 2" dar ekranda taşmasın */
+  .form{grid-template-columns:1fr}
+  .form>*{grid-column:1/-1!important}
+  .row>input,.row>select{flex:1 1 140px;min-width:0}
+  /* Tablolar kendi kutusunda yatay kayar, hücreler aşırı daralmaz */
+  .tw>table,.scroll>table{width:max-content;min-width:100%}
+  .scroll th,.scroll td{max-width:22em}
+  .card h3:has(>.btn){display:block}
+  .card h3>.btn{display:flex;width:fit-content;margin:8px 0 0!important}
+  .tw th,.tw td{max-width:22em}
+  .scroll{max-height:none}
+  th{position:static}
+  .kpi{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .kpi>div{padding:12px 13px}
+  .kpi b{font-size:19px;overflow-wrap:anywhere}
+  .card{padding:14px}
+  .kanban{grid-template-columns:repeat(6,82vw);scroll-snap-type:x mandatory;padding-bottom:6px}
+  .kanban .col{scroll-snap-align:start}
   .board3{grid-template-columns:1fr}
-  .cal>div{min-height:64px}
+  .cal{gap:3px}
+  .cal>b{font-size:11px;padding:0 2px}
+  .cal>div{min-height:58px;padding:3px;border-radius:8px;font-size:10.5px}
+  .cal .pill{font-size:10px;padding:2px 4px}
+  .rk li{gap:8px;font-size:13px}
+  .rk .rkv{min-width:56px}
+  .amsg{max-width:92%}
+  .asklog{max-height:none}
+  .logopick{flex-direction:column;align-items:flex-start}
+  iframe{max-height:70vh}
+  .login{margin:8vh 16px 4vh;padding:26px 20px}
 }
+@media(max-width:900px) and (prefers-reduced-motion:reduce){nav.side,.nscrim{transition:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 /* ---------- Marka logosu ---------- */

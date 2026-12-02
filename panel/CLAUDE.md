@@ -23,6 +23,7 @@ Bu dosya, **Infy Ajans Paneli** projesini Claude veya Claude Code ile geliştirm
 - `db/schema.sqlite.sql` — SQLite şeması (`server.js` açılışta güvenli `ALTER TABLE` migrasyonlarını da çalıştırır).
 - `db/supabase_schema.sql` — Gelecekteki Supabase/PostgreSQL geçişi için RLS’li hedef şema.
 - `public/index.html`, `public/app.js`, `public/styles.css` — Tüm panel arayüzü (Infy logo rengi `#db0175`, açık yüzey `#fde8f3`).
+- **Mobil (≤900px):** `shell()` üst çubuk (`.mbar`, menü düğmesi + sayfa adı), soldan açılan menü (`nav.side`, `A.navOpen/navClose`, Esc ve sayfa değişiminde kapanır) ve alt sekme çubuğu (`.tabbar`: Bugün, Yapılacaklar, Kampanyalar, Teklifler, Menü) üretir. `wrapTables()` + MutationObserver her tabloyu yatay kayan `.tw` kutusuna alır; formlar tek sütun, girişler 16px (iOS yakınlaşması olmasın), dokunma hedefleri ≥42px, `env(safe-area-inset-*)` boşlukları. Ana ekrana eklenebilir: `manifest.webmanifest`, `icon-192/512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`.
 - `public/portal.html` — Token tabanlı müşteri içerik onay ekranı (maliyet ve diğer markalar kapalı).
 - `public/infy-logo.png`, `infy-logo-white.png`, `infy-logo-yellow.png` — Infy marka logoları.
 - `test/acceptance.mjs` — Uçtan uca kabul testleri (sahte Meta Graph API sunucusu dahil).

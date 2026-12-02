@@ -2936,7 +2936,7 @@ const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
 
 // ---------- HTTP ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json; charset=utf-8' };
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const PUB_IP = rateLimiter({ windowMs: 60_000, max: 120 }); // müşteri portalı ve OAuth dönüşleri: IP başına dakikada 120
 const LINK_FIELDS = { photo_url: 'Profil fotoğrafı bağlantısı', file_url: 'Dosya bağlantısı', link: 'Yayın bağlantısı', url: 'Bağlantı' };

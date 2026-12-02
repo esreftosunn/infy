@@ -52,11 +52,42 @@ function shell(active, html) {
     ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
     ['Ayarlar', [['integrations', 'Entegrasyonlar'], ['claude', 'Claude bağlantısı'], ['security', 'Güvenlik'], ...(can('team.view') ? [['audit', 'İşlem geçmişi']] : [])]],
   ];
-  $('#app').innerHTML = `<div class="layout"><nav aria-label="Ana menü"><a class="logo" href="#/today"><img src="/infy-logo-white.png" alt="Infy"></a>${G.map(([g, items]) => `<div class="grp">${g}</div>${items.map(([k, t]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}" ${active === k ? 'aria-current="page"' : ''}>${t}</a>`).join('')}`).join('')}
+  const flat = G.flatMap(([, items]) => items);
+  const title = (flat.find(([k]) => k === active) || [, ''])[1];
+  // Mobil: alt sekme çubuğu (en sık kullanılanlar) + soldan açılan tam menü
+  const tabs = [['today', 'Bugün', 'home'], ['tasks', 'Yapılacaklar', 'check'], ['campaigns', 'Kampanyalar', 'flag'], ['quotes', 'Teklifler', 'doc']];
+  const tabbar = `<div class="tabbar" role="navigation" aria-label="Kısayollar">${tabs.map(([k, t, i]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}" ${active === k ? 'aria-current="page"' : ''}>${ICON[i]}<span>${t}</span></a>`).join('')}<button type="button" onclick="A.navOpen()" aria-label="Tüm menü" aria-controls="sidenav" class="${tabs.some(([k]) => k === active) ? '' : 'on'}">${ICON.menu}<span>Menü</span></button></div>`;
+  const mbar = `<header class="mbar"><button type="button" class="mmenu" onclick="A.navOpen()" aria-label="Menüyü aç" aria-controls="sidenav">${ICON.menu}</button><a class="mlogo" href="#/today"><img src="/infy-logo-white.png" alt="Infy"></a><span class="mtitle">${esc(title)}</span></header>`;
+  $('#app').innerHTML = `${mbar}<div class="layout"><div class="nscrim" onclick="A.navClose()"></div><nav id="sidenav" class="side" aria-label="Ana menü"><button type="button" class="nclose" onclick="A.navClose()" aria-label="Menüyü kapat">×</button><a class="logo" href="#/today"><img src="/infy-logo-white.png" alt="Infy"></a>${G.map(([g, items]) => `<div class="grp">${g}</div>${items.map(([k, t]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}" ${active === k ? 'aria-current="page"' : ''}>${t}</a>`).join('')}`).join('')}
   <div class="foot"><select aria-label="Çalışma alanı" onchange="A.ws(this.value)">${ME.workspaces.map((w) => `<option value="${w.id}" ${w.id === ME.ws.id ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select><div class="who">${esc(ME.user.name)}</div>${ME.user.name.toLocaleLowerCase('tr') !== ME.user.role_tr.toLocaleLowerCase('tr') ? `<div>${esc(ME.user.role_tr)}</div>` : ''}<a href="#" onclick="A.logout();return false">Çıkış yap</a></div></nav>
   <main>${ME.ws.is_demo ? '<div class="warn">Demo çalışma alanındasın. Buradaki örnek veriler gerçek kayıtlardan ayrı tutulur.</div>' : ''}${html}</main></div>`;
+  $('#app').insertAdjacentHTML('beforeend', tabbar);
+  wrapTables($('main'));
+  const tabOn = $('.tabs a.on'); if (tabOn) tabOn.parentElement.scrollLeft = tabOn.offsetLeft - 16;
   window.scrollTo(0, 0);
 }
+const ICON = {
+  home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
+  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="m8 12.5 3 3 5.5-6"/></svg>',
+  flag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 0h11l-2 4 2 4H5"/></svg>',
+  doc: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M8.5 13h7M8.5 17h5"/></svg>',
+  menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+};
+// Geniş tablolar dar ekranda sayfayı taşırmasın: kendi yatay kaydırma kutusuna alınır
+function wrapTables(root) {
+  if (!root) return;
+  for (const t of root.querySelectorAll('table')) {
+    const p = t.parentElement;
+    if (p.classList.contains('scroll') || p.classList.contains('tw')) continue;
+    const w = document.createElement('div'); w.className = 'tw'; p.insertBefore(w, t); w.appendChild(t);
+  }
+}
+new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.tagName === 'TABLE' || n.querySelector?.('table'))) wrapTables(n.tagName === 'TABLE' ? n.parentElement : n); })
+  .observe(document.getElementById('app'), { childList: true, subtree: true });
+A.navOpen = () => { document.body.classList.add('navopen'); $('#sidenav')?.querySelector('a.on, a')?.focus({ preventScroll: true }); };
+A.navClose = () => document.body.classList.remove('navopen');
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('navopen')) A.navClose(); });
+addEventListener('hashchange', () => A.navClose());
 A.ws = async (id) => { await api('/workspace', { body: { ws: id } }); ME = await api('/me'); route(); };
 A.logout = async () => { await api('/logout', { body: {} }); renderLogin(); };
 
