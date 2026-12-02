@@ -1518,7 +1518,7 @@ const APPLY_IP = rateLimiter({ windowMs: 10 * 60_000, max: 8 });
 const APP_KINDS = { brand: 'Marka', influencer: 'Influencer' };
 const appWs = () => +(process.env.PUBLIC_APPLY_WS || one('SELECT id FROM workspaces WHERE COALESCE(is_demo,0)=0 ORDER BY id LIMIT 1')?.id || 1);
 const clip = (v, n = 300) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, n);
-function cleanApplication(kind, b) {
+function cleanApplication(kind, b, { lenient = false } = {}) {
   const email = clip(b.email, 200).toLowerCase();
   const phone = clip(b.phone, 40);
   const a = kind === 'brand'
@@ -1528,7 +1528,7 @@ function cleanApplication(kind, b) {
   if (!a.name) throw new HttpErr(400, 'Ad soyad zorunlu');
   if (kind === 'brand' && !a.brand_name) throw new HttpErr(400, 'Marka adı zorunlu');
   if (!email && !phone) throw new HttpErr(400, 'E-posta ya da telefon gerekli');
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpErr(400, 'Geçerli bir e-posta girin');
+  if (email && !lenient && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpErr(400, 'Geçerli bir e-posta girin'); // eski kayıtlar olduğu gibi aktarılır
   return a;
 }
 function notify(ws, kind, title, body, link, refId) {
@@ -1651,7 +1651,7 @@ R('POST', '/api/applications/import-site', async ({ u, ws }) => {
   try {
     for (const [kind, list] of [['brand', d?.brandSubmissions], ['influencer', d?.influencerSubmissions]]) {
       for (const raw of Array.isArray(list) ? list.slice(0, 5000) : []) {
-        let a; try { a = cleanApplication(kind, raw || {}); } catch { out.skipped++; continue; }
+        let a; try { a = cleanApplication(kind, raw || {}, { lenient: true }); } catch { out.skipped++; continue; }
         const date = Number.isFinite(Date.parse(raw.date)) ? new Date(raw.date).toISOString() : now();
         const key = 'site:' + crypto.createHash('sha256').update([kind, date, a.email, a.phone, a.name].join('|')).digest('hex').slice(0, 32);
         const id = insertApplication(ws, kind, a, { source: 'site-eski', createdAt: date, status: raw.read ? 'incelendi' : 'yeni', key });

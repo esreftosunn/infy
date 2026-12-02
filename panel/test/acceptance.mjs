@@ -1129,7 +1129,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
 // 25. Web sitesi başvuruları → panel: CORS, bot tuzağı, bildirim, markaya/havuza ekleme, eski site kayıtlarını aktarma
 {
   const OLD = { brandSubmissions: [{ date: '2026-11-20T10:00:00.000Z', read: true, contactName: 'Eski Kişi', brandName: 'Eski Marka', position: 'CMO', web: 'eskimarka.com', phone: '0555 111 22 33', email: 'eski@marka.com', goals: 'Lansman' }],
-    influencerSubmissions: [{ date: '2026-11-21T10:00:00.000Z', read: false, name: 'Eski Fenomen', social: 'https://www.tiktok.com/@eskifenomen', followers: '120K', category: 'Yemek', phone: '', email: 'f@x.com' }, { date: 'bozuk', name: '', email: '' }] };
+    influencerSubmissions: [{ date: '2026-11-21T10:00:00.000Z', read: false, name: 'Eski Fenomen', social: 'https://www.tiktok.com/@eskifenomen', followers: '120K', category: 'Yemek', phone: '', email: 'f@x.com' }, { date: 'bozuk', name: '', email: '' }, { date: '2026-11-22T10:00:00.000Z', name: 'Hatalı Posta', social: '@hp', phone: '0555', email: 'hp@gmail' }] };
   const smock = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(OLD)); });
   await new Promise((ok) => smock.listen(3988, ok));
   const AD = '/tmp/infy-apply-test'; fs.rmSync(AD, { recursive: true, force: true }); fs.mkdirSync(AD);
@@ -1163,7 +1163,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const inf = (await c7('/influencers/' + ci.d.id)).d; assert.equal(inf.accounts[0].handle, 'mertyemek'); assert.equal(inf.accounts[0].followers, 45000);
     assert.equal((await c7('/notifications/read', { all: true })).s, 200); assert.equal((await c7('/notifications')).d.unread, 0);
     const imp = await c7('/applications/import-site', {}); assert.equal(imp.s, 200, JSON.stringify(imp.d));
-    assert.equal(imp.d.brand, 1); assert.equal(imp.d.influencer, 1); assert.equal(imp.d.skipped, 1);
+    assert.equal(imp.d.brand, 1); assert.equal(imp.d.influencer, 2, 'e-posta biçimi hatalı eski kayıt da aktarılmalı'); assert.equal(imp.d.skipped, 1);
     const imp2 = await c7('/applications/import-site', {}); assert.equal(imp2.d.brand + imp2.d.influencer, 0, 'ikinci aktarım çift kayıt üretmemeli');
     const old = (await c7('/applications?kind=influencer')).d.rows.find((r) => r.name === 'Eski Fenomen');
     assert.equal(old.status, 'yeni'); assert.equal(old.created_at, '2026-11-21T10:00:00.000Z'); assert.equal(old.source, 'site-eski');
