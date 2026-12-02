@@ -1270,7 +1270,11 @@ async function parasutFetchAll(url, headers, maxPages) {
       tries++; await new Promise((ok) => setTimeout(ok, (Number(r.headers.get('retry-after')) || 10) * 1000));
     }
     d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(`Paraşüt API hatası (${url.split('/').pop().split('?')[0]}: ${r.status}, sayfa ${page})`);
+    if (!r.ok) {
+      const title = String(d?.errors?.[0]?.title || d?.errors?.[0]?.detail || '').slice(0, 200);
+      if (r.status === 403 && /3rd party integration permission/i.test(title)) throw new Error('Paraşüt bu kullanıcıya harici uygulama izni vermiyor: Paraşüt › Ayarlar › Kullanıcılar › kendi kullanıcınız › Düzenle › “Uygulama Entegrasyonları” yetkisini açıp tekrar deneyin.');
+      throw new Error(`Paraşüt API hatası (${url.split('/').pop().split('?')[0]}: ${r.status}, sayfa ${page})${title ? ' — ' + title : ''}`);
+    }
     out.data.push(...(d.data || [])); out.included.push(...(d.included || [])); out.pages = page;
     out.total_pages = Number(d.meta?.total_pages) || (d.data?.length === 25 ? page + 1 : page);
     if (page >= out.total_pages || !(d.data || []).length) break;
