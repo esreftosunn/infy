@@ -1549,7 +1549,7 @@ R('POST', '/api/public/apply/:kind', ({ p, body, ip, req }) => {
   const kind = p.kind;
   if (!APP_KINDS[kind]) throw new HttpErr(404, 'Uç nokta yok');
   if (!APPLY_IP(ip).ok) throw new HttpErr(429, 'Çok fazla başvuru gönderildi; biraz sonra tekrar deneyin');
-  if (clip(body.website || body.hp, 10)) return { ok: true }; // bot tuzağı (formdaki gizli alan doldurulmuşsa sessizce yok say)
+  if (clip(body.website || body.hp, 10)) return { ok: true, success: true }; // bot tuzağı (formdaki gizli alan doldurulmuşsa sessizce yok say)
   const a = cleanApplication(kind, body);
   const ws = appWs();
   const key = 'form:' + crypto.createHash('sha256').update([kind, a.email || a.phone, String(a.brand_name || a.name).toLocaleLowerCase('tr-TR'), today()].join('|')).digest('hex').slice(0, 32);
@@ -1557,7 +1557,7 @@ R('POST', '/api/public/apply/:kind', ({ p, body, ip, req }) => {
   if (id) notify(ws, 'app_' + kind, kind === 'brand' ? `Yeni marka başvurusu: ${a.brand_name}` : `Yeni influencer başvurusu: ${a.name}`,
     kind === 'brand' ? [a.name, a.position].filter(Boolean).join(' · ') : [a.social, a.followers && a.followers + ' takipçi', a.category].filter(Boolean).join(' · '),
     kind === 'brand' ? '#/brands/applications' : '#/influencers/applications', id);
-  return { ok: true };
+  return { ok: true, success: true }; // success: sitedeki mevcut form betiği bu alanı bekliyor
 }, { pub: true, cors: true });
 
 R('GET', '/api/applications', ({ u, ws, query }) => {
