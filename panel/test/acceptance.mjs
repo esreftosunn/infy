@@ -1010,18 +1010,28 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
 }
 // 24. Paraşüt tüm geçmişi çekme: sayfalama, 429'da yeniden deneme, tekrar çalıştırmada çift kayıt yok
 {
-  const PCALLS = [];
+  const PCALLS = [], POSTED = [];
   let first429 = true;
   const pmock = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x'); PCALLS.push(u.pathname + u.search);
     assert.equal(req.headers.authorization, 'Bearer test-access');
     const page = Number(u.searchParams.get('page[number]') || 1), size = Number(u.searchParams.get('page[size]'));
-    assert.equal(size, 25);
+    if (req.method === 'GET') assert.equal(size, 25);
     const send = (code, obj, h = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...h }); res.end(JSON.stringify(obj)); };
     if (u.pathname === '/v4/777/contacts') {
       const total = 60, pages = Math.ceil(total / 25);
       const data = Array.from({ length: Math.max(0, Math.min(25, total - (page - 1) * 25)) }, (_, i) => ({ id: String((page - 1) * 25 + i + 1), type: 'contacts', attributes: { name: `Cari ${(page - 1) * 25 + i + 1}`, email: '', contact_type: 'company' } }));
       return send(200, { data, meta: { total_pages: pages, current_page: page } });
+    }
+    if (u.pathname === '/v4/777/sales_invoices' && req.method === 'POST') {
+      let raw = ''; req.on('data', (c) => (raw += c)); req.on('end', () => {
+        const b = JSON.parse(raw); POSTED.push(b);
+        const det = b.data.relationships.details.data.map((x) => x.attributes);
+        const base = det.reduce((a, x) => a + x.quantity * x.unit_price * (1 - (x.discount_value || 0) / 100), 0);
+        const vat = base * det[0].vat_rate / 100;
+        send(201, { data: { id: 'new' + POSTED.length, type: 'sales_invoices', attributes: { gross_total: String(base), before_taxes_total: String(Math.round(base * 100) / 100), net_total: String(Math.round((base + vat) * 100) / 100), remaining: String(Math.round((base + vat) * 100) / 100), currency: b.data.attributes.currency } } });
+      });
+      return;
     }
     if (u.pathname === '/v4/777/sales_invoices') {
       if (first429 && page === 2) { first429 = false; return send(429, { errors: [{ title: 'Too many' }] }, { 'Retry-After': '1' }); }
@@ -1057,8 +1067,39 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal(data.contacts.length, 60); assert.equal(data.invoices.length, 30); // tekrar çalıştırma çift kayıt üretmez
     assert.ok(data.invoices.some((i) => i.invoice_no === 'INF30' && i.contact_name === 'Cari 1'));
     assert.ok(data.invoices.every((i) => i.net_total === 1000 && i.gross_total === 1200), 'KDV hariç tutar Paraşüt before_taxes_total/gross_total alanından, toplam net_total alanından gelmeli');
+    // Taslak satış faturası: onaylı teklifin satış fiyatları, hizmet bedeli kalemi, indirim yüzdesi; alış/iç not gönderilmez
+    const tdb2 = new DatabaseSync(PD + '/infy.db');
+    const bid = tdb2.prepare("INSERT INTO brands(ws,name,notes) VALUES(1,'Cari 7 Gıda','iç not gizli')").run().lastInsertRowid;
+    const i1 = tdb2.prepare("INSERT INTO influencers(ws,name,notes) VALUES(1,'Ayşe Yemek','iç not')").run().lastInsertRowid;
+    const i2 = tdb2.prepare("INSERT INTO influencers(ws,name) VALUES(1,'Mehmet Lezzet')").run().lastInsertRowid;
+    const qid = tdb2.prepare("INSERT INTO quotes(ws,brand_id,package_name,version,currency,service_fee_pct,discount,vat_pct,internal_notes,status) VALUES(1,?,'Paket A',2,'TRY',10,1100,20,'GİZLİ MARJ NOTU','onaylandı')").run(bid).lastInsertRowid;
+    tdb2.prepare("INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost) VALUES(?,?,'reels',2,3000,1777)").run(qid, i1);
+    tdb2.prepare("INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost) VALUES(?,?,'story',4,1000,555)").run(qid, i2);
+    const cid = tdb2.prepare("INSERT INTO campaigns(ws,brand_id,quote_id,name,currency,status) VALUES(1,?,?,'Kış Kampanyası','TRY','yürütülüyor')").run(bid, qid).lastInsertRowid;
+    tdb2.close();
+    const pv = await c6(`/campaigns/${cid}/parasut/invoice`); assert.equal(pv.s, 200, JSON.stringify(pv.d));
+    assert.equal(pv.d.plan.net, 9900); assert.equal(pv.d.plan.vat, 1980); assert.equal(pv.d.plan.total, 11880); assert.equal(pv.d.plan.items.length, 3);
+    assert.equal(pv.d.suggested_contact, '7', 'marka adına benzeyen cari önerilmeli');
+    assert.ok(!JSON.stringify(pv.d.plan).match(/1777|555|GİZLİ|unit_cost/));
+    const bad = await c6(`/campaigns/${cid}/parasut/invoice`, { contact_external_id: 'yok' }); assert.equal(bad.s, 400);
+    const mk = await c6(`/campaigns/${cid}/parasut/invoice`, { contact_external_id: '7', issue_date: '2026-12-02', due_date: '2026-12-30' }); assert.equal(mk.s, 200, JSON.stringify(mk.d));
+    assert.equal(mk.d.net_total, 9900); assert.equal(mk.d.warning, null);
+    const sent = POSTED.at(-1); const sj = JSON.stringify(sent);
+    assert.ok(!sj.match(/1777|555|GİZLİ|iç not|unit_cost|buy_price/), 'alış/iç not Paraşüt’e gitmemeli');
+    assert.equal(sent.data.attributes.item_type, 'invoice'); assert.equal(sent.data.attributes.currency, 'TRL'); assert.equal(sent.data.attributes.due_date, '2026-12-30');
+    assert.equal(sent.data.relationships.contact.data.id, '7');
+    const dets = sent.data.relationships.details.data.map((x) => x.attributes);
+    assert.deepEqual(dets.map((x) => [x.quantity, x.unit_price, x.vat_rate]), [[2, 3000, 20], [4, 1000, 20], [1, 1000, 20]]);
+    assert.ok(dets.every((x) => x.discount_type === 'percentage' && x.discount_value === 10));
+    assert.match(dets[0].description, /Ayşe Yemek – Reels/); assert.match(dets[2].description, /hizmet bedeli/);
+    const fin = (await c6(`/campaigns/${cid}`)).d.finance;
+    assert.equal(fin.invoiced, 9900, 'faturalanan KDV hariç tutar olmalı');
+    const dup = await c6(`/campaigns/${cid}/parasut/invoice`, { contact_external_id: '7' }); assert.equal(dup.s, 409); assert.equal(dup.d.duplicate, true);
+    assert.equal(POSTED.length, 1, 'onaysız ikinci fatura Paraşüt’e gitmemeli');
+    const again2 = await c6(`/campaigns/${cid}/parasut/invoice`, { contact_external_id: '7', force: true }); assert.equal(again2.s, 200); assert.equal(POSTED.length, 2);
+    assert.equal((await c6(`/campaigns/${cid}/parasut/invoice`)).d.drafts.length, 2);
   } finally { ps.kill(); pmock.close(); }
-  ok('Paraşüt tüm geçmişi çekme: 25’erli sayfalama, 429’da bekleyip yeniden deneme, tekrar çalıştırmada çift kayıt yok');
+  ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok) ve tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay)');
 }
 // 10. Kalıcılık
 srv.kill(); await new Promise((r) => setTimeout(r, 300)); srv = await start();

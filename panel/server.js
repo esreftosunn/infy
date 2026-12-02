@@ -1370,6 +1370,12 @@ R('POST', '/api/parasut/invoices/:externalId/match', ({ u, ws, p, body }) => {
     fxRate = num(body.fx_rate);
     if (!fxRate) throw new HttpErr(400, `Para birimi farklı (${inv.currency}→${camp.currency}): kur zorunlu`);
   }
+  const r = linkParasutInvoice(u, ws, inv, campId, brandId, fxRate);
+  audit(u, ws, 'paraşüt fatura eşleştir', 'finans', r.finance_entry_id, { external_id: inv.external_id, invoice_no: inv.invoice_no, brand_id: brandId, campaign_id: campId, updated: r.updated });
+  return { ok: true, ...r };
+});
+// Paraşüt faturasını kampanyaya bağlar: aynı fatura için tek finans kaydı (KDV hariç tutar = gelir)
+function linkParasutInvoice(u, ws, inv, campId, brandId, fxRate = 1) {
   const amount = inv.net_total ?? inv.gross_total ?? 0;
   const status = inv.remaining != null && inv.remaining <= 0 ? 'gerçekleşti' : 'bekliyor';
   const ts = now();
@@ -1387,8 +1393,98 @@ R('POST', '/api/parasut/invoices/:externalId/match', ({ u, ws, p, body }) => {
   }
   run('UPDATE parasut_invoices SET brand_id=?, campaign_id=?, finance_entry_id=? WHERE ws=? AND external_id=?', brandId, campId, entryId, ws, inv.external_id);
   if (inv.contact_external_id && brandId) run('UPDATE parasut_contacts SET brand_id=? WHERE ws=? AND external_id=?', brandId, ws, inv.contact_external_id);
-  audit(u, ws, 'paraşüt fatura eşleştir', 'finans', entryId, { external_id: inv.external_id, invoice_no: inv.invoice_no, brand_id: brandId, campaign_id: campId, updated: !!existing });
-  return { ok: true, finance_entry_id: entryId, updated: !!existing };
+  return { finance_entry_id: entryId, updated: !!existing };
+}
+
+// ---------- Paraşüt'te taslak satış faturası (resmileştirme Paraşüt'te yapılır) ----------
+// Kalemler onaylı teklif sürümünün SATIŞ fiyatlarından kurulur; alış (unit_cost), marj ve iç notlar asla gönderilmez.
+const PARASUT_CUR = { TRY: 'TRL', TRL: 'TRL', USD: 'USD', EUR: 'EUR', GBP: 'GBP' };
+function campaignInvoicePlan(c) {
+  const q = c.quote_id ? one('SELECT id, version, package_name, currency, service_fee_pct, discount, vat_pct, payment_term FROM quotes WHERE id=?', c.quote_id) : null;
+  if (!q) throw new HttpErr(400, 'Kampanyanın bağlı olduğu onaylı teklif bulunamadı');
+  const lines = all(`SELECT l.qty, l.unit_price, l.item_type, i.name influencer FROM quote_lines l LEFT JOIN influencers i ON i.id=l.influencer_id
+    WHERE l.quote_id=? AND l.qty > 0 AND l.unit_price > 0 ORDER BY l.id`, q.id);
+  if (!lines.length) throw new HttpErr(400, 'Teklifte faturalanacak kalem yok');
+  const t = quoteTotals(q, lines);
+  const vat_rate = Number.isFinite(q.vat_pct) && q.vat_pct >= 0 ? q.vat_pct : 20;
+  const items = lines.map((l) => ({ description: [l.influencer, ITEM_TR[l.item_type] || l.item_type].filter(Boolean).join(' – ').slice(0, 250), quantity: l.qty, unit_price: r2(l.unit_price) }));
+  if (t.fee > 0) items.push({ description: `Ajans hizmet bedeli (%${q.service_fee_pct})`, quantity: 1, unit_price: t.fee });
+  const base = r2(t.subtotal + t.fee);
+  const discount = r2(q.discount || 0);
+  if (discount < 0 || discount >= base) throw new HttpErr(400, 'Teklifteki indirim tutarı geçersiz');
+  const discount_pct = discount ? Math.round(discount / base * 100 * 1e6) / 1e6 : 0;
+  const net = r2(base - discount), vat = r2(net * vat_rate / 100);
+  const currency = c.currency || q.currency || 'TRY';
+  return { quote: { id: q.id, version: q.version, package_name: q.package_name }, currency, parasut_currency: PARASUT_CUR[currency] || null, items, subtotal: base, discount, discount_pct, net, vat_rate, vat, total: r2(net + vat) };
+}
+function parasutInvoiceInfo(ws, c) {
+  const conn = one('SELECT company_id, last_sync_at FROM parasut_connections WHERE ws=?', ws);
+  const contacts = all('SELECT external_id, name, tax_number, brand_id FROM parasut_contacts WHERE ws=? ORDER BY name', ws);
+  const brand = one('SELECT name FROM brands WHERE id=?', c.brand_id);
+  const fold = (s) => String(s || '').toLocaleLowerCase('tr-TR').replace(/[^a-z0-9çğıöşü]+/g, ' ').trim();
+  const bn = fold(brand?.name);
+  const suggested = contacts.find((x) => x.brand_id === c.brand_id) || (bn.length >= 3 ? contacts.find((x) => { const cn = fold(x.name); return cn.includes(bn) || (cn.length >= 5 && bn.includes(cn)); }) : null) || null;
+  const drafts = all(`SELECT d.external_id, d.net_total, d.currency, d.created_at, us.name created_by FROM parasut_invoice_drafts d LEFT JOIN users us ON us.id=d.created_by
+    WHERE d.ws=? AND d.campaign_id=? ORDER BY d.id DESC`, ws, c.id);
+  return { connected: !!conn, company_id: conn?.company_id || null, contacts, suggested_contact: suggested?.external_id || null, drafts };
+}
+R('GET', '/api/campaigns/:id/parasut/invoice', ({ u, ws, p }) => {
+  need(u, 'finance.w');
+  const c = owned('campaigns', p.id, ws);
+  let plan = null, plan_error = null;
+  try { plan = campaignInvoicePlan(c); } catch (e) { if (!(e instanceof HttpErr)) throw e; plan_error = e.message; }
+  return { ...parasutInvoiceInfo(ws, c), plan, plan_error };
+});
+R('POST', '/api/campaigns/:id/parasut/invoice', async ({ u, ws, p, body }) => {
+  need(u, 'finance.w');
+  const c = owned('campaigns', p.id, ws);
+  const plan = campaignInvoicePlan(c);
+  if (!plan.parasut_currency) throw new HttpErr(400, `Paraşüt bu para birimini desteklemiyor: ${plan.currency}`);
+  const contact = one('SELECT * FROM parasut_contacts WHERE ws=? AND external_id=?', ws, String(body.contact_external_id || ''));
+  if (!contact) throw new HttpErr(400, 'Paraşüt carisi seçin (listede yoksa önce Paraşüt’te cariyi açıp “Paraşüt’ten eşitle” deyin)');
+  const isoDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null;
+  const issue_date = isoDate(body.issue_date) || today();
+  const due_date = isoDate(body.due_date);
+  if (due_date && due_date < issue_date) throw new HttpErr(400, 'Vade tarihi fatura tarihinden önce olamaz');
+  const prev = one('SELECT external_id, created_at FROM parasut_invoice_drafts WHERE ws=? AND campaign_id=? ORDER BY id DESC LIMIT 1', ws, c.id);
+  if (prev && !body.force) throw new HttpErr(409, `Bu kampanya için ${new Date(prev.created_at).toLocaleDateString('tr-TR')} tarihinde Paraşüt’te fatura oluşturuldu. Yine de yeni bir fatura açılsın mı?`, { duplicate: true });
+  const description = String(body.description || `${c.name}${plan.quote.package_name ? ' – ' + plan.quote.package_name : ''}`).slice(0, 250);
+  const { access, conn } = await getParasutAccessToken(ws);
+  const cfg = parasutCfg();
+  const payload = { data: { type: 'sales_invoices', attributes: { item_type: 'invoice', description, issue_date, ...(due_date ? { due_date } : {}), currency: plan.parasut_currency },
+    relationships: {
+      contact: { data: { id: contact.external_id, type: 'contacts' } },
+      details: { data: plan.items.map((it) => ({ type: 'sales_invoice_details', attributes: { quantity: it.quantity, unit_price: it.unit_price, vat_rate: plan.vat_rate, description: it.description,
+        ...(plan.discount_pct ? { discount_type: 'percentage', discount_value: plan.discount_pct } : {}) } })) },
+    } } };
+  const r = await fetch(`${cfg.apiBase}/${encodeURIComponent(conn.company_id)}/sales_invoices?include=contact`, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + access, Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d?.data?.id) {
+    const msg = (d?.errors || []).map((e) => [e.title, e.detail].filter(Boolean).join(': ')).join('; ').slice(0, 300);
+    run('UPDATE parasut_connections SET last_error=?, updated_at=? WHERE ws=?', `Fatura oluşturulamadı (${r.status}) ${msg}`, now(), ws);
+    if (r.status === 403 && /3rd party integration permission/i.test(msg)) throw new HttpErr(502, 'Paraşüt bu kullanıcıya harici uygulama izni vermiyor: Paraşüt › Ayarlar › Kullanıcılar › Düzenle › “Uygulama Entegrasyonları” yetkisini açın.');
+    throw new HttpErr(502, `Paraşüt faturayı oluşturmadı (${r.status})${msg ? ': ' + msg : ''}`);
+  }
+  const a = d.data.attributes || {};
+  const ext = String(d.data.id);
+  const pnet = num(a.before_taxes_total) ?? num(a.gross_total) ?? plan.net;
+  const ptotal = num(a.net_total) ?? plan.total;
+  const invoice_no = [a.invoice_series, a.invoice_id].filter(Boolean).join('') || `Taslak #${ext}`;
+  const ts = now();
+  const inv = { external_id: ext, invoice_no, contact_external_id: contact.external_id, contact_name: contact.name, issue_date, due_date, currency: plan.currency, net_total: pnet, gross_total: ptotal, remaining: num(a.remaining) ?? ptotal };
+  db.exec('BEGIN');
+  try {
+    run(`INSERT INTO parasut_invoices(ws,external_id,invoice_no,description,issue_date,due_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name,raw,synced_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(ws,external_id) DO NOTHING`,
+      ws, ext, invoice_no, description, issue_date, due_date, plan.currency, pnet, ptotal, inv.remaining, contact.external_id, contact.name, JSON.stringify(d.data), ts);
+    const link = linkParasutInvoice(u, ws, inv, c.id, c.brand_id, 1);
+    run('INSERT INTO parasut_invoice_drafts(ws,campaign_id,quote_id,external_id,net_total,currency,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)', ws, c.id, plan.quote.id, ext, pnet, plan.currency, u.id, ts);
+    db.exec('COMMIT');
+    audit(u, ws, 'paraşüt taslak fatura', 'finans', link.finance_entry_id, { campaign_id: c.id, quote_id: plan.quote.id, external_id: ext, net: pnet, items: plan.items.length });
+    const warning = Math.abs(pnet - plan.net) > 0.05 ? `Paraşüt’teki KDV hariç tutar (${pnet}) tekliften (${plan.net}) farklı; Paraşüt’te kontrol edin.` : null;
+    return { ok: true, external_id: ext, finance_entry_id: link.finance_entry_id, net_total: pnet, total: ptotal, warning, parasut_url: `https://uygulama.parasut.com/${encodeURIComponent(conn.company_id)}/satislar` };
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
 });
 
 // Gmail OAuth + salt okunur mail zincirleri + görev + yanıt taslakları

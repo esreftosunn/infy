@@ -673,11 +673,12 @@ async function campaign(id, tab = 'deliv') {
     }).join('')}</div>`;
   } else if (tab === 'finance') {
     const f = c.finance;
-    const [metaInfo, payInfo] = f ? await Promise.all([api(`/campaigns/${id}/meta`), can('inf.cost') ? api('/payables?campaign_id=' + id) : null]) : [null, null];
+    const [metaInfo, payInfo, pInv] = f ? await Promise.all([api(`/campaigns/${id}/meta`), can('inf.cost') ? api('/payables?campaign_id=' + id) : null, can('finance.w') ? api(`/campaigns/${id}/parasut/invoice`).catch(() => null) : null]) : [null, null, null];
     body = !f ? '<div class="warn">Finans verilerini görme yetkiniz yok.</div>' : `<div class="kpi"><div>Teklif edilen (KDV hariç)<b>${money(f.offered, f.currency)}</b></div><div>Onaylanan gelir (KDV hariç)<b>${money(f.approved, f.currency)}</b></div><div>Faturalanan<b>${money(f.invoiced, f.currency)}</b></div><div>Tahsil edilen<b>${money(f.collected, f.currency)}</b></div><div>Doğrudan maliyet<b>${money(f.direct_costs, f.currency)}</b></div><div>Beklenen brüt kâr<b>${money(f.gross_profit, f.currency)}</b></div><div>Brüt marj<b>${f.gross_margin == null ? 'Hesaplanamaz' : '%' + f.gross_margin.toLocaleString('tr-TR')}</b></div><div>Fiilî ödenen<b>${money(f.paid_out, f.currency)}</b></div><div>Barter değeri (nakit dışı)<b>${money(f.barter_value, f.currency)}</b></div></div>
     <h2>Maliyet dağılımı</h2><table>${Object.entries(f.cost_breakdown).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${money(v, f.currency)}</td></tr>`).join('')}</table>
     ${can('finance.w') ? `<h2>Finans hareketi ekle</h2><form class="form card" id="fe"><label>Tür<select name="kind"><option value="cost">Doğrudan maliyet</option><option value="invoice">Fatura (markaya)</option><option value="collection">Tahsilat</option><option value="payment">Ödeme (fiilî)</option><option value="refund">İade</option></select></label>
     <label>Kategori<select name="category"><option>Influencer</option><option>Prodüksiyon</option><option>Ulaşım</option><option>Mekân</option><option>Meta reklam</option><option>Diğer</option></select></label><label>Tutar<input name="amount" type="number" step="0.01" required></label><label>Para birimi<select name="currency"><option>TRY</option><option>EUR</option><option>USD</option></select></label><label>Kur (→${f.currency})<input name="fx_rate" type="number" step="0.0001"></label><label>Kur tarihi<input type="date" name="fx_date"></label><label>İşlem tarihi<input type="date" name="date"></label><label>Vade<input type="date" name="due_date"></label><label>Üretici<select name="influencer_id"><option value=""></option>${c.influencers.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`)}</select></label><label><span><input type="checkbox" name="is_barter"> Barter</span></label><label>Not<input name="note"></label><div><button class="btn p">Kaydet</button></div></form>` : ''}
+    ${pInv ? parasutInvoiceCard(c, pInv) : ''}
     ${financeExtras(c, metaInfo, payInfo)}
     <h2>Hareketler</h2><table><tr><th>Tarih</th><th>Tür</th><th>Kategori</th><th class="n">Tutar</th><th>Kur</th><th>Durum</th><th></th></tr>${f.entries.map((e) => `<tr><td>${esc(e.date)}</td><td>${esc(e.kind)}${e.is_barter ? ' <span class="pill">barter</span>' : ''}</td><td>${esc(e.category)}</td><td class="n">${money(e.amount, e.currency)}</td><td>${e.fx_rate !== 1 ? e.fx_rate + ' (' + esc(e.fx_date) + ')' : ''}</td><td>${esc(e.status)}</td><td>${can('finance.w') && e.status !== 'iptal' ? `<button class="btn s" onclick="A.fst(${e.id},'iptal')">İptal</button>${e.status === 'bekliyor' ? `<button class="btn s" onclick="A.fst(${e.id},'gerçekleşti')">Gerçekleşti</button>` : ''}` : ''}</td></tr>`).join('')}</table>`;
   } else if (tab === 'brief') {
@@ -693,6 +694,7 @@ async function campaign(id, tab = 'deliv') {
   on('#nd', (f) => api(`/campaigns/${id}/deliverables`, { body: f }));
   on('#nt', (f) => api(`/campaigns/${id}/tasks`, { body: f }));
   on('#fe', (f) => api('/finance', { body: { ...f, campaign_id: +id, is_barter: !!f.is_barter } }));
+  if ($('#pinv')) $('#pinv').onsubmit = (e) => { e.preventDefault(); A.pinvCreate(+id, e.target); };
   on('#cb', (f) => api('/campaigns/' + id, { method: 'PUT', body: f }));
   on('#cf', (f) => api(`/campaigns/${id}/files`, { body: f }));
   on('#metaf', (f) => api(`/campaigns/${id}/meta`, { method: 'PUT', body: f }).then(() => toast('Meta bağlantısı kaydedildi')));
@@ -1181,6 +1183,41 @@ function docsTab(c, docs) {
 }
 
 // ---------- Kampanya: finans sekmesi ekleri (ödemeler + Meta) ----------
+// Paraşüt'te taslak satış faturası: kalemler onaylı teklifin satış fiyatlarından gelir, resmileştirme Paraşüt'te yapılır
+function parasutInvoiceCard(c, pi) {
+  const head = '<h2>Paraşüt faturası</h2>';
+  if (!pi.connected) return `${head}<div class="card"><span class="muted">Paraşüt bağlı değil.</span> <a class="btn s" href="#/integrations">Paraşüt’ü bağla</a></div>`;
+  const drafts = pi.drafts.length ? `<div style="margin-bottom:8px">${pi.drafts.map((d) => `<div><span class="pill g">Oluşturuldu</span> ${money(d.net_total, d.currency)} (KDV hariç) · ${new Date(d.created_at).toLocaleString('tr-TR')} · ${esc(d.created_by || '')}</div>`).join('')}
+    <a class="btn s" href="https://uygulama.parasut.com/${encodeURIComponent(pi.company_id)}/satislar" target="_blank" rel="noopener">Paraşüt’te aç ve resmileştir</a></div>` : '';
+  if (!pi.plan) return `${head}<div class="card">${drafts}<div class="warn">${esc(pi.plan_error || 'Faturalanacak teklif yok')}</div></div>`;
+  const P = pi.plan, cur = P.currency;
+  const today = new Date().toISOString().slice(0, 10);
+  return `${head}<div class="card">${drafts}
+    <p class="muted">Onaylı teklifin (v${P.quote.version}) satış fiyatlarıyla Paraşüt’te <b>resmileşmemiş</b> bir satış faturası açılır. Kontrol edip e-Fatura / e-Arşiv olarak Paraşüt’te kesersiniz; tevkifat gerekiyorsa orada eklenir. Alış fiyatı ve iç notlar faturaya girmez.</p>
+    <table><tr><th>Kalem</th><th class="n">Adet</th><th class="n">Birim fiyat</th><th class="n">Tutar</th></tr>
+      ${P.items.map((it) => `<tr><td>${esc(it.description)}</td><td class="n">${it.quantity}</td><td class="n">${money(it.unit_price, cur)}</td><td class="n">${money(it.quantity * it.unit_price, cur)}</td></tr>`).join('')}
+      ${P.discount ? `<tr><td colspan="3">İndirim (kalemlere %${P.discount_pct} olarak dağıtılır)</td><td class="n">−${money(P.discount, cur)}</td></tr>` : ''}
+      <tr><td colspan="3"><b>KDV hariç</b></td><td class="n"><b>${money(P.net, cur)}</b></td></tr>
+      <tr><td colspan="3">KDV %${P.vat_rate}</td><td class="n">${money(P.vat, cur)}</td></tr>
+      <tr><td colspan="3"><b>Genel toplam</b></td><td class="n"><b>${money(P.total, cur)}</b></td></tr></table>
+    ${!P.parasut_currency ? `<div class="warn">Paraşüt ${esc(cur)} para birimini desteklemiyor.</div>` : `<form class="form" id="pinv" style="margin-top:8px">
+      <label style="grid-column:span 2">Paraşüt carisi<select name="contact_external_id" required><option value="">Seçin…</option>${pi.contacts.map((x) => `<option value="${esc(x.external_id)}" ${x.external_id === pi.suggested_contact ? 'selected' : ''}>${esc(x.name)}${x.tax_number ? ' · ' + esc(x.tax_number) : ''}</option>`).join('')}</select></label>
+      <label>Fatura tarihi<input type="date" name="issue_date" value="${today}" required></label>
+      <label>Vade<input type="date" name="due_date"></label>
+      <label style="grid-column:span 2">Açıklama<input name="description" maxlength="250" value="${esc(c.name + (P.quote.package_name ? ' – ' + P.quote.package_name : ''))}"></label>
+      <div style="grid-column:span 2"><button class="btn p">Paraşüt’te taslak fatura oluştur</button> <span class="muted">Cari listede yoksa önce Paraşüt’te açıp Finans › “Paraşüt’ten eşitle” deyin.</span></div></form>`}</div>`;
+}
+A.pinvCreate = async (cid, form, force = false) => {
+  const btn = form.querySelector('button'); btn.disabled = true; btn.textContent = 'Oluşturuluyor…';
+  try {
+    const r = await fetch(`/api/campaigns/${cid}/parasut/invoice`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...formData(form), force }) });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 409 && d.duplicate) { if (confirm(d.error)) return A.pinvCreate(cid, form, true); return; }
+    if (!r.ok) { toast(d.error || 'Hata'); return; }
+    toast(`Paraşüt’te taslak fatura oluşturuldu (KDV hariç ${money(d.net_total)}). Paraşüt › Satışlar’dan resmileştirebilirsiniz.${d.warning ? ' ' + d.warning : ''}`, 9000);
+    route();
+  } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Paraşüt’te taslak fatura oluştur'; } }
+};
 function financeExtras(c, meta, pay) {
   const m = meta?.link; const lm = m?.last_metrics;
   return `${pay ? `<h2>Influencer ödemeleri</h2><div class="row">${can('finance.w') ? `<button class="btn p" onclick="A.payGen(${c.id})">Tekliften ödenecekleri oluştur</button>` : ''}<a class="btn" href="#/payables">Tüm ödemeler</a></div>${payablesTable(pay.rows, { showCampaign: false })}` : ''}
