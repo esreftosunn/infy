@@ -106,7 +106,7 @@ function archiveCountdown(completedAt) {
   return left <= 0 ? 'Arşivlenmek üzere' : `${left} gün sonra arşivlenir`;
 }
 let EDIT_TASK_ID = null;
-function renderTaskBoard(todo, inProgress, done, archived = [], opts = {}) {
+function renderTaskBoard(todo, inProgress, done, archived = null, opts = {}) {
   const todayStr = new Date().toISOString().slice(0, 10);
   const cols = [['yapilacak', 'Yapılacak', todo], ['yapiliyor', 'Yapılıyor', inProgress], ['yapildi', 'Yapıldı', done]];
   const card = (t, st) => {
@@ -119,8 +119,8 @@ function renderTaskBoard(todo, inProgress, done, archived = [], opts = {}) {
         <div class="row" style="margin:0"><button class="btn p s">Kaydet</button><button type="button" class="btn s" onclick="A.taskEdit(null)">Vazgeç</button></div>
       </form>`;
     }
-    return `<div class="card">
-    <div style="font-weight:600;display:flex;align-items:center;gap:6px"><span class="grow">${t.campaign_id && !opts.hideCampaign ? `<a href="#/campaign/${t.campaign_id}/tasks">${esc(t.title)}</a>` : esc(t.title)}</span>${subs.length ? `<span class="pill ${subDone === subs.length ? 'g' : ''}">${subDone}/${subs.length}</span>` : ''}</div>
+    return `<div class="card tcard" data-id="${t.id}">
+    <div style="font-weight:600;display:flex;align-items:center;gap:6px">${can('task.w') ? `<button type="button" class="dh" aria-label="Sürükleyerek taşı: ${esc(t.title)}" title="Sürükleyerek taşı (klavyede ok tuşları)"><svg viewBox="0 0 12 18" aria-hidden="true"><circle cx="3" cy="3" r="1.6"/><circle cx="9" cy="3" r="1.6"/><circle cx="3" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="9" cy="15" r="1.6"/></svg></button>` : ''}<span class="grow">${t.campaign_id && !opts.hideCampaign ? `<a href="#/campaign/${t.campaign_id}/tasks">${esc(t.title)}</a>` : esc(t.title)}</span>${subs.length ? `<span class="pill ${subDone === subs.length ? 'g' : ''}">${subDone}/${subs.length}</span>` : ''}</div>
     <div class="muted" style="margin:4px 0">
       ${t.campaign && !opts.hideCampaign ? `<span class="pill">${esc(t.campaign)}</span> ` : ''}${t.deliverable_id ? `<span class="pill">içerik #${t.deliverable_id}</span> ` : ''}
       ${t.due_date ? `<span class="${st !== 'yapildi' && t.due_date < todayStr ? 'pill r' : ''}" style="white-space:nowrap">${esc(t.due_date)}</span>` : ''}
@@ -133,13 +133,83 @@ function renderTaskBoard(todo, inProgress, done, archived = [], opts = {}) {
     ${can('task.w') ? `<div class="row" style="margin:4px 0 0"><select onchange="A.taskStatus(${t.id},this.value)" style="padding:3px 6px;font-size:12px">${Object.entries(TSTAT_TR).map(([k, v]) => `<option value="${k}" ${k === st ? 'selected' : ''}>${v}</option>`).join('')}</select><span class="grow"></span><button type="button" class="btn s" onclick="A.taskEdit(${t.id})">Düzenle</button><button type="button" class="btn s" onclick="A.taskDel(${t.id})">Sil</button></div>` : ''}
   </div>`;
   };
-  const archHtml = archived.length ? `<details style="margin-top:12px"><summary class="muted">Otomatik arşivlenenler (${archived.length}) — Yapıldı bölümünde 7 günü dolan maddeler</summary>
-    <table style="margin-top:6px"><tr><th>Görev</th><th>Tamamlandı</th><th>Arşivlendi</th><th></th></tr>
-    ${archived.map((t) => `<tr><td>${esc(t.title)}${t.campaign && !opts.hideCampaign ? ` <span class="pill">${esc(t.campaign)}</span>` : ''}</td><td>${t.completed_at ? new Date(t.completed_at).toLocaleDateString('tr-TR') : ''}</td><td>${t.archived_at ? new Date(t.archived_at).toLocaleDateString('tr-TR') : ''}</td><td>${can('task.w') ? `<button class="btn s" onclick="A.taskRestore(${t.id})">Geri al</button> <button class="btn s" onclick="A.taskDel(${t.id})">Sil</button>` : ''}</td></tr>`).join('')}
-    </table></details>` : '';
-  return `<div class="board3">${cols.map(([k, title, items]) => `<div class="col"><h3>${title} <span class="pill ${k === 'yapildi' ? 'g' : k === 'yapiliyor' ? 'w' : ''}">${items.length}</span></h3>${items.length ? items.map((t) => card(t, k)).join('') : '<div class="muted">Madde yok</div>'}</div>`).join('')}</div>
-  <div class="muted">Yapıldı bölümüne alınan maddeler 7 gün sonra otomatik olarak arşivlenir.</div>${archHtml}`;
+  const archOpen = sessionStorage.taskArch === '1';
+  const archHtml = Array.isArray(archived) ? `<div id="tarch" class="tarch" ${archOpen ? '' : 'hidden'}><h3>Arşiv <span class="pill">${archived.length}</span></h3>
+    ${archived.length ? `<table><tr><th>Görev</th><th>Tamamlandı</th><th>Arşivlendi</th><th></th></tr>
+    ${archived.map((t) => `<tr><td>${esc(t.title)}${t.campaign && !opts.hideCampaign ? ` <span class="pill">${esc(t.campaign)}</span>` : ''}</td><td>${t.completed_at ? new Date(t.completed_at).toLocaleDateString('tr-TR') : ''}</td><td>${t.archived_at ? new Date(t.archived_at).toLocaleDateString('tr-TR') : ''}</td><td>${can('task.w') ? `<button class="btn s" onclick="A.taskRestore(${t.id})">Geri al</button> <button class="btn s" onclick="A.taskDel(${t.id})">Sil</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="muted">Arşivde madde yok. Yapıldı bölümünde 7 günü dolan maddeler buraya taşınır.</div>'}</div>` : '';
+  return `<div class="board3" data-dnd="1">${cols.map(([k, title, items]) => `<div class="col" data-status="${k}"><h3>${title} <span class="pill ${k === 'yapildi' ? 'g' : k === 'yapiliyor' ? 'w' : ''}">${items.length}</span></h3>${items.length ? items.map((t) => card(t, k)).join('') : '<div class="muted empty">Madde yok</div>'}</div>`).join('')}</div>
+  <div class="row"><span class="muted grow">Yapıldı bölümüne alınan maddeler 7 gün sonra otomatik olarak arşivlenir.${can('task.w') ? ' Sırayı ve bölümü değiştirmek için maddeyi ⠿ tutamacından sürükleyin.' : ''}</span>${Array.isArray(archived) ? `<button type="button" class="btn s" onclick="A.archToggle(this)" aria-expanded="${archOpen}" aria-controls="tarch">${archOpen ? 'Arşivi kapat' : `Arşiv (${archived.length})`}</button>` : ''}</div>${archHtml}`;
 }
+A.archToggle = (btn) => {
+  const box = $('#tarch'); if (!box) return;
+  const open = box.hidden; box.hidden = !open; sessionStorage.taskArch = open ? '1' : '0';
+  btn.setAttribute('aria-expanded', String(open)); btn.textContent = open ? 'Arşivi kapat' : `Arşiv (${box.querySelectorAll('tr').length ? box.querySelectorAll('tr').length - 1 : 0})`;
+  if (open) box.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
+};
+
+// ---------- Yapılacaklar: sürükle-bırak (fare + dokunmatik, Pointer Events) ----------
+let TDRAG = null;
+const taskCol = (el) => el?.closest?.('.board3[data-dnd] .col');
+async function saveTaskOrder(col, movedFrom) {
+  const status = col.dataset.status;
+  const ids = [...col.querySelectorAll(':scope > .tcard')].map((c) => +c.dataset.id);
+  col.querySelector(':scope > .empty')?.remove();
+  try {
+    await api('/tasks/reorder', { body: { status, ids } });
+    if (movedFrom !== status) { toast(status === 'yapildi' ? 'Yapıldı — 7 gün sonra otomatik arşivlenecek' : `${TSTAT_TR[status]} bölümüne taşındı`); route(); }
+  } catch { route(); }
+}
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest?.('.board3[data-dnd] .dh');
+  if (!h || e.button !== 0) return;
+  e.preventDefault();
+  const card = h.closest('.tcard'); const r = card.getBoundingClientRect();
+  const ph = document.createElement('div'); ph.className = 'tph'; ph.style.height = r.height + 'px';
+  card.after(ph);
+  card.classList.add('dragging');
+  Object.assign(card.style, { width: r.width + 'px', left: r.left + 'px', top: r.top + 'px' });
+  TDRAG = { card, ph, dx: e.clientX - r.left, dy: e.clientY - r.top, from: taskCol(ph).dataset.status, h, pid: e.pointerId };
+  try { h.setPointerCapture(e.pointerId); } catch { /* bazı tarayıcılar */ }
+});
+document.addEventListener('pointermove', (e) => {
+  if (!TDRAG || e.pointerId !== TDRAG.pid) return;
+  const { card, ph } = TDRAG;
+  card.style.left = e.clientX - TDRAG.dx + 'px'; card.style.top = e.clientY - TDRAG.dy + 'px';
+  const col = taskCol(document.elementFromPoint(e.clientX, e.clientY));
+  if (col) {
+    const cards = [...col.querySelectorAll(':scope > .tcard:not(.dragging)')];
+    const before = cards.find((c) => { const b = c.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+    if (before) { if (ph.nextElementSibling !== before) col.insertBefore(ph, before); }
+    else if (ph.parentElement !== col || ph !== col.lastElementChild) col.appendChild(ph);
+  }
+  // Kenara gelince sayfayı (mobilde) ve yatay panoyu kaydır
+  const edge = 70;
+  if (e.clientY < edge) scrollBy(0, -12); else if (e.clientY > innerHeight - edge - 60) scrollBy(0, 12);
+});
+const endTaskDrag = (e) => {
+  if (!TDRAG || e.pointerId !== TDRAG.pid) return;
+  const { card, ph, from } = TDRAG; TDRAG = null;
+  card.classList.remove('dragging'); card.removeAttribute('style');
+  ph.replaceWith(card);
+  if (e.type === 'pointercancel') return route();
+  saveTaskOrder(taskCol(card), from);
+};
+document.addEventListener('pointerup', endTaskDrag);
+document.addEventListener('pointercancel', endTaskDrag);
+// Klavye: ↑/↓ bölüm içinde, ←/→ komşu bölüme taşır
+document.addEventListener('keydown', (e) => {
+  const h = e.target.closest?.('.board3[data-dnd] .dh');
+  if (!h || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+  e.preventDefault();
+  const card = h.closest('.tcard'); const col = taskCol(card); const from = col.dataset.status;
+  if (e.key === 'ArrowUp') { const p = card.previousElementSibling; if (p?.classList.contains('tcard')) p.before(card); else return; }
+  else if (e.key === 'ArrowDown') { const n = card.nextElementSibling; if (n?.classList.contains('tcard')) n.after(card); else return; }
+  else {
+    const cols = [...col.parentElement.children]; const target = cols[cols.indexOf(col) + (e.key === 'ArrowLeft' ? -1 : 1)];
+    if (!target) return; const first = target.querySelector(':scope > .tcard'); if (first) first.before(card); else target.appendChild(card);
+  }
+  h.focus(); saveTaskOrder(taskCol(card), from);
+});
 
 // ---------- Yapılacaklar ----------
 async function tasksPage() {

@@ -117,6 +117,14 @@ main>.warn:first-child{margin-top:-8px;margin-bottom:18px;font-size:13px}
 .board3 .col{background:#efebf0;border-radius:16px;padding:12px;min-height:170px;display:flex;flex-direction:column;gap:10px}
 .board3 .col>h3{margin:2px 4px 2px;font-size:15px;display:flex;align-items:center;justify-content:space-between}
 .board3 .card{padding:12px 14px;border-radius:12px}
+.dh{flex:none;display:grid;place-items:center;width:26px;height:30px;margin:-4px 0 -4px -6px;border:0;border-radius:7px;background:none;color:#a397a6;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}
+.dh svg{width:10px;height:15px;fill:currentColor}
+.dh:hover,.dh:focus-visible{background:#f3edf3;color:var(--ink)}
+.tcard.dragging{position:fixed;z-index:60;margin:0;pointer-events:none;box-shadow:0 18px 40px rgba(38,16,31,.22);transform:rotate(1.2deg);cursor:grabbing}
+.tph{border:2px dashed #d9b3c9;border-radius:12px;background:rgba(216,0,111,.04)}
+body:has(.tcard.dragging){cursor:grabbing;-webkit-user-select:none;user-select:none}
+.tarch{margin-top:6px}
+.tarch h3{margin:4px 0 8px;font-size:15px}
 .sublist{margin:8px 0;padding-top:8px;border-top:1px dashed var(--line);display:flex;flex-direction:column;gap:5px}
 .subitem{display:flex;align-items:center;gap:6px;font-size:12.5px}.subitem.done span{text-decoration:line-through;color:var(--m)}
 .subform{display:flex;gap:4px;margin-top:6px}.subform input{flex:1;padding:4px 8px;font-size:12.5px;min-width:0}
@@ -155,6 +163,7 @@ pre{white-space:pre-wrap;font-size:12px;background:#fbf9fb;border:1px solid var(
 
 @media(max-width:900px){
   :root{--mbar:52px;--tabbar:60px}
+  .dh{width:34px;height:36px}
   .layout{grid-template-columns:minmax(0,1fr)}
   /* Üst çubuk */
   .mbar{display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:30;background:var(--ink);color:#fff;height:calc(var(--mbar) + env(safe-area-inset-top));padding:env(safe-area-inset-top) 10px 0 max(6px,env(safe-area-inset-left))}

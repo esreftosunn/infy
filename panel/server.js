@@ -41,6 +41,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!tcols.has('status')) db.exec("ALTER TABLE tasks ADD COLUMN status TEXT DEFAULT 'yapilacak'");
   if (!tcols.has('completed_at')) db.exec('ALTER TABLE tasks ADD COLUMN completed_at TEXT');
   if (!tcols.has('archived_at')) db.exec('ALTER TABLE tasks ADD COLUMN archived_at TEXT');
+  if (!tcols.has('position')) db.exec('ALTER TABLE tasks ADD COLUMN position REAL'); // sürükle-bırak sırası (boşsa en üstte, tarihe göre)
   db.exec("UPDATE tasks SET status = CASE WHEN done=1 THEN 'yapildi' ELSE 'yapilacak' END WHERE status IS NULL OR status=''");
   db.exec("UPDATE tasks SET completed_at = COALESCE(completed_at, created_at) WHERE status='yapildi' AND completed_at IS NULL");
   const ocols = cols('oauth_states');
@@ -591,7 +592,7 @@ R('GET', '/api/today', ({ u, ws, query }) => {
   archiveOldTasks(); FEAT.runReminders?.();
   const team = query.scope === 'team' && can(u, 'team.view');
   const who = team ? '' : ` AND t.assignee_id=${+u.id}`;
-  const allTasks = attachSubitems(all(`SELECT t.*, c.name campaign, us.name assignee FROM tasks t LEFT JOIN campaigns c ON c.id=t.campaign_id LEFT JOIN users us ON us.id=t.assignee_id WHERE t.ws=? AND t.archived_at IS NULL ${who} ORDER BY t.due_date, t.id DESC`, ws));
+  const allTasks = attachSubitems(all(`SELECT t.*, c.name campaign, us.name assignee FROM tasks t LEFT JOIN campaigns c ON c.id=t.campaign_id LEFT JOIN users us ON us.id=t.assignee_id WHERE t.ws=? AND t.archived_at IS NULL ${who} ORDER BY (t.position IS NOT NULL), t.position, t.due_date, t.id DESC`, ws));
   const openTasks = allTasks.filter((t) => t.status !== 'yapildi');
   const own = team ? '' : ` AND c.owner_id=${+u.id}`;
   return {
@@ -927,7 +928,7 @@ R('GET', '/api/campaigns/:id', ({ u, ws, p }) => {
     ...c, brand: one('SELECT id,name FROM brands WHERE id=?', c.brand_id),
     influencers: all('SELECT DISTINCT i.id,i.name,i.contact_email,i.contact_phone,i.manager FROM quote_lines l JOIN influencers i ON i.id=l.influencer_id WHERE l.quote_id=?', c.quote_id),
     deliverables: all('SELECT d.*, i.name influencer FROM deliverables d LEFT JOIN influencers i ON i.id=d.influencer_id WHERE campaign_id=? ORDER BY i.name, d.type, d.id', c.id),
-    tasks: attachSubitems(all('SELECT t.*, us.name assignee FROM tasks t LEFT JOIN users us ON us.id=t.assignee_id WHERE campaign_id=? AND t.archived_at IS NULL ORDER BY t.due_date, t.id DESC', c.id)),
+    tasks: attachSubitems(all('SELECT t.*, us.name assignee FROM tasks t LEFT JOIN users us ON us.id=t.assignee_id WHERE campaign_id=? AND t.archived_at IS NULL ORDER BY (t.position IS NOT NULL), t.position, t.due_date, t.id DESC', c.id)),
     archived_tasks: all('SELECT t.*, us.name assignee FROM tasks t LEFT JOIN users us ON us.id=t.assignee_id WHERE campaign_id=? AND t.archived_at IS NOT NULL ORDER BY t.archived_at DESC', c.id),
     approvals: all('SELECT a.*, d.type FROM approvals a JOIN deliverables d ON d.id=a.deliverable_id WHERE d.campaign_id=? ORDER BY a.at DESC', c.id),
     files: all('SELECT * FROM files WHERE campaign_id=?', c.id),
@@ -976,7 +977,7 @@ R('GET', '/api/tasks', ({ u, ws, query }) => {
   archiveOldTasks(); FEAT.runReminders?.();
   const team = query.scope === 'team' && can(u, 'team.view');
   const who = team ? '' : ` AND t.assignee_id=${+u.id}`;
-  const active = attachSubitems(all(`SELECT t.*, c.name campaign, us.name assignee FROM tasks t LEFT JOIN campaigns c ON c.id=t.campaign_id LEFT JOIN users us ON us.id=t.assignee_id WHERE t.ws=? AND t.archived_at IS NULL ${who} ORDER BY t.due_date, t.id DESC`, ws));
+  const active = attachSubitems(all(`SELECT t.*, c.name campaign, us.name assignee FROM tasks t LEFT JOIN campaigns c ON c.id=t.campaign_id LEFT JOIN users us ON us.id=t.assignee_id WHERE t.ws=? AND t.archived_at IS NULL ${who} ORDER BY (t.position IS NOT NULL), t.position, t.due_date, t.id DESC`, ws));
   const archived = all(`SELECT t.*, c.name campaign, us.name assignee FROM tasks t LEFT JOIN campaigns c ON c.id=t.campaign_id LEFT JOIN users us ON us.id=t.assignee_id WHERE t.ws=? AND t.archived_at IS NOT NULL ${who} ORDER BY t.archived_at DESC LIMIT 200`, ws);
   return {
     scope: team ? 'team' : 'mine',
@@ -1024,6 +1025,29 @@ R('PUT', '/api/tasks/:id', ({ u, ws, p, body }) => {
     status, done, completedAt, archivedAt, title, body.assignee_id ?? t.assignee_id, body.due_date !== undefined ? (body.due_date || null) : t.due_date, campId, p.id);
   if (status !== t.status || title !== t.title) audit(u, ws, 'güncelle', 'görev', t.id, { status: status !== t.status ? { from: t.status, to: status } : undefined, title: title !== t.title ? { from: t.title, to: title } : undefined });
   return { ok: true, status, completed_at: completedAt };
+});
+// Sürükle-bırak: bir bölümün (durumun) yeni sırası. Başka bölümden gelen madde o bölümün durumuna geçer.
+R('POST', '/api/tasks/reorder', ({ u, ws, body }) => {
+  need(u, 'task.w');
+  const status = body.status;
+  if (!TSTAT.includes(status)) throw new HttpErr(400, 'Geçersiz görev durumu');
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(Number).filter((x) => Number.isInteger(x) && x > 0))] : [];
+  if (!ids.length || ids.length > 500) throw new HttpErr(400, 'Sıralanacak görev listesi geçersiz');
+  const rows = ids.map((id) => { const t = one('SELECT * FROM tasks WHERE id=? AND ws=? AND archived_at IS NULL', id, ws); if (!t) throw new HttpErr(404, 'Görev bulunamadı'); return t; });
+  const ts = now();
+  db.exec('BEGIN');
+  try {
+    rows.forEach((t, i) => {
+      const from = t.status || (t.done ? 'yapildi' : 'yapilacak');
+      if (from !== status) {
+        const done = status === 'yapildi' ? 1 : 0;
+        run('UPDATE tasks SET status=?, done=?, completed_at=?, position=? WHERE id=?', status, done, done ? (t.completed_at || ts) : null, i, t.id);
+        audit(u, ws, 'güncelle', 'görev', t.id, { status: { from, to: status }, via: 'sürükle' });
+      } else run('UPDATE tasks SET position=? WHERE id=?', i, t.id);
+    });
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return { ok: true };
 });
 R('DELETE', '/api/tasks/:id', ({ u, ws, p }) => {
   need(u, 'task.w'); const t = owned('tasks', p.id, ws);

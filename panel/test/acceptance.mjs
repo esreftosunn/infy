@@ -247,7 +247,32 @@ assert.equal(tb.todo.find((x) => x.id === tOld).title, 'Güncellenmiş görev');
 assert.equal((await call('own', '/tasks/' + tOld, null, 'DELETE')).s, 200);
 tb = (await call('own', '/tasks?scope=team')).d;
 assert.ok(!tb.todo.some((x) => x.id === tOld));
-ok('Yapılacaklar: 3 bölüm, alt maddeler, düzenleme/silme, 7 gün sonra otomatik arşiv ve geri alma doğrulandı');
+// Sürükle-bırak sırası: bölüm içinde sıra, başka bölüme taşıma durumu değiştirir, yeni madde en üstte
+{
+  const ra = (await call('own', '/tasks', { title: 'Sıra A', status: 'yapilacak' })).d.id;
+  const rb = (await call('own', '/tasks', { title: 'Sıra B', status: 'yapilacak' })).d.id;
+  const rc = (await call('own', '/tasks', { title: 'Sıra C', status: 'yapiliyor' })).d.id;
+  let b = (await call('own', '/tasks?scope=team')).d;
+  const todoIds = b.todo.map((x) => x.id);
+  const wanted = [ra, ...todoIds.filter((x) => x !== ra && x !== rb), rb];
+  assert.equal((await call('own', '/tasks/reorder', { status: 'yapilacak', ids: wanted })).s, 200);
+  b = (await call('own', '/tasks?scope=team')).d;
+  assert.deepEqual(b.todo.map((x) => x.id), wanted);
+  // C'yi Yapılacak bölümünün 2. sırasına sürükle → durum yapilacak olur
+  const moved = [wanted[0], rc, ...wanted.slice(1)];
+  assert.equal((await call('own', '/tasks/reorder', { status: 'yapilacak', ids: moved })).s, 200);
+  b = (await call('own', '/tasks?scope=team')).d;
+  assert.deepEqual(b.todo.map((x) => x.id), moved); assert.ok(!b.in_progress.some((x) => x.id === rc));
+  // Yapıldı'ya sürükleme tamamlanma zamanı yazar
+  assert.equal((await call('own', '/tasks/reorder', { status: 'yapildi', ids: [rb, ...b.done.map((x) => x.id)] })).s, 200);
+  b = (await call('own', '/tasks?scope=team')).d;
+  assert.equal(b.done[0].id, rb); assert.ok(b.done[0].completed_at);
+  const rn = (await call('own', '/tasks', { title: 'Yeni gelen', status: 'yapilacak' })).d.id;
+  assert.equal((await call('own', '/tasks?scope=team')).d.todo[0].id, rn, 'yeni madde en üstte görünmeli');
+  assert.equal((await call('pm', '/tasks/reorder', { status: 'kotu', ids: [ra] })).s, 400);
+  assert.equal((await call('own', '/tasks/reorder', { status: 'yapilacak', ids: [999999] })).s, 404);
+}
+ok('Yapılacaklar: 3 bölüm, alt maddeler, düzenleme/silme, 7 gün sonra otomatik arşiv ve geri alma, sürükle-bırak sıralama ve bölüm değiştirme doğrulandı');
 // 9c. Paraşüt OAuth2 + PKCE (S256) + mükerrer fatura/gelir engeli
 assert.equal(integ.parasut.env, 'staging');
 assert.ok(integ.parasut.redirect_uri.endsWith('/api/integrations/parasut/callback'));
