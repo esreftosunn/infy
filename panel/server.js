@@ -1309,8 +1309,10 @@ R('POST', '/api/parasut/sync', async ({ u, ws, body }) => {
         const cname = (cid && incContacts[cid]) || (cid && one('SELECT name FROM parasut_contacts WHERE ws=? AND external_id=?', ws, cid)?.name) || '';
         const invNo = [a.invoice_series, a.invoice_id].filter(Boolean).join('') || a.invoice_no || `#${inv.id}`;
         const cur = normalizeParasutCurrency(a.currency);
-        const net = num(a.net_total);
-        const gross = num(a.gross_total) ?? net;
+        // Paraşüt'te gross_total = KDV hariç brüt, before_taxes_total = indirim sonrası KDV hariç, net_total = KDV dahil ödenecek toplam (tevkifat düşülmüş).
+        // Panelde net_total = KDV hariç gelir (brüt kâr bununla hesaplanır), gross_total = fatura toplamı.
+        const net = num(a.before_taxes_total) ?? num(a.gross_total) ?? num(a.net_total);
+        const gross = num(a.net_total) ?? net;
         const rem = num(a.remaining);
         run(`INSERT INTO parasut_invoices(ws,external_id,invoice_no,description,issue_date,due_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name,raw,synced_at)
              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)

@@ -1026,7 +1026,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     if (u.pathname === '/v4/777/sales_invoices') {
       if (first429 && page === 2) { first429 = false; return send(429, { errors: [{ title: 'Too many' }] }, { 'Retry-After': '1' }); }
       const total = 30, pages = 2;
-      const data = Array.from({ length: page === 1 ? 25 : 5 }, (_, i) => { const n = (page - 1) * 25 + i + 1; return { id: `inv${n}`, type: 'sales_invoices', attributes: { invoice_series: 'INF', invoice_id: n, issue_date: `2025-${String(1 + (n % 12)).padStart(2, '0')}-10`, currency: 'TRL', net_total: '1000.0', gross_total: '1200.0', remaining: n % 2 ? '0.0' : '1200.0' }, relationships: { contact: { data: { id: '1', type: 'contacts' } } } }; });
+      const data = Array.from({ length: page === 1 ? 25 : 5 }, (_, i) => { const n = (page - 1) * 25 + i + 1; return { id: `inv${n}`, type: 'sales_invoices', attributes: { invoice_series: 'INF', invoice_id: n, issue_date: `2025-${String(1 + (n % 12)).padStart(2, '0')}-10`, currency: 'TRL', gross_total: '1000.0', before_taxes_total: '1000.0', net_total: '1200.0', remaining: n % 2 ? '0.0' : '1200.0' }, relationships: { contact: { data: { id: '1', type: 'contacts' } } } }; });
       return send(200, { data, included: [{ id: '1', type: 'contacts', attributes: { name: 'Cari 1' } }], meta: { total_pages: pages, current_page: page } });
     }
     send(404, {});
@@ -1056,6 +1056,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const data = (await c6('/parasut/data')).d;
     assert.equal(data.contacts.length, 60); assert.equal(data.invoices.length, 30); // tekrar çalıştırma çift kayıt üretmez
     assert.ok(data.invoices.some((i) => i.invoice_no === 'INF30' && i.contact_name === 'Cari 1'));
+    assert.ok(data.invoices.every((i) => i.net_total === 1000 && i.gross_total === 1200), 'KDV hariç tutar Paraşüt before_taxes_total/gross_total alanından, toplam net_total alanından gelmeli');
   } finally { ps.kill(); pmock.close(); }
   ok('Paraşüt tüm geçmişi çekme: 25’erli sayfalama, 429’da bekleyip yeniden deneme, tekrar çalıştırmada çift kayıt yok');
 }
