@@ -302,22 +302,34 @@ async function applicationsView(kind, qs = {}) {
   const page = kind === 'brand' ? 'brands' : 'influencers';
   const total = Object.values(d.counts).reduce((a, b) => a + b, 0);
   const filt = `<div class="row">${[['', 'Tümü', total], ...Object.entries(APP_ST).map(([k, [t]]) => [k, t, d.counts[k] || 0])].map(([k, t, n]) => `<a class="btn s ${st === k ? 'p' : ''}" href="#/${page}/applications${k ? '?durum=' + k : ''}">${t} <span class="muted" style="color:inherit">${n}</span></a>`).join('')}<span class="grow"></span>${ME.user.role === 'owner' ? `<button class="btn s" onclick="A.appImport(this,'${kind}')">Eski site kayıtlarını aktar</button>` : ''}</div>`;
-  const card = (a) => {
-    const [stt, cls] = APP_ST[a.status] || [a.status, ''];
-    const contact = [a.email && `<a href="mailto:${esc(a.email)}">${esc(a.email)}</a>`, a.phone && `<a href="tel:${esc(a.phone.replace(/[^\d+]/g, ''))}">${esc(a.phone)}</a>`].filter(Boolean).join(' · ');
-    const head = kind === 'brand' ? `<b>${esc(a.brand_name)}</b> <span class="muted">${esc(a.name)}${a.position ? ' · ' + esc(a.position) : ''}</span>` : `<b>${esc(a.name)}</b> <span class="muted">${esc(a.social || '')}${a.followers ? ' · ' + esc(a.followers) + ' takipçi' : ''}${a.category ? ' · ' + esc(a.category) : ''}</span>`;
-    const link = a.brand_id ? `<a class="btn s" href="#/brand/${a.brand_id}">Markayı aç</a>` : a.influencer_id ? `<a class="btn s" href="#/influencer/${a.influencer_id}">Profili aç</a>` : '';
-    return `<div class="card appcard ${a.status === 'yeni' ? 'isnew' : ''}">
-      <div class="row" style="margin:0"><span class="grow">${head}</span><span class="pill ${cls}">${stt}</span></div>
-      <div class="muted">${contact}${a.web ? ` · <a href="${esc(safeUrl(/^https?:/i.test(a.web) ? a.web : 'https://' + a.web))}" target="_blank" rel="noopener">${esc(a.web)}</a>` : ''}</div>
-      ${a.message ? `<p class="appmsg">${esc(a.message)}</p>` : ''}
-      <div class="muted">${new Date(a.created_at).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })}${a.source === 'site-eski' ? ' · eski site panelinden aktarıldı' : ' · web sitesi'}${a.reviewer ? ' · ' + esc(a.reviewer) : ''}</div>
-      ${W ? `<div class="row" style="margin:8px 0 0">${link || `<button class="btn p s" onclick="A.appConvert(${a.id},this)">${kind === 'brand' ? 'Markalara ekle' : 'Havuza ekle'}</button>`}
-        ${a.status === 'yeni' ? `<button class="btn s" onclick="A.appSet(${a.id},'incelendi')">İncelendi</button>` : ''}${a.status !== 'reddedildi' && !link ? `<button class="btn s" onclick="A.appSet(${a.id},'reddedildi')">Reddet</button>` : ''}${a.status === 'reddedildi' ? `<button class="btn s" onclick="A.appSet(${a.id},'yeni')">Geri al</button>` : ''}
-        <span class="grow"></span><button class="btn s" onclick="A.appDel(${a.id})">Sil</button></div>` : ''}
-    </div>`;
+  const ext = (href, text) => `<a href="${esc(safeUrl(href))}" target="_blank" rel="noopener">${esc(text)}</a>`;
+  const webLink = (w) => w ? ext(/^https?:/i.test(w) ? w : 'https://' + w.replace(/^\/+/, ''), w.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')) : '—';
+  const socialLink = (v) => {
+    const t = String(v || '').trim(); if (!t) return '—';
+    if (/^https?:\/\//i.test(t) || /^(www\.)?(instagram|tiktok|youtube|youtu)\.(com|be)\//i.test(t)) {
+      const href = /^https?:/i.test(t) ? t : 'https://' + t;
+      let label = t; try { const u = new URL(href); const seg = u.pathname.split('/').filter(Boolean)[0] || ''; label = (/tiktok/.test(u.hostname) ? 'TikTok ' : /youtu/.test(u.hostname) ? 'YouTube ' : '') + (seg ? '@' + seg.replace(/^@/, '') : u.hostname); } catch { /* bağlantı değil */ }
+      return ext(href, label);
+    }
+    const h = t.replace(/^@/, '').split(/[\s/]/)[0];
+    return /^[\w.]{2,40}$/.test(h) ? ext('https://www.instagram.com/' + h + '/', '@' + h) : esc(t);
   };
-  return `${filt}${d.rows.length ? `<div class="appgrid">${d.rows.map(card).join('')}</div>` : `<div class="card muted">${st ? 'Bu durumda başvuru yok.' : `Henüz başvuru yok. infy.com.tr'deki ${kind === 'brand' ? 'marka' : 'influencer'} başvuru formu doldurulunca burada görünür ve bildirim gelir.`}</div>`}`;
+  const contact = (a) => [a.email ? `<a href="mailto:${esc(a.email)}">${esc(a.email)}</a>` : '', a.phone ? `<a href="tel:${esc(a.phone.replace(/[^\d+]/g, ''))}">${esc(a.phone)}</a>` : ''].filter(Boolean).join('<br>') || '—';
+  const msg = (m) => !m ? '' : m.length <= 90 ? esc(m) : `<details class="appmsg"><summary>${esc(m.slice(0, 80))}…</summary>${esc(m)}</details>`;
+  const when = (iso) => `<span title="${esc(new Date(iso).toLocaleString('tr-TR'))}">${new Date(iso).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', year: 'numeric' })}</span>`;
+  const actions = (a) => {
+    if (!W) return '';
+    const link = a.brand_id ? `<a class="btn s" href="#/brand/${a.brand_id}">Markayı aç</a>` : a.influencer_id ? `<a class="btn s" href="#/influencer/${a.influencer_id}">Profili aç</a>` : '';
+    return `<div class="appacts">${link || `<button class="btn p s" onclick="A.appConvert(${a.id},this)">${kind === 'brand' ? 'Markalara ekle' : 'Havuza ekle'}</button>`}${a.status === 'yeni' ? `<button class="btn s" onclick="A.appSet(${a.id},'incelendi')">İncelendi</button>` : ''}${a.status !== 'reddedildi' && !link ? `<button class="btn s" onclick="A.appSet(${a.id},'reddedildi')">Reddet</button>` : ''}${a.status === 'reddedildi' ? `<button class="btn s" onclick="A.appSet(${a.id},'yeni')">Geri al</button>` : ''}<button class="btn s" title="Kalıcı olarak sil" aria-label="Sil" onclick="A.appDel(${a.id})">Sil</button></div>`;
+  };
+  const st_ = (a) => { const [t, c] = APP_ST[a.status] || [a.status, '']; return `<span class="pill ${c}">${t}</span>`; };
+  const head = kind === 'brand'
+    ? '<tr><th>Tarih</th><th>Marka</th><th>Başvuran</th><th>İletişim</th><th>Web sitesi</th><th>Hedefler</th><th>Durum</th><th></th></tr>'
+    : '<tr><th>Tarih</th><th>Ad soyad</th><th>Hesap</th><th class="n">Takipçi</th><th>Kategori</th><th>İletişim</th><th>Durum</th><th></th></tr>';
+  const row = (a) => kind === 'brand'
+    ? `<tr class="${a.status === 'yeni' ? 'isnew' : ''}"><td class="nw" data-l="Tarih">${when(a.created_at)}</td><td class="nw" data-l="Marka"><b>${esc(a.brand_name)}</b></td><td data-l="Başvuran">${esc(a.name)}${a.position ? `<div class="muted">${esc(a.position)}</div>` : ''}</td><td class="nw" data-l="İletişim">${contact(a)}</td><td class="nw" data-l="Web sitesi">${webLink(a.web)}</td><td class="appmsgcell" data-l="Hedefler">${msg(a.message)}</td><td data-l="Durum">${st_(a)}</td><td data-l="">${actions(a)}</td></tr>`
+    : `<tr class="${a.status === 'yeni' ? 'isnew' : ''}"><td class="nw" data-l="Tarih">${when(a.created_at)}</td><td class="nw" data-l="Ad soyad"><b>${esc(a.name)}</b></td><td class="nw" data-l="Hesap">${socialLink(a.social)}</td><td class="n" data-l="Takipçi">${esc(a.followers || '—')}</td><td data-l="Kategori">${esc(a.category || '—')}</td><td class="nw" data-l="İletişim">${contact(a)}</td><td data-l="Durum">${st_(a)}</td><td data-l="">${actions(a)}</td></tr>`;
+  return `${filt}${d.rows.length ? `<div class="scroll applist"><table>${head}${d.rows.map(row).join('')}</table></div>` : `<div class="card muted">${st ? 'Bu durumda başvuru yok.' : `Henüz başvuru yok. infy.com.tr'deki ${kind === 'brand' ? 'marka' : 'influencer'} başvuru formu doldurulunca burada görünür ve bildirim gelir.`}</div>`}`;
 }
 A.appSet = async (id, status) => { await api('/applications/' + id, { method: 'PUT', body: { status } }); route(); };
 A.appDel = async (id) => { if (!confirm('Başvuru kalıcı olarak silinsin mi? (Kişisel bilgiler de silinir.)')) return; await api('/applications/' + id, { method: 'DELETE' }); toast('Başvuru silindi'); route(); };

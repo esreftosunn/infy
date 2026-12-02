@@ -49,10 +49,20 @@ nav .navtop .logo{padding-bottom:12px}
 .nitem.unread b{font-weight:700}
 .nk{flex:none;width:9px;height:9px;border-radius:50%;margin-top:6px;background:#d6ccd7}
 .nitem.unread .nk{background:var(--p)}
+.applist{max-height:none}
+.applist tr.isnew td:first-child{box-shadow:inset 3px 0 0 var(--p)}
+.applist td{vertical-align:top}
+.applist td.nw{white-space:nowrap}
+.applist td.nw a{word-break:normal}
+.appmsgcell{min-width:200px;max-width:320px}
+.appmsg summary{cursor:pointer;color:var(--ink);list-style:none}
+.appmsg summary::-webkit-details-marker{display:none}
+.appmsg[open] summary{display:none}
+.appacts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;min-width:150px}
 .appgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:12px}
 .appcard{display:flex;flex-direction:column;gap:4px}
 .appcard.isnew{border-left:3px solid var(--p)}
-.appmsg{margin:4px 0;white-space:pre-wrap;line-height:1.5;max-height:9.5em;overflow:auto}
+.appmsg{margin:0;white-space:pre-wrap;line-height:1.5;max-height:9.5em;overflow:auto}
 nav .grp{font-size:12px;color:#a8929f;padding:13px 10px 4px;font-weight:500}
 nav .grp:first-of-type{padding-top:4px}
 nav a{position:relative;padding:6px 10px 6px 12px;border-radius:9px;text-decoration:none;color:#e9dde6;font-size:13.5px;transition:background .15s,color .15s}
@@ -253,6 +263,23 @@ pre{white-space:pre-wrap;font-size:12px;background:#fbf9fb;border:1px solid var(
   .cal>b{font-size:11px;padding:0 2px}
   .cal>div{min-height:58px;padding:3px;border-radius:8px;font-size:10.5px}
   .cal .pill{font-size:10px;padding:2px 4px}
+  /* Başvurular: telefonda her başvuru tek satırlık bir liste öğesi */
+  .applist{overflow:visible;border:0}
+  .applist table,.applist tbody,.applist tr,.applist td{display:block;width:auto;max-width:none}
+  .applist table{width:100%!important;min-width:0!important;border:0;background:none}
+  .applist tr:first-child{display:none}
+  .applist tr{background:#fff;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;padding:10px 12px;display:grid;grid-template-columns:auto 1fr;gap:2px 10px}
+  .applist tr.isnew{border-left:3px solid var(--p)}
+  .applist tr.isnew td:first-child{box-shadow:none}
+  .applist td{border:0;padding:2px 0;white-space:normal!important}
+  .applist td.n{text-align:left}
+  .applist td::before{content:attr(data-l);display:block;font-size:11px;color:var(--m)}
+  .applist td[data-l=""]::before,.applist td[data-l="Durum"]::before{display:none}
+  .applist td[data-l="Tarih"]{grid-column:1/-1;font-size:12px;color:var(--m)}
+  .applist td[data-l="Tarih"]::before{display:none}
+  .applist td[data-l=""]{grid-column:1/-1}
+  .applist .appacts{justify-content:flex-start;min-width:0;margin-top:4px}
+  .appmsgcell{min-width:0;max-width:none;grid-column:1/-1}
   .rk li{gap:8px;font-size:13px}
   .rk .rkv{min-width:56px}
   .amsg{max-width:92%}
