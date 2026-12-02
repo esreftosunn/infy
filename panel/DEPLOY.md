@@ -41,6 +41,7 @@ Canlı alan adınız örneğin `https://panel.infy.com.tr` ise:
   Docker, güvenlik duvarı (22/80/443), otomatik güvenlik güncellemeleri, Caddy (otomatik HTTPS) ve panel kurulur. Gizli ayarlar `/opt/infy-data/panel.env` (600), veriler `/opt/infy-data` altındadır.
 - DNS (Cloudflare): `panel` A kaydı → sunucu IP'si, **DNS only** (gri bulut). Sertifikayı Caddy alır.
 - Gizli anahtar ekleme: `infy-ayar ANTHROPIC_API_KEY` (değer gizli sorulur, panel yeniden başlar); `infy-ayar --liste` yalnızca adları gösterir.
+- Paraşüt: DevHub'da kayıtlı dönüş adresi `https://infy.com.tr/api/integrations/parasut/callback` (sonradan değiştirilemiyor). Sunucuda `PARASUT_REDIRECT_URI` bu adrese ayarlı; Cloudflare'de "Parasut donusu panele" yönlendirme kuralı bu yolu 302 + sorgu dizesiyle `https://panel.infy.com.tr/api/integrations/parasut/callback` adresine aktarır.
 - Güncelleme: GitHub'da `panel/` değişince cron 5 dakika içinde yeniden derler (`/var/log/infy-guncelle.log`); elle `infy-guncelle --zorla`.
 
 ### A) Render (En kolay — `render.yaml` hazır)
