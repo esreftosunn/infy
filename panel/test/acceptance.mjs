@@ -66,6 +66,8 @@ const canvaMock = http.createServer((req, res) => {
     }
     let m;
     if ((m = /^\/rest\/v1\/asset-uploads\/(.+)$/.exec(pth))) return j(200, { job: CV.jobs[m[1]] });
+    if (pth === '/rest/v1/imports' && req.method === 'POST') { CV.imports = (CV.imports || 0) + 1; CV.importMeta = JSON.parse(req.headers['import-metadata'] || '{}'); CV.importPdf = raw.subarray(0, 5).toString(); return j(200, { job: { id: 'imp1', status: 'in_progress' } }); }
+    if (pth === '/rest/v1/imports/imp1') return j(200, { job: { id: 'imp1', status: 'success', result: { designs: [{ id: 'DIMP1', title: 'Plan', urls: { edit_url: 'https://www.canva.com/d/imp1/edit', view_url: 'https://www.canva.com/d/imp1/view' } }] } } });
     if (pth === '/rest/v1/autofills' && req.method === 'POST') {
       const body = JSON.parse(raw.toString()); CV.autofills.push(body); const n = CV.autofills.length;
       CV.jobs['AF' + n] = { id: 'AF' + n, status: 'success', result: { type: 'create_design', design: { id: 'D' + n, title: body.title, urls: { edit_url: `https://www.canva.com/design/D${n}/edit`, view_url: `https://www.canva.com/design/D${n}/view` } } } };
@@ -273,6 +275,31 @@ assert.ok(!tb.todo.some((x) => x.id === tOld));
   assert.equal((await call('own', '/tasks/reorder', { status: 'yapilacak', ids: [999999] })).s, 404);
 }
 ok('Yapılacaklar: 3 bölüm, alt maddeler, düzenleme/silme, 7 gün sonra otomatik arşiv ve geri alma, sürükle-bırak sıralama ve bölüm değiştirme doğrulandı');
+// 9b2. Çekim takvimi: kim/ne zaman/nerede, doğrulama, plan sunumu (fiyat yok), Canva bağlı değilken anlaşılır hata
+{
+  const inf0 = (await call('own', '/influencers')).d[0]; const br0 = (await call('own', '/brands')).d[0];
+  assert.equal((await call('own', '/shoots', { date: '2026-13-40' })).s, 400);
+  assert.equal((await call('own', '/shoots', { date: '2026-12-10', start_time: '25:00', influencer_id: inf0.id })).s, 400);
+  assert.equal((await call('own', '/shoots', { date: '2026-12-10', start_time: '14:00', end_time: '13:00', influencer_id: inf0.id })).s, 400);
+  assert.equal((await call('own', '/shoots', { date: '2026-12-10', maps_url: 'javascript:alert(1)', influencer_id: inf0.id })).s, 400);
+  assert.equal((await call('fin', '/shoots', { date: '2026-12-10', influencer_id: inf0.id })).s, 403, 'finans rolü çekim ekleyemez');
+  const s1 = (await call('own', '/shoots', { date: '2026-12-10', start_time: '16:00', end_time: '18:00', influencer_id: inf0.id, brand_id: br0.id, location: 'Maltepe Piazza', maps_url: 'https://maps.app.goo.gl/x', assignee_id: 1, notes: 'İÇ NOT gizli' })).d.id;
+  const s2 = (await call('pm', '/shoots', { date: '2026-12-11', start_time: '12:30', influencer_id: inf0.id, brand_id: br0.id, location: 'Kadıköy' })).d.id;
+  assert.ok(s1 && s2);
+  let sl = (await call('pm', '/shoots?from=2026-12-01&to=2026-12-31&brand_id=' + br0.id)).d.rows;
+  assert.deepEqual(sl.map((x) => x.id), [s1, s2]); assert.equal(sl[0].influencer, inf0.name); assert.equal(sl[0].assignee, 'Ajans Sahibi');
+  assert.equal((await call('own', '/shoots/' + s2, { status: 'ertelendi', date: '2026-12-12' }, 'PUT')).s, 200);
+  assert.equal((await call('own', '/shoots?from=2026-12-12&to=2026-12-12')).d.rows[0].status, 'ertelendi');
+  const plan = await call('own', `/shoots/plan?brand_id=${br0.id}&from=2026-12-01&to=2026-12-31`);
+  const ph = String(plan.d); assert.equal(plan.s, 200);
+  assert.ok(ph.includes('ÇEKİM PLANI') && ph.includes('ÇEKİM TARİHLERİ') && ph.includes('Teşekkürler') && ph.includes('16:00–18:00'));
+  assert.ok(!/İÇ NOT|unit_cost|alış/i.test(ph), 'iç not / alış sunuma girmemeli');
+  assert.equal((await call('own', '/shoots/plan/canva', { brand_id: br0.id })).s, 400);
+  assert.equal((await call('own', '/shoots/plan?from=2026-12-01')).s, 400, 'marka/kampanya seçilmeden plan yok');
+  assert.equal((await call('own', '/shoots/' + s1, null, 'DELETE')).s, 200);
+  assert.equal((await call('own', '/shoots/' + s2, null, 'DELETE')).s, 200);
+}
+ok('Çekim takvimi: ekle/düzenle/sil, saat-tarih-bağlantı doğrulaması, rol yetkisi, filtre ve sıralama, Infy çekim planı sunumu (iç not yok), Canva bağlı değilken uyarı');
 // 9c. Paraşüt OAuth2 + PKCE (S256) + mükerrer fatura/gelir engeli
 assert.equal(integ.parasut.env, 'staging');
 assert.ok(integ.parasut.redirect_uri.endsWith('/api/integrations/parasut/callback'));
@@ -764,6 +791,12 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   await call('own', `/quotes/${comp.d.id}/canva/autofill`, {});
   assert.equal(CV.autofills[0].data.logo?.type, 'image'); assert.ok(CV.assetUploads >= upBefore); // aynı görsel daha önce yüklendiyse önbellekten
   await call('own', '/brands/' + br.id, { logo_url: '' }, 'PUT'); assert.equal((await call('own', '/brands/' + br.id)).d.logo_url, null);
+  // Çekim planını Canva'ya düzenlenebilir tasarım olarak aktar (marka şablonu gerekmez)
+  { const infx = (await call('own', '/influencers')).d[0]; const sx = (await call('own', '/shoots', { date: '2026-12-20', start_time: '11:00', influencer_id: infx.id, brand_id: br.id })).d.id;
+    const imp = await call('own', '/shoots/plan/canva', { brand_id: br.id, from: '2026-12-01', to: '2026-12-31' }); assert.equal(imp.s, 200, JSON.stringify(imp.d));
+    assert.equal(imp.d.edit_url, 'https://www.canva.com/d/imp1/edit'); assert.equal(CV.importPdf, '%PDF-'); assert.equal(CV.importMeta.mime_type, 'application/pdf');
+    assert.ok(Buffer.from(CV.importMeta.title_base64, 'base64').toString().includes('Çekim Planı'));
+    await call('own', '/shoots/' + sx, null, 'DELETE'); }
   // Bağlantıyı kes
   await call('own', '/integrations/canva/disconnect', {});
   assert.equal((await call('own', '/integrations')).d.canva.connected, false);

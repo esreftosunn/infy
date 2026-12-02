@@ -48,7 +48,7 @@ function shell(active, html) {
   const G = [
     ['Günlük iş', [['today', 'Bugün'], ['ask', 'Infy’ye sor'], ['tasks', 'Yapılacaklar'], ['calendar', 'İçerik takvimi'], ['mail', 'Mail']]],
     ['Satış', [['brands', 'Markalar'], ['influencers', 'Influencer havuzu'], ['shortlists', 'Kısa listeler'], ['quotes', 'Teklifler'], ['assistant', 'Infy Asistan'], ['import', 'Excel/CSV aktar']]],
-    ['Kampanya', [['campaigns', 'Kampanyalar'], ['reports', 'Raporlar'], ['rights', 'Kullanım hakları']]],
+    ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['reports', 'Raporlar'], ['rights', 'Kullanım hakları']]],
     ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
     ['Ayarlar', [['integrations', 'Entegrasyonlar'], ['claude', 'Claude bağlantısı'], ['security', 'Güvenlik'], ...(can('team.view') ? [['audit', 'İşlem geçmişi']] : [])]],
   ];
@@ -97,7 +97,7 @@ async function route() {
   const [hashPath, hashQs] = location.hash.split('?');
   const [, page, id, sub] = hashPath.split('/');
   const qs = Object.fromEntries(new URLSearchParams(hashQs || ''));
-  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, rights: rightsPage, payables: payablesPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
+  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, rights: rightsPage, payables: payablesPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
   try { await (P[page] || today)(id, sub, qs); } catch (e) { console.error(e); }
 }
 
@@ -235,7 +235,7 @@ async function today() {
   <h2>Yapılacaklar panosu</h2>
   ${renderTaskBoard(d.tasks_todo || [], d.tasks_in_progress || [], d.tasks_done || [])}
   <h2>Günlük özet</h2>
-  <div class="cards">${list('Bugün son gün', d.due_today, task)}${list('Geciken görevler', d.overdue, task)}
+  <div class="cards">${list('Yaklaşan çekimler (7 gün)', d.shoots, (s) => `<div class="row" style="margin:4px 0"><span class="nw"><b>${esc(shootDay(s.date, true))}</b> ${esc(s.start_time || '')}</span><span class="grow">${esc(s.handle ? '@' + s.handle : s.influencer || s.title || '')}${s.brand ? ' · ' + esc(s.brand) : ''}${s.location ? ` <span class="muted">${esc(s.location)}</span>` : ''}</span></div>`, 'Önümüzdeki 7 günde çekim yok')}${list('Bugün son gün', d.due_today, task)}${list('Geciken görevler', d.overdue, task)}
   <div class="card"><h3>Cevap bekleyen mailler</h3>${d.mail.connected ? `<p><span class="pill g">Bağlı</span> ${esc(d.mail.email)}</p><a class="btn p s" href="#/mail">Son 10 mail zincirini aç</a>` : `<div class="warn">${esc(d.mail.message)}</div><a href="#/integrations">Ayarlar › Entegrasyonlar</a>`}</div>
   ${list('Onay bekleyen içerikler', d.awaiting_approval, del)}${list('Yaklaşan yayınlar (7 gün)', d.upcoming_publish, del)}
   ${list('Kullanım hakkı bitiyor (14 gün)', d.rights_expiring, del)}${list('Geciken içerikler', d.late_deliverables, (x) => `<div><a href="#/campaign/${x.campaign_id}/deliv">${esc(x.influencer)} · ${ITEMS[x.type] || x.type}</a> <span class="pill r">${STAT[x.status]}</span> <span class="muted">${esc(x.campaign)} ${esc(x.due_date || x.publish_date || '')}</span></div>`, 'Geciken içerik yok')}
@@ -256,6 +256,110 @@ A.subEdit = async (id, cur) => { const title = prompt('Alt maddeyi düzenle', cu
 A.subDel = async (id) => { await api('/subitems/' + id, { method: 'DELETE' }); route(); };
 
 // ---------- Markalar ----------
+// ---------- Çekim takvimi ----------
+const SH_ST = { planlandi: ['Planlandı', ''], onaylandi: ['Onaylandı', 'g'], cekildi: ['Çekildi', 'g'], ertelendi: ['Ertelendi', 'w'], iptal: ['İptal', 'r'] };
+const isoD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const parseD = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addD = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); return isoD(d); };
+const shootDay = (iso, short) => parseD(iso).toLocaleDateString('tr-TR', short ? { day: 'numeric', month: 'short', weekday: 'short' } : { day: 'numeric', month: 'long', weekday: 'long' });
+let SH_CTX = null;
+async function shootsPage(_id, _sub, qs = {}) {
+  const view = sessionStorage.sview || (innerWidth <= 900 ? 'liste' : 'hafta');
+  const f = JSON.parse(sessionStorage.sf || '{}');
+  if (qs.kampanya) { f.campaign_id = qs.kampanya; sessionStorage.sf = JSON.stringify(f); }
+  const anchor = sessionStorage.sanchor || isoD(new Date());
+  let from, to, label;
+  if (view === 'ay') { const a = parseD(anchor); from = isoD(new Date(a.getFullYear(), a.getMonth(), 1)); to = isoD(new Date(a.getFullYear(), a.getMonth() + 1, 0)); label = a.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' }); }
+  else if (view === 'hafta') { const a = parseD(anchor); const dow = (a.getDay() + 6) % 7; from = addD(anchor, -dow); to = addD(from, 6); label = `${parseD(from).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} – ${parseD(to).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })}`; }
+  else { from = anchor; to = addD(anchor, 59); label = `${parseD(from).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} – ${parseD(to).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' })}`; }
+  const qp = new URLSearchParams(Object.entries({ from, to, ...f }).filter(([, v]) => v)).toString();
+  const [d, brandsL, camps, infs, team] = await Promise.all([api('/shoots?' + qp), api('/brands'), api('/campaigns'), api('/influencers'), api('/team')]);
+  SH_CTX = { rows: d.rows, brandsL, camps, infs, team, from, to, f };
+  const W = can('campaign.w') || can('deliv.w');
+  const opt = (list, sel, lab = (x) => x.name) => list.map((x) => `<option value="${x.id}" ${String(sel) === String(x.id) ? 'selected' : ''}>${esc(lab(x))}</option>`).join('');
+  const handle = (s) => s.handle ? `<a href="${esc(s.platform === 'tiktok' ? 'https://www.tiktok.com/@' + s.handle : s.platform === 'youtube' ? 'https://www.youtube.com/@' + s.handle : 'https://www.instagram.com/' + s.handle + '/')}" target="_blank" rel="noopener">@${esc(s.handle)}</a>` : '';
+  const place = (s) => s.location || s.address ? (s.maps_url ? `<a href="${esc(safeUrl(s.maps_url))}" target="_blank" rel="noopener">${esc(s.location || s.address)}</a>` : esc(s.location || s.address)) : '';
+  const st = (s) => { const [t, c] = SH_ST[s.status] || [s.status, '']; return `<span class="pill ${c}">${t}</span>`; };
+  const item = (s) => `<div class="shoot st-${esc(s.status)}" ${W ? `role="button" tabindex="0" onclick="if(!event.target.closest('a'))A.shootEdit(${s.id})" onkeydown="if(event.key==='Enter')A.shootEdit(${s.id})"` : ''}>
+    <div class="row" style="margin:0"><b class="grow">${esc(s.start_time || 'Saat yok')}${s.end_time ? '–' + esc(s.end_time) : ''}</b>${st(s)}</div>
+    <div><b>${esc(s.influencer || s.title || '')}</b> ${handle(s)}</div>
+    ${s.brand || s.campaign ? `<div class="muted">${esc([s.brand, s.campaign].filter(Boolean).join(' · '))}</div>` : ''}
+    ${place(s) ? `<div>📍 ${place(s)}</div>` : ''}${s.assignee ? `<div class="muted">Sorumlu: ${esc(s.assignee)}</div>` : ''}</div>`;
+  const byDay = {}; for (const s of d.rows) (byDay[s.date] ||= []).push(s);
+  const todayIso = isoD(new Date());
+  let body = '';
+  if (view === 'hafta') {
+    body = `<div class="week">${Array.from({ length: 7 }, (_, i) => { const day = addD(from, i); return `<div class="wday ${day === todayIso ? 'today' : ''}"><h4>${esc(shootDay(day, true))}</h4>${(byDay[day] || []).map(item).join('') || '<div class="muted">—</div>'}${W ? `<button class="btn s wadd" onclick="A.shootNew('${day}')" aria-label="${esc(shootDay(day))} için çekim ekle">+</button>` : ''}</div>`; }).join('')}</div>`;
+  } else if (view === 'ay') {
+    const first = (parseD(from).getDay() + 6) % 7; const days = parseD(to).getDate();
+    body = `<div class="cal">${['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'].map((x) => `<b>${x}</b>`).join('')}${'<div></div>'.repeat(first)}${Array.from({ length: days }, (_, i) => { const day = addD(from, i); return `<div class="${day === todayIso ? 'today' : ''}"><b>${i + 1}</b>${(byDay[day] || []).map((s) => `<span class="pill ${SH_ST[s.status]?.[1] || ''}" ${W ? `role="button" tabindex="0" onclick="A.shootEdit(${s.id})"` : ''} title="${esc([s.start_time, s.influencer, s.brand, s.location].filter(Boolean).join(' · '))}">${esc(s.start_time || '')} ${esc(s.handle ? '@' + s.handle : s.influencer || s.title || '')}</span>`).join('')}</div>`; }).join('')}</div>`;
+  } else {
+    body = Object.keys(byDay).length ? Object.entries(byDay).map(([day, list]) => `<h3 class="dayh ${day === todayIso ? 'today' : ''}">${esc(shootDay(day))}</h3><div class="shootlist">${list.map(item).join('')}</div>`).join('') : '<div class="card muted">Bu aralıkta çekim yok.</div>';
+  }
+  const planReady = f.brand_id || f.campaign_id;
+  const planQs = new URLSearchParams(Object.entries({ from, to, brand_id: f.brand_id, campaign_id: f.campaign_id }).filter(([, v]) => v)).toString();
+  shell('shoots', `<div class="row"><h1 class="grow">Çekim takvimi</h1>${W ? '<button class="btn p" onclick="A.shootNew()">+ Çekim ekle</button>' : ''}</div>
+  <div id="sform"></div>
+  <div class="row shbar"><div class="seg">${[['hafta', 'Hafta'], ['ay', 'Ay'], ['liste', 'Liste']].map(([k, t]) => `<button class="btn s ${view === k ? 'p' : ''}" onclick="sessionStorage.sview='${k}';route()">${t}</button>`).join('')}</div>
+    <button class="btn s" onclick="A.shootNav(-1)" aria-label="Önceki">‹</button><button class="btn s" onclick="sessionStorage.sanchor='';route()">Bugün</button><button class="btn s" onclick="A.shootNav(1)" aria-label="Sonraki">›</button><b class="grow">${esc(label)}</b><span class="muted">${d.rows.length} çekim</span></div>
+  <form class="row" id="shf" onchange="A.shootFilter(this)">
+    <select name="brand_id"><option value="">Tüm markalar</option>${opt(brandsL, f.brand_id)}</select>
+    <select name="campaign_id"><option value="">Tüm kampanyalar</option>${opt(camps, f.campaign_id)}</select>
+    <select name="influencer_id"><option value="">Tüm influencerlar</option>${opt(infs, f.influencer_id)}</select>
+    <select name="assignee_id"><option value="">Tüm sorumlular</option>${opt(team, f.assignee_id)}</select>
+  </form>
+  ${body}
+  <div class="card plancard"><h3>Çekim planı (Infy şablonu)</h3>
+    <p class="muted">${planReady ? `Bu görünümdeki çekimlerden Canva'daki “Çekim Planı” düzeninde sunum hazırlanır: kapak (marka logosu), Çekim Tarihleri, takipçi · kullanıcı adı · tarih · saat tablosu, Teşekkürler. Fiyat ve iç not girmez.` : 'Çekim planı hazırlamak için yukarıdan bir marka ya da kampanya seçin.'}</p>
+    ${planReady ? `<div class="row"><a class="btn" href="/api/shoots/plan?${planQs}" target="_blank" rel="noopener">Önizle</a><a class="btn p" href="/api/shoots/plan/pdf?${planQs}">PDF indir</a>${W ? `<button class="btn" onclick="A.shootCanva(this)">Canva'da düzenle</button>` : ''}<button class="btn" onclick="A.shootCopy()">Tabloyu kopyala</button></div>
+    <p class="muted" style="margin:4px 0 0">“Canva'da düzenle”, sunumu Canva hesabınıza düzenlenebilir tasarım olarak aktarır; düzenleyip Canva'dan paylaşabilirsiniz (Canva bağlantısı gerekir). “Tabloyu kopyala” satırları Canva'daki mevcut tablonuza yapıştırmak içindir.</p>` : ''}</div>`);
+}
+A.shootNav = (dir) => {
+  const view = sessionStorage.sview || (innerWidth <= 900 ? 'liste' : 'hafta'); const a = parseD(sessionStorage.sanchor || isoD(new Date()));
+  if (view === 'ay') a.setMonth(a.getMonth() + dir); else a.setDate(a.getDate() + (view === 'hafta' ? 7 : 60) * dir);
+  sessionStorage.sanchor = isoD(a); route();
+};
+A.shootFilter = (form) => { sessionStorage.sf = JSON.stringify(Object.fromEntries(Object.entries(formData(form)).filter(([, v]) => v))); route(); };
+A.shootNew = (date) => A.shootForm({ date: date || isoD(new Date()), status: 'planlandi', brand_id: SH_CTX?.f.brand_id, campaign_id: SH_CTX?.f.campaign_id, assignee_id: ME.user.id });
+A.shootEdit = (id) => A.shootForm(SH_CTX.rows.find((x) => x.id === id));
+A.shootForm = (s) => {
+  const { brandsL, camps, infs, team } = SH_CTX;
+  const opt = (list, sel) => list.map((x) => `<option value="${x.id}" ${String(sel ?? '') === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  $('#sform').innerHTML = `<form class="card form" id="shform"><h3 style="grid-column:1/-1;margin:0">${s.id ? 'Çekimi düzenle' : 'Yeni çekim'}</h3>
+    <label>Tarih*<input type="date" name="date" value="${esc(s.date || '')}" required></label>
+    <label>Başlangıç saati<input type="time" name="start_time" value="${esc(s.start_time || '')}"></label>
+    <label>Bitiş saati<input type="time" name="end_time" value="${esc(s.end_time || '')}"></label>
+    <label>Durum<select name="status">${Object.entries(SH_ST).map(([k, [t]]) => `<option value="${k}" ${s.status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label>Influencer<select name="influencer_id"><option value="">Seçin…</option>${opt(infs, s.influencer_id)}</select></label>
+    <label>Marka<select name="brand_id"><option value="">—</option>${opt(brandsL, s.brand_id)}</select></label>
+    <label>Kampanya<select name="campaign_id"><option value="">—</option>${opt(camps, s.campaign_id)}</select></label>
+    <label>Ekipten sorumlu<select name="assignee_id"><option value="">—</option>${opt(team, s.assignee_id)}</select></label>
+    <label>Mekan<input name="location" value="${esc(s.location || '')}" placeholder="ör. Maltepe Piazza şubesi"></label>
+    <label>Adres<input name="address" value="${esc(s.address || '')}"></label>
+    <label>Harita bağlantısı<input name="maps_url" value="${esc(s.maps_url || '')}" placeholder="https://maps.app.goo.gl/…"></label>
+    <label>Mekanda iletişim<input name="contact" value="${esc(s.contact || '')}" placeholder="Ad, telefon"></label>
+    <label>Başlık (influencer yoksa)<input name="title" value="${esc(s.title || '')}" placeholder="ör. Ürün çekimi"></label>
+    <label style="grid-column:1/-1">Not<textarea name="notes" rows="2">${esc(s.notes || '')}</textarea></label>
+    <div class="row" style="grid-column:1/-1;margin:0"><button class="btn p">Kaydet</button><button type="button" class="btn" onclick="$('#sform').innerHTML=''">Vazgeç</button>${s.id ? `<span class="grow"></span><button type="button" class="btn" onclick="A.shootDel(${s.id})">Sil</button>` : ''}</div></form>`;
+  $('#shform').onsubmit = async (e) => {
+    e.preventDefault(); const b = formData(e.target);
+    if (s.id) await api('/shoots/' + s.id, { method: 'PUT', body: b }); else await api('/shoots', { body: b });
+    toast(s.id ? 'Çekim güncellendi' : 'Çekim eklendi'); sessionStorage.sanchor = b.date; route();
+  };
+  $('#sform').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+};
+A.shootDel = async (id) => { if (!confirm('Çekim silinsin mi?')) return; await api('/shoots/' + id, { method: 'DELETE' }); toast('Çekim silindi'); route(); };
+A.shootCopy = async () => {
+  const rows = SH_CTX.rows.filter((s) => s.status !== 'iptal');
+  const tsv = ['Takipçi sayısı\tKullanıcı adı\tTarih\tSaat', ...rows.map((s) => [s.followers != null ? numf(s.followers) : '', s.handle || s.influencer || s.title || '', shootDay(s.date), s.start_time || ''].join('\t'))].join('\n');
+  try { await navigator.clipboard.writeText(tsv); toast(`${rows.length} satır kopyalandı — Canva'daki tabloya yapıştırabilirsiniz`); } catch { toast('Kopyalanamadı; tarayıcı izin vermedi'); }
+};
+A.shootCanva = async (btn) => {
+  const f = SH_CTX.f; btn.disabled = true; btn.textContent = 'Canva’ya aktarılıyor…';
+  try { const r = await api('/shoots/plan/canva', { body: { from: SH_CTX.from, to: SH_CTX.to, brand_id: f.brand_id, campaign_id: f.campaign_id } }); toast('Çekim planı Canva’da açılıyor'); if (r.edit_url) window.open(r.edit_url, '_blank', 'noopener'); }
+  finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Canva’da düzenle'; } }
+};
+
 // ---------- Bildirimler (web sitesi başvuruları vb.) ----------
 let NOTIF = { unread: 0, items: [] };
 const timeAgo = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000; if (s < 60) return 'az önce'; if (s < 3600) return Math.floor(s / 60) + ' dk önce'; if (s < 86400) return Math.floor(s / 3600) + ' sa önce'; if (s < 7 * 86400) return Math.floor(s / 86400) + ' gün önce'; return new Date(iso).toLocaleDateString('tr-TR'); };

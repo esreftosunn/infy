@@ -202,6 +202,19 @@ export function registerCanva(ctx) {
   };
   R('GET', '/api/integrations/canva', ({ ws }) => ctx.canvaStatus(ws));
 
+  // ---- PDF/PPTX dosyasını Canva'ya düzenlenebilir tasarım olarak aktar (Design Import API; marka şablonu gerekmez) ----
+  ctx.canvaConnected = (ws) => !!conn(ws);
+  ctx.canvaImport = async (ws, buf, title, mime = 'application/pdf') => {
+    const meta = { title_base64: Buffer.from(String(title || 'Infy').slice(0, 255)).toString('base64'), mime_type: mime };
+    const d = await api(ws, '/v1/imports', { method: 'POST', raw: buf, headers: { 'Content-Type': 'application/octet-stream', 'Import-Metadata': JSON.stringify(meta) } });
+    let job = d.job || {};
+    if (job.status === 'in_progress') job = await poll(ws, `/v1/imports/${encodeURIComponent(job.id)}`, { timeoutMs: 90_000 });
+    if (job.status === 'in_progress') throw new HttpErr(504, 'Canva aktarımı uzun sürdü; birkaç dakika sonra Canva’da “Son tasarımlar”a bakın.');
+    const des = job.result?.designs?.[0];
+    if (job.status !== 'success' || !des) throw new HttpErr(502, 'Canva dosyayı içe aktaramadı' + (job.error?.message ? ': ' + job.error.message : ''));
+    return { id: des.id, title: des.title, edit_url: des.urls?.edit_url || null, view_url: des.urls?.view_url || null };
+  };
+
   // ---- Marka şablonları ve alan eşleme ----
   R('GET', '/api/canva/brand-templates', async ({ ws, query }) => {
     const qs = new URLSearchParams({ dataset: 'non_empty', limit: '50', sort_by: 'modified_descending' });

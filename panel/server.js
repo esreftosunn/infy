@@ -11,6 +11,7 @@ import { registerFeatures, addMonths } from './lib/features.js';
 import { callClaude, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_FAST_MODEL } from './lib/ai.js';
 import { registerCanva } from './lib/canva.js';
 import { registerReports } from './lib/reports.js';
+import { registerShoots } from './lib/shoots.js';
 import { registerAssistant } from './lib/assistant.js';
 import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC } from './lib/security.js';
 
@@ -606,6 +607,7 @@ R('GET', '/api/today', ({ u, ws, query }) => {
     awaiting_approval: all(`SELECT d.*, c.name campaign, i.name influencer FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id LEFT JOIN influencers i ON i.id=d.influencer_id WHERE c.ws=? AND d.status IN ('ic_kontrol','marka_onayi') ${own}`, ws),
     upcoming_publish: all(`SELECT d.*, c.name campaign, i.name influencer FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id LEFT JOIN influencers i ON i.id=d.influencer_id WHERE c.ws=? AND d.publish_date BETWEEN ? AND ? AND d.status!='yayinda' ${own} ORDER BY d.publish_date`, ws, today(), addDays(7)),
     rights_expiring: all(`SELECT d.*, c.name campaign, i.name influencer FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id LEFT JOIN influencers i ON i.id=d.influencer_id WHERE c.ws=? AND d.usage_end BETWEEN ? AND ? ${own}`, ws, today(), addDays(14)),
+    shoots: SHOOTS.upcomingShoots(ws, today(), addDays(7)),
     follow_ups: all(`SELECT id,name,next_step,follow_up FROM brands WHERE ws=? AND follow_up<=? ${team ? '' : 'AND owner_id=' + +u.id} ORDER BY follow_up`, ws, addDays(1)),
     collections: can(u, 'finance.r') ? all(`SELECT f.*, c.name campaign FROM finance_entries f LEFT JOIN campaigns c ON c.id=f.campaign_id WHERE f.ws=? AND f.kind='invoice' AND f.status='bekliyor' AND f.due_date<=? ORDER BY f.due_date`, ws, addDays(7)) : null,
     payments: can(u, 'finance.r') ? all(`SELECT f.*, c.name campaign FROM finance_entries f LEFT JOIN campaigns c ON c.id=f.campaign_id WHERE f.ws=? AND f.kind='cost' AND f.status='bekliyor' AND f.due_date<=? ORDER BY f.due_date`, ws, addDays(7)) : null,
@@ -3121,6 +3123,8 @@ const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, own
 registerFeatures(FEAT);
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);
+const SHOOTS = { ...FEAT, CANVA };
+registerShoots(SHOOTS);
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
 
