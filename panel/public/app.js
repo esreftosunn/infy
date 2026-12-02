@@ -735,7 +735,7 @@ async function finance() {
              <div class="muted">Son başarılı eşitleme: ${pc.last_sync_at ? new Date(pc.last_sync_at).toLocaleString('tr-TR') : 'Henüz eşitlenmedi'}</div>`
           : `<span class="pill r">Bağlı değil</span> <span class="muted">Cari ve satış faturalarını okumak için Ayarlar › Entegrasyonlar’dan Paraşüt’ü bağla.</span>`}
       </div>
-      ${pc && can('finance.w') ? `<button class="btn p" onclick="A.parasutSync()">Paraşüt’ten eşitle</button>` : `<a class="btn" href="#/integrations">Entegrasyon ayarları</a>`}
+      ${pc && can('finance.w') ? `<button class="btn p" onclick="A.parasutSync()">Paraşüt’ten eşitle</button> <button class="btn" onclick="A.parasutSyncAll(this)">Tüm geçmişi çek</button>` : `<a class="btn" href="#/integrations">Entegrasyon ayarları</a>`}
     </div>
     ${pc?.last_error ? `<div class="warn"><b>Bağlantı / eşitleme hatası:</b> ${esc(pc.last_error)}</div>` : ''}
     ${p.invoices.length ? `<div class="scroll" style="margin-top:8px"><table>
@@ -773,6 +773,15 @@ async function finance() {
   $('#as').onsubmit = (e) => { e.preventDefault(); A.ask(formData(e.target).q); };
 }
 A.parasutSync = async () => { const r = await api('/parasut/sync', { body: {} }); toast(`Eşitlendi: ${r.contacts} cari, ${r.invoices} fatura`); route(); };
+A.parasutSyncAll = async (btn) => {
+  if (!confirm('Paraşüt’teki tüm cari ve satış faturası geçmişi çekilecek. Kayıt sayısına göre birkaç dakika sürebilir. Başlatılsın mı?')) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Geçmiş çekiliyor…'; }
+  try {
+    const r = await api('/parasut/sync', { body: { full: true } });
+    toast(`Tüm geçmiş çekildi: ${r.contacts} cari, ${r.invoices} fatura${r.oldest_invoice ? ` (en eski: ${new Date(r.oldest_invoice).toLocaleDateString('tr-TR')})` : ''}${r.truncated ? ' — sınıra ulaşıldı, tekrar çalıştırın' : ''}`, 8000);
+    route();
+  } finally { if (btn?.isConnected) { btn.disabled = false; btn.textContent = 'Tüm geçmişi çek'; } }
+};
 A.parasutMatch = async (e, extId) => { e.preventDefault(); const f = formData(e.target); await api('/parasut/invoices/' + encodeURIComponent(extId) + '/match', { body: { brand_id: f.brand_id ? +f.brand_id : null, campaign_id: +f.campaign_id } }); toast('Fatura eşleştirildi'); route(); };
 A.ask = async (q) => { const r = await api('/assistant', { body: { question: q } }); $('#ans').innerHTML = `<div class="card"><b>${esc(r.answer)}</b><div class="muted">Tarih aralığı: ${esc(r.range || '-')} · Para birimi: ${esc(r.currency || '-')} · Kaynak: veritabanı hesaplaması</div><details><summary>Dayanak kayıtlar (${r.basis.length})</summary><pre>${esc(JSON.stringify(r.basis, null, 1))}</pre></details></div>`; };
 
@@ -1051,7 +1060,7 @@ async function integrations(_id, _sub, qs = {}) {
       <p class="muted">Redirect URI: <code>${esc(p.redirect_uri)}</code></p>
       <div class="row">
         ${p.connected
-          ? `${can('finance.w') ? `<button class="btn p" onclick="A.parasutSync()">Şimdi eşitle</button>` : ''}<a class="btn" href="#/finance">Finans’ta gör</a>${can('integration.w') ? `<button class="btn" onclick="A.parasutDisconnect()">Bağlantıyı kes</button>` : ''}`
+          ? `${can('finance.w') ? `<button class="btn p" onclick="A.parasutSync()">Şimdi eşitle</button><button class="btn" onclick="A.parasutSyncAll(this)">Tüm geçmişi çek</button>` : ''}<a class="btn" href="#/finance">Finans’ta gör</a>${can('integration.w') ? `<button class="btn" onclick="A.parasutDisconnect()">Bağlantıyı kes</button>` : ''}`
           : can('integration.w') ? `<button class="btn p" onclick="A.parasutConnect()">Paraşüt’ü bağla</button>` : '<span class="muted">Bağlantı yetkisi: Ajans sahibi / Finans</span>'}
       </div>
       ${!p.configured ? `<p class="muted">Gereken ortam değişkenleri: <code>${esc(p.need)}</code></p>` : ''}

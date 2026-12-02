@@ -1257,18 +1257,38 @@ R('POST', '/api/integrations/parasut/disconnect', ({ u, ws }) => {
   return { ok: true };
 });
 
-R('POST', '/api/parasut/sync', async ({ u, ws }) => {
+// Paraşüt listelerini sayfa sayfa çeker (sayfa başına 25 kayıt). Hız sınırına takılmamak için istekler arasında bekler, 429'da yeniden dener.
+const PARASUT_GAP_MS = Number(process.env.PARASUT_GAP_MS ?? 1100);
+async function parasutFetchAll(url, headers, maxPages) {
+  const out = { data: [], included: [], pages: 0, total_pages: 1 };
+  for (let page = 1; page <= maxPages; page++) {
+    const sep = url.includes('?') ? '&' : '?';
+    let r, d, tries = 0;
+    for (;;) {
+      r = await fetch(`${url}${sep}page[size]=25&page[number]=${page}`, { headers });
+      if (r.status !== 429 || tries >= 4) break;
+      tries++; await new Promise((ok) => setTimeout(ok, (Number(r.headers.get('retry-after')) || 10) * 1000));
+    }
+    d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`Paraşüt API hatası (${url.split('/').pop().split('?')[0]}: ${r.status}, sayfa ${page})`);
+    out.data.push(...(d.data || [])); out.included.push(...(d.included || [])); out.pages = page;
+    out.total_pages = Number(d.meta?.total_pages) || (d.data?.length === 25 ? page + 1 : page);
+    if (page >= out.total_pages || !(d.data || []).length) break;
+    if (PARASUT_GAP_MS) await new Promise((ok) => setTimeout(ok, PARASUT_GAP_MS));
+  }
+  return out;
+}
+R('POST', '/api/parasut/sync', async ({ u, ws, body }) => {
   need(u, 'finance.w');
   const { access, conn } = await getParasutAccessToken(ws);
   const cfg = parasutCfg();
   const headers = { Authorization: 'Bearer ' + access, Accept: 'application/json' };
+  const full = !!body?.full; // true: tüm geçmiş; false: son 25 cari ve fatura
+  const maxPages = full ? Math.min(Number(process.env.PARASUT_MAX_PAGES || 400), 400) : 1;
   try {
-    const [cr, ir] = await Promise.all([
-      fetch(`${cfg.apiBase}/${encodeURIComponent(conn.company_id)}/contacts?page[size]=25`, { headers }),
-      fetch(`${cfg.apiBase}/${encodeURIComponent(conn.company_id)}/sales_invoices?include=contact&page[size]=25&sort=-issue_date`, { headers }),
-    ]);
-    const [cd, idata] = await Promise.all([cr.json().catch(() => ({})), ir.json().catch(() => ({}))]);
-    if (!cr.ok || !ir.ok) throw new Error(`Paraşüt API hatası (contacts: ${cr.status}, invoices: ${ir.status})`);
+    const base = `${cfg.apiBase}/${encodeURIComponent(conn.company_id)}`;
+    const cd = await parasutFetchAll(`${base}/contacts`, headers, maxPages);
+    const idata = await parasutFetchAll(`${base}/sales_invoices?include=contact&sort=-issue_date`, headers, maxPages);
     const ts = now();
     const incContacts = Object.fromEntries((idata.included || []).filter((x) => x.type === 'contacts').map((x) => [String(x.id), x.attributes?.name || '']));
     db.exec('BEGIN');
@@ -1300,8 +1320,10 @@ R('POST', '/api/parasut/sync', async ({ u, ws }) => {
       run('UPDATE parasut_connections SET last_sync_at=?, last_error=NULL, updated_at=? WHERE ws=?', ts, ts, ws);
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
-    audit(u, ws, 'paraşüt eşitle', 'entegrasyon', null, { contacts: (cd.data || []).length, invoices: (idata.data || []).length });
-    return { ok: true, synced_at: ts, contacts: (cd.data || []).length, invoices: (idata.data || []).length };
+    const oldest = one('SELECT MIN(issue_date) d FROM parasut_invoices WHERE ws=?', ws)?.d || null;
+    const truncated = full && (cd.pages < cd.total_pages || idata.pages < idata.total_pages);
+    audit(u, ws, full ? 'paraşüt tüm geçmişi çek' : 'paraşüt eşitle', 'entegrasyon', null, { contacts: cd.data.length, invoices: idata.data.length, pages: cd.pages + idata.pages, truncated });
+    return { ok: true, full, synced_at: ts, contacts: cd.data.length, invoices: idata.data.length, oldest_invoice: oldest, truncated };
   } catch (e) {
     run('UPDATE parasut_connections SET last_error=?, updated_at=? WHERE ws=?', e.message, now(), ws);
     throw new HttpErr(502, e.message);

@@ -1008,6 +1008,57 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   } finally { live.kill(); }
   ok('Kullanıcı yönetimi (ekle, rol değiştir, erişimi kapat) ve taşıma paketi: sahip indirir, canlıya şifre + onayla aktarılır, tokenlar/oturumlar/2FA taşınmaz, canlıda Claude bağlantısı canlı adresi kullanır');
 }
+// 24. Paraşüt tüm geçmişi çekme: sayfalama, 429'da yeniden deneme, tekrar çalıştırmada çift kayıt yok
+{
+  const PCALLS = [];
+  let first429 = true;
+  const pmock = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x'); PCALLS.push(u.pathname + u.search);
+    assert.equal(req.headers.authorization, 'Bearer test-access');
+    const page = Number(u.searchParams.get('page[number]') || 1), size = Number(u.searchParams.get('page[size]'));
+    assert.equal(size, 25);
+    const send = (code, obj, h = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...h }); res.end(JSON.stringify(obj)); };
+    if (u.pathname === '/v4/777/contacts') {
+      const total = 60, pages = Math.ceil(total / 25);
+      const data = Array.from({ length: Math.max(0, Math.min(25, total - (page - 1) * 25)) }, (_, i) => ({ id: String((page - 1) * 25 + i + 1), type: 'contacts', attributes: { name: `Cari ${(page - 1) * 25 + i + 1}`, email: '', contact_type: 'company' } }));
+      return send(200, { data, meta: { total_pages: pages, current_page: page } });
+    }
+    if (u.pathname === '/v4/777/sales_invoices') {
+      if (first429 && page === 2) { first429 = false; return send(429, { errors: [{ title: 'Too many' }] }, { 'Retry-After': '1' }); }
+      const total = 30, pages = 2;
+      const data = Array.from({ length: page === 1 ? 25 : 5 }, (_, i) => { const n = (page - 1) * 25 + i + 1; return { id: `inv${n}`, type: 'sales_invoices', attributes: { invoice_series: 'INF', invoice_id: n, issue_date: `2025-${String(1 + (n % 12)).padStart(2, '0')}-10`, currency: 'TRL', net_total: '1000.0', gross_total: '1200.0', remaining: n % 2 ? '0.0' : '1200.0' }, relationships: { contact: { data: { id: '1', type: 'contacts' } } } }; });
+      return send(200, { data, included: [{ id: '1', type: 'contacts', attributes: { name: 'Cari 1' } }], meta: { total_pages: pages, current_page: page } });
+    }
+    send(404, {});
+  });
+  await new Promise((ok) => pmock.listen(3991, ok));
+  const PD = '/tmp/infy-parasut-test'; fs.rmSync(PD, { recursive: true, force: true }); fs.mkdirSync(PD);
+  const KEY = 'test-token-key-24';
+  const ps = await new Promise((ok) => { const p6 = spawn('node', ['server.js'], { env: { ...process.env, PORT: 3992, DB_FILE: PD + '/infy.db', TOKEN_ENCRYPTION_KEY: KEY, PARASUT_ENV: 'production', PARASUT_API_BASE: 'http://localhost:3991/v4', PARASUT_GAP_MS: '0', BACKUP_DISABLED: '1', AUTO_DIGEST: '0' }, stdio: ['ignore', 'pipe', 'inherit'] }); p6.stdout.on('data', (d) => { if (String(d).includes('http')) ok(p6); }); });
+  try {
+    const enc = (plain) => { const k = crypto.createHash('sha256').update(KEY).digest(); const iv = crypto.randomBytes(12); const c = crypto.createCipheriv('aes-256-gcm', k, iv); const e = Buffer.concat([c.update(plain, 'utf8'), c.final()]); return `${iv.toString('base64')}.${c.getAuthTag().toString('base64')}.${e.toString('base64')}`; };
+    const pdb = new DatabaseSync(PD + '/infy.db');
+    pdb.prepare("INSERT INTO parasut_connections(ws,env,company_id,access_token_enc,expires_at,connected_at,updated_at) VALUES(1,'production','777',?,?,?,?)").run(enc('test-access'), Date.now() + 3600e3, new Date().toISOString(), new Date().toISOString());
+    pdb.close();
+    let ck = '';
+    const c6 = async (path, body) => { const r = await fetch('http://localhost:3992/api' + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', cookie: ck }, body: body ? JSON.stringify(body) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) ck = sc.split(';')[0]; return { s: r.status, d: await r.json().catch(() => ({})) }; };
+    await c6('/login', { email: 'sahip@infy.local', password: 'infy2026' });
+    await c6('/me/password', { current: 'infy2026', new: 'ParasutTest2026' });
+    const quick = await c6('/parasut/sync', {}); assert.equal(quick.s, 200, JSON.stringify(quick.d));
+    assert.equal(quick.d.contacts, 25); assert.equal(quick.d.invoices, 25); assert.equal(quick.d.full, false);
+    PCALLS.length = 0;
+    const t0 = Date.now();
+    const full = await c6('/parasut/sync', { full: true }); assert.equal(full.s, 200, JSON.stringify(full.d));
+    assert.equal(full.d.contacts, 60); assert.equal(full.d.invoices, 30); assert.equal(full.d.truncated, false);
+    assert.ok(Date.now() - t0 >= 900, '429 sonrası beklenmeli');
+    assert.equal(PCALLS.filter((c) => c.includes('sales_invoices') && c.includes('page[number]=2')).length, 2); // 429 + yeniden deneme
+    const again = await c6('/parasut/sync', { full: true }); assert.equal(again.s, 200);
+    const data = (await c6('/parasut/data')).d;
+    assert.equal(data.contacts.length, 60); assert.equal(data.invoices.length, 30); // tekrar çalıştırma çift kayıt üretmez
+    assert.ok(data.invoices.some((i) => i.invoice_no === 'INF30' && i.contact_name === 'Cari 1'));
+  } finally { ps.kill(); pmock.close(); }
+  ok('Paraşüt tüm geçmişi çekme: 25’erli sayfalama, 429’da bekleyip yeniden deneme, tekrar çalıştırmada çift kayıt yok');
+}
 // 10. Kalıcılık
 srv.kill(); await new Promise((r) => setTimeout(r, 300)); srv = await start();
 assert.equal((await call('fin', '/campaigns/' + camp)).d.finance.gross_profit, 60000);
