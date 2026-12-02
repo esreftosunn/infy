@@ -57,12 +57,13 @@ function shell(active, html) {
   // Mobil: alt sekme çubuğu (en sık kullanılanlar) + soldan açılan tam menü
   const tabs = [['today', 'Bugün', 'home'], ['tasks', 'Yapılacaklar', 'check'], ['campaigns', 'Kampanyalar', 'flag'], ['quotes', 'Teklifler', 'doc']];
   const tabbar = `<div class="tabbar" role="navigation" aria-label="Kısayollar">${tabs.map(([k, t, i]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}" ${active === k ? 'aria-current="page"' : ''}>${ICON[i]}<span>${t}</span></a>`).join('')}<button type="button" onclick="A.navOpen()" aria-label="Tüm menü" aria-controls="sidenav" class="${tabs.some(([k]) => k === active) ? '' : 'on'}">${ICON.menu}<span>Menü</span></button></div>`;
-  const mbar = `<header class="mbar"><button type="button" class="mmenu" onclick="A.navOpen()" aria-label="Menüyü aç" aria-controls="sidenav">${ICON.menu}</button><a class="mlogo" href="#/today"><img src="/infy-logo-white.png" alt="Infy"></a><span class="mtitle">${esc(title)}</span></header>`;
-  $('#app').innerHTML = `${mbar}<div class="layout"><div class="nscrim" onclick="A.navClose()"></div><nav id="sidenav" class="side" aria-label="Ana menü"><button type="button" class="nclose" onclick="A.navClose()" aria-label="Menüyü kapat">×</button><a class="logo" href="#/today"><img src="/infy-logo-white.png" alt="Infy"></a>${G.map(([g, items]) => `<div class="grp">${g}</div>${items.map(([k, t]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}" ${active === k ? 'aria-current="page"' : ''}>${t}</a>`).join('')}`).join('')}
+  const mbar = `<header class="mbar"><button type="button" class="mmenu" onclick="A.navOpen()" aria-label="Menüyü aç" aria-controls="sidenav">${ICON.menu}</button><a class="mlogo" href="#/today"><img src="/infy-logo-white.png" alt="Infy"></a><span class="mtitle">${esc(title)}</span><button type="button" class="bell" onclick="A.notifOpen(this)" aria-label="Bildirimler" aria-haspopup="dialog">${ICON.bell}<span class="bdot" hidden></span></button></header>`;
+  $('#app').innerHTML = `${mbar}<div class="layout"><div class="nscrim" onclick="A.navClose()"></div><nav id="sidenav" class="side" aria-label="Ana menü"><button type="button" class="nclose" onclick="A.navClose()" aria-label="Menüyü kapat">×</button><div class="navtop"><a class="logo" href="#/today"><img src="/infy-logo-white.png" alt="Infy"></a><button type="button" class="bell" onclick="A.notifOpen(this)" aria-label="Bildirimler" aria-haspopup="dialog">${ICON.bell}<span class="bdot" hidden></span></button></div>${G.map(([g, items]) => `<div class="grp">${g}</div>${items.map(([k, t]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}" ${active === k ? 'aria-current="page"' : ''}>${t}</a>`).join('')}`).join('')}
   <div class="foot"><select aria-label="Çalışma alanı" onchange="A.ws(this.value)">${ME.workspaces.map((w) => `<option value="${w.id}" ${w.id === ME.ws.id ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select><div class="who">${esc(ME.user.name)}</div>${ME.user.name.toLocaleLowerCase('tr') !== ME.user.role_tr.toLocaleLowerCase('tr') ? `<div>${esc(ME.user.role_tr)}</div>` : ''}<a href="#" onclick="A.logout();return false">Çıkış yap</a></div></nav>
   <main>${ME.ws.is_demo ? '<div class="warn">Demo çalışma alanındasın. Buradaki örnek veriler gerçek kayıtlardan ayrı tutulur.</div>' : ''}${html}</main></div>`;
   $('#app').insertAdjacentHTML('beforeend', tabbar);
   wrapTables($('main'));
+  paintBell();
   const tabOn = $('.tabs a.on'); if (tabOn) tabOn.parentElement.scrollLeft = tabOn.offsetLeft - 16;
   window.scrollTo(0, 0);
 }
@@ -72,6 +73,7 @@ const ICON = {
   flag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 0h11l-2 4 2 4H5"/></svg>',
   doc: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M8.5 13h7M8.5 17h5"/></svg>',
   menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg>',
 };
 // Geniş tablolar dar ekranda sayfayı taşırmasın: kendi yatay kaydırma kutusuna alınır
 function wrapTables(root) {
@@ -254,10 +256,88 @@ A.subEdit = async (id, cur) => { const title = prompt('Alt maddeyi düzenle', cu
 A.subDel = async (id) => { await api('/subitems/' + id, { method: 'DELETE' }); route(); };
 
 // ---------- Markalar ----------
-async function brands() {
+// ---------- Bildirimler (web sitesi başvuruları vb.) ----------
+let NOTIF = { unread: 0, items: [] };
+const timeAgo = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000; if (s < 60) return 'az önce'; if (s < 3600) return Math.floor(s / 60) + ' dk önce'; if (s < 86400) return Math.floor(s / 3600) + ' sa önce'; if (s < 7 * 86400) return Math.floor(s / 86400) + ' gün önce'; return new Date(iso).toLocaleDateString('tr-TR'); };
+function paintBell() {
+  document.querySelectorAll('.bell').forEach((b) => { const d = b.querySelector('.bdot'); d.hidden = !NOTIF.unread; d.textContent = NOTIF.unread > 9 ? '9+' : NOTIF.unread || ''; b.setAttribute('aria-label', NOTIF.unread ? `Bildirimler, ${NOTIF.unread} okunmamış` : 'Bildirimler'); });
+  document.title = (NOTIF.unread ? `(${NOTIF.unread}) ` : '') + 'Infy Ajans Paneli';
+}
+async function pollNotif() {
+  if (!ME || document.hidden) return;
+  try { const r = await fetch('/api/notifications'); if (!r.ok) return; const d = await r.json(); const prev = NOTIF.unread; NOTIF = d; paintBell(); if (d.unread > prev && prev >= 0 && $('#npop')) renderNotifPop(); } catch { /* çevrimdışı */ }
+}
+setInterval(pollNotif, 45_000); document.addEventListener('visibilitychange', pollNotif); setTimeout(pollNotif, 800);
+function renderNotifPop() {
+  const pop = $('#npop'); if (!pop) return;
+  pop.innerHTML = `<div class="nphead"><b>Bildirimler</b>${NOTIF.unread ? `<button type="button" class="btn s" onclick="A.notifReadAll()">Tümünü okundu say</button>` : ''}<button type="button" class="npx" onclick="A.notifClose()" aria-label="Kapat">×</button></div>
+    <div class="nplist">${NOTIF.items.length ? NOTIF.items.map((n) => `<a href="${esc(/^#\/[\w/?=&-]*$/.test(n.link || '') ? n.link : '#/today')}" class="nitem ${n.read_at ? '' : 'unread'}" onclick="A.notifGo(${n.id})"><span class="nk ${esc(n.kind || '')}"></span><span><b>${esc(n.title)}</b>${n.body ? `<span class="muted">${esc(n.body)}</span>` : ''}<span class="muted">${timeAgo(n.created_at)}</span></span></a>`).join('') : '<div class="muted" style="padding:16px">Henüz bildirim yok. Web sitesinden marka ya da influencer başvurusu gelince burada görünür.</div>'}</div>`;
+}
+A.notifOpen = async (btn) => {
+  if ($('#npop')) return A.notifClose();
+  const pop = document.createElement('div'); pop.id = 'npop'; pop.className = 'npop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Bildirimler');
+  const r = btn.getBoundingClientRect(); const mobile = innerWidth <= 900;
+  if (!mobile) { pop.style.left = Math.max(8, r.left) + 'px'; pop.style.top = r.bottom + 8 + 'px'; }
+  document.body.appendChild(pop); renderNotifPop();
+  await pollNotif(); renderNotifPop();
+  setTimeout(() => document.addEventListener('click', A._npOutside), 0);
+};
+A._npOutside = (e) => { if (!e.target.closest('#npop, .bell')) A.notifClose(); };
+A.notifClose = () => { $('#npop')?.remove(); document.removeEventListener('click', A._npOutside); };
+A.notifGo = async (id) => { A.notifClose(); await api('/notifications/read', { body: { ids: [id] } }).catch(() => {}); pollNotif(); };
+A.notifReadAll = async () => { await api('/notifications/read', { body: { all: true } }); await pollNotif(); renderNotifPop(); };
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#npop')) A.notifClose(); });
+addEventListener('hashchange', () => A.notifClose());
+
+// ---------- Web sitesi başvuruları (Markalar ve Influencer havuzu içinde sekme) ----------
+const APP_ST = { yeni: ['Yeni', 'w'], incelendi: ['İncelendi', ''], eklendi: ['Eklendi', 'g'], reddedildi: ['Reddedildi', 'r'] };
+function appTabs(kind, on, newCount) {
+  const base = kind === 'brand' ? 'brands' : 'influencers';
+  return `<div class="tabs"><a href="#/${base}" class="${on ? '' : 'on'}">${kind === 'brand' ? 'Markalar' : 'Havuz'}</a><a href="#/${base}/applications" class="${on ? 'on' : ''}">${kind === 'brand' ? 'Marka başvuruları' : 'Influencer başvuruları'}${newCount ? ` <span class="pill w">${newCount} yeni</span>` : ''}</a></div>`;
+}
+async function applicationsView(kind, qs = {}) {
+  const st = qs.durum || '';
+  const d = await api(`/applications?kind=${kind}${st ? '&status=' + st : ''}`);
+  const W = kind === 'brand' ? can('brand.w') : can('inf.w');
+  const page = kind === 'brand' ? 'brands' : 'influencers';
+  const total = Object.values(d.counts).reduce((a, b) => a + b, 0);
+  const filt = `<div class="row">${[['', 'Tümü', total], ...Object.entries(APP_ST).map(([k, [t]]) => [k, t, d.counts[k] || 0])].map(([k, t, n]) => `<a class="btn s ${st === k ? 'p' : ''}" href="#/${page}/applications${k ? '?durum=' + k : ''}">${t} <span class="muted" style="color:inherit">${n}</span></a>`).join('')}<span class="grow"></span>${ME.user.role === 'owner' ? `<button class="btn s" onclick="A.appImport(this,'${kind}')">Eski site kayıtlarını aktar</button>` : ''}</div>`;
+  const card = (a) => {
+    const [stt, cls] = APP_ST[a.status] || [a.status, ''];
+    const contact = [a.email && `<a href="mailto:${esc(a.email)}">${esc(a.email)}</a>`, a.phone && `<a href="tel:${esc(a.phone.replace(/[^\d+]/g, ''))}">${esc(a.phone)}</a>`].filter(Boolean).join(' · ');
+    const head = kind === 'brand' ? `<b>${esc(a.brand_name)}</b> <span class="muted">${esc(a.name)}${a.position ? ' · ' + esc(a.position) : ''}</span>` : `<b>${esc(a.name)}</b> <span class="muted">${esc(a.social || '')}${a.followers ? ' · ' + esc(a.followers) + ' takipçi' : ''}${a.category ? ' · ' + esc(a.category) : ''}</span>`;
+    const link = a.brand_id ? `<a class="btn s" href="#/brand/${a.brand_id}">Markayı aç</a>` : a.influencer_id ? `<a class="btn s" href="#/influencer/${a.influencer_id}">Profili aç</a>` : '';
+    return `<div class="card appcard ${a.status === 'yeni' ? 'isnew' : ''}">
+      <div class="row" style="margin:0"><span class="grow">${head}</span><span class="pill ${cls}">${stt}</span></div>
+      <div class="muted">${contact}${a.web ? ` · <a href="${esc(safeUrl(/^https?:/i.test(a.web) ? a.web : 'https://' + a.web))}" target="_blank" rel="noopener">${esc(a.web)}</a>` : ''}</div>
+      ${a.message ? `<p class="appmsg">${esc(a.message)}</p>` : ''}
+      <div class="muted">${new Date(a.created_at).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })}${a.source === 'site-eski' ? ' · eski site panelinden aktarıldı' : ' · web sitesi'}${a.reviewer ? ' · ' + esc(a.reviewer) : ''}</div>
+      ${W ? `<div class="row" style="margin:8px 0 0">${link || `<button class="btn p s" onclick="A.appConvert(${a.id},this)">${kind === 'brand' ? 'Markalara ekle' : 'Havuza ekle'}</button>`}
+        ${a.status === 'yeni' ? `<button class="btn s" onclick="A.appSet(${a.id},'incelendi')">İncelendi</button>` : ''}${a.status !== 'reddedildi' && !link ? `<button class="btn s" onclick="A.appSet(${a.id},'reddedildi')">Reddet</button>` : ''}${a.status === 'reddedildi' ? `<button class="btn s" onclick="A.appSet(${a.id},'yeni')">Geri al</button>` : ''}
+        <span class="grow"></span><button class="btn s" onclick="A.appDel(${a.id})">Sil</button></div>` : ''}
+    </div>`;
+  };
+  return `${filt}${d.rows.length ? `<div class="appgrid">${d.rows.map(card).join('')}</div>` : `<div class="card muted">${st ? 'Bu durumda başvuru yok.' : `Henüz başvuru yok. infy.com.tr'deki ${kind === 'brand' ? 'marka' : 'influencer'} başvuru formu doldurulunca burada görünür ve bildirim gelir.`}</div>`}`;
+}
+A.appSet = async (id, status) => { await api('/applications/' + id, { method: 'PUT', body: { status } }); route(); };
+A.appDel = async (id) => { if (!confirm('Başvuru kalıcı olarak silinsin mi? (Kişisel bilgiler de silinir.)')) return; await api('/applications/' + id, { method: 'DELETE' }); toast('Başvuru silindi'); route(); };
+A.appConvert = async (id, btn) => { btn.disabled = true; try { const r = await api(`/applications/${id}/convert`, { body: {} }); toast(r.kind === 'brand' ? 'Markalara eklendi' : 'Influencer havuzuna eklendi'); route(); } finally { btn.disabled = false; } };
+A.appImport = async (btn, kind) => {
+  if (!confirm('Eski site panelindeki (infy.com.tr/admin.html) marka ve influencer başvuruları bu panele aktarılsın mı? Daha önce aktarılanlar tekrar eklenmez.')) return;
+  btn.disabled = true; btn.textContent = 'Aktarılıyor…';
+  try { const r = await api('/applications/import-site', { body: {} }); toast(`Aktarıldı: ${r.brand} marka, ${r.influencer} influencer başvurusu${r.skipped ? ` (${r.skipped} zaten vardı / eksikti)` : ''}`, 8000); route(); }
+  finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Eski site kayıtlarını aktar'; } }
+};
+
+async function brands(sub, _x, aqs = {}) {
+  const ac = await api('/applications/counts').catch(() => ({ brand: 0 }));
+  if (sub === 'applications') {
+    const body = await applicationsView('brand', aqs);
+    return shell('brands', `<div class="row"><h1 class="grow">Markalar ve satış fırsatları</h1></div>${appTabs('brand', true, ac.brand)}${body}`);
+  }
   const q = sessionStorage.bq || ''; const rows = await api('/brands?q=' + encodeURIComponent(q));
   shell('brands', `<div class="row"><h1 class="grow">Markalar ve satış fırsatları</h1>${can('brand.w') ? '<button class="btn p" onclick="A.newBrand()">+ Marka</button>' : ''}</div>
-  <div id="nb"></div><input placeholder="Türkçe arama (ör. gastronomi, şef)" value="${esc(q)}" oninput="sessionStorage.bq=this.value;clearTimeout(window._t);window._t=setTimeout(route,300)">
+  ${appTabs('brand', false, ac.brand)}<div id="nb"></div><input placeholder="Türkçe arama (ör. gastronomi, şef)" value="${esc(q)}" oninput="sessionStorage.bq=this.value;clearTimeout(window._t);window._t=setTimeout(route,300)">
   <table><tr><th>Marka</th><th>Sektör</th><th class="n">Tahmini bütçe</th><th>Sonraki adım</th><th>Takip</th></tr>
   ${rows.map((b) => `<tr><td><a href="#/brand/${b.id}" class="brandcell">${brandLogo(b, 32)}<span>${esc(b.name)}</span></a></td><td>${esc(b.sector)}</td><td class="n">${money(b.est_budget, b.currency)}</td><td>${esc(b.next_step)}</td><td>${esc(b.follow_up || '')}</td></tr>`).join('')}</table>`);
 }
@@ -327,12 +407,17 @@ A.opp = async (bid) => { const t = prompt('Fırsat başlığı'); if (t) { await
 // ---------- Influencer havuzu ----------
 const sel = new Set(JSON.parse(sessionStorage.sel || '[]'));
 const saveSel = () => (sessionStorage.sel = JSON.stringify([...sel]));
-async function influencers() {
+async function influencers(sub, _x, aqs = {}) {
+  const ac = can('inf.w') ? await api('/applications/counts').catch(() => ({ influencer: 0 })) : null;
+  if (sub === 'applications' && ac) {
+    const body = await applicationsView('influencer', aqs);
+    return shell('influencers', `<div class="row"><h1 class="grow">Influencer havuzu</h1></div>${appTabs('influencer', true, ac.influencer)}${body}`);
+  }
   const f = JSON.parse(sessionStorage.if || '{}'); const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
   const [rows, filters, brandsL] = await Promise.all([api('/influencers?' + qs), api('/filters'), api('/brands')]);
   const fol = (i) => i.accounts.map((a) => `<span class="pill">${esc(a.platform)} @${esc(a.handle)} ${a.followers != null ? numf(a.followers) : '<i title="Bilinmiyor">—</i>'}</span>`).join('');
   const pr = (i, t) => { const p = i.prices.find((x) => x.item_type === t); return p ? money(p.sell_price, p.currency) + (p.buy_price != null ? `<div class="muted">alış ${money(p.buy_price, p.currency)}</div>` : '') : '—'; };
-  shell('influencers', `<div class="row"><h1 class="grow">Influencer havuzu <span class="pill">${rows.length}</span></h1>${can('inf.w') ? '<button class="btn" onclick="A.newInf()">+ Hızlı ekle</button> <a class="btn" href="#/import">Excel/CSV aktar</a>' : ''}</div><div id="ni"></div>
+  shell('influencers', `<div class="row"><h1 class="grow">Influencer havuzu <span class="pill">${rows.length}</span></h1>${can('inf.w') ? '<button class="btn" onclick="A.newInf()">+ Hızlı ekle</button> <a class="btn" href="#/import">Excel/CSV aktar</a>' : ''}</div>${ac ? appTabs('influencer', false, ac.influencer) : ''}<div id="ni"></div>
   <form class="row" id="ff"><input name="q" placeholder="Ara: ad, @kullanıcı, kategori" value="${esc(f.q || '')}" class="grow"><input name="city" placeholder="Şehir" value="${esc(f.city || '')}" size="10"><input name="category" placeholder="Kategori" value="${esc(f.category || '')}" size="10">
   <select name="platform"><option value="">Platform</option>${['instagram', 'tiktok', 'youtube'].map((p) => `<option ${f.platform === p ? 'selected' : ''}>${p}</option>`)}</select><input name="min" type="number" placeholder="Min takipçi" value="${esc(f.min || '')}" size="8"><input name="max" type="number" placeholder="Max" value="${esc(f.max || '')}" size="8"><button class="btn">Filtrele</button><button type="button" class="btn" onclick="A.saveFilter()">Filtreyi kaydet</button></form>
   <div class="row">${filters.filter((x) => x.page === 'inf').map((x) => `<a class="pill" href="#" onclick='sessionStorage.if=${jsAttr(x.query)};route();return false'>★ ${esc(x.name)}</a>`).join('')}</div>

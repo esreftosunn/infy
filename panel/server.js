@@ -1511,6 +1511,171 @@ R('POST', '/api/campaigns/:id/parasut/invoice', async ({ u, ws, p, body }) => {
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 });
 
+// ---------- Web sitesi başvuruları (infy.com.tr → panel) ve bildirimler ----------
+// Site formları POST /api/public/apply/brand|influencer'a gönderir (CORS yalnızca izinli site kökenlerine açık, çerez kullanılmaz).
+const APPLY_ORIGINS = new Set((process.env.PUBLIC_FORM_ORIGINS || 'https://infy.com.tr,https://www.infy.com.tr').split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean));
+const APPLY_IP = rateLimiter({ windowMs: 10 * 60_000, max: 8 });
+const APP_KINDS = { brand: 'Marka', influencer: 'Influencer' };
+const appWs = () => +(process.env.PUBLIC_APPLY_WS || one('SELECT id FROM workspaces WHERE COALESCE(is_demo,0)=0 ORDER BY id LIMIT 1')?.id || 1);
+const clip = (v, n = 300) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, n);
+function cleanApplication(kind, b) {
+  const email = clip(b.email, 200).toLowerCase();
+  const phone = clip(b.phone, 40);
+  const a = kind === 'brand'
+    ? { name: clip(b.contactName ?? b.name, 120), brand_name: clip(b.brandName ?? b.brand_name, 160), position: clip(b.position, 120), web: clip(b.web, 300), message: clip(b.goals ?? b.message, 4000) }
+    : { name: clip(b.name, 120), social: clip(b.social, 300), followers: clip(b.followers, 40), category: clip(b.category, 160), message: clip(b.message, 4000) };
+  Object.assign(a, { email, phone });
+  if (!a.name) throw new HttpErr(400, 'Ad soyad zorunlu');
+  if (kind === 'brand' && !a.brand_name) throw new HttpErr(400, 'Marka adı zorunlu');
+  if (!email && !phone) throw new HttpErr(400, 'E-posta ya da telefon gerekli');
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpErr(400, 'Geçerli bir e-posta girin');
+  return a;
+}
+function notify(ws, kind, title, body, link, refId) {
+  run('INSERT INTO notifications(ws,kind,title,body,link,ref_id,created_at) VALUES(?,?,?,?,?,?,?)', ws, kind, clip(title, 200), clip(body, 500), link || null, refId || null, now());
+  run('DELETE FROM notifications WHERE ws=? AND id NOT IN (SELECT id FROM notifications WHERE ws=? ORDER BY id DESC LIMIT 500)', ws, ws);
+}
+function insertApplication(ws, kind, a, { source, createdAt, status = 'yeni', key }) {
+  const sk = key || null;
+  if (sk && one('SELECT id FROM applications WHERE source_key=?', sk)) return null;
+  return run(`INSERT INTO applications(ws,kind,status,name,brand_name,position,web,social,followers,category,phone,email,message,source,source_key,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ws, kind, status, a.name, a.brand_name || null, a.position || null, a.web || null, a.social || null, a.followers || null,
+  a.category || null, a.phone || null, a.email || null, a.message || null, source, sk, createdAt || now()).lastInsertRowid;
+}
+const appPerm = (u, kind, write) => kind === 'brand' ? (can(u, 'brand.w') || (!write && can(u, 'brand.r'))) : can(u, 'inf.w');
+const needApp = (u, kind, write) => { if (!APP_KINDS[kind]) throw new HttpErr(400, 'Geçersiz başvuru türü'); if (!appPerm(u, kind, write)) throw new HttpErr(403, 'Bu işlem için yetkiniz yok'); };
+
+R('POST', '/api/public/apply/:kind', ({ p, body, ip, req }) => {
+  const kind = p.kind;
+  if (!APP_KINDS[kind]) throw new HttpErr(404, 'Uç nokta yok');
+  if (!APPLY_IP(ip).ok) throw new HttpErr(429, 'Çok fazla başvuru gönderildi; biraz sonra tekrar deneyin');
+  if (clip(body.website || body.hp, 10)) return { ok: true }; // bot tuzağı (formdaki gizli alan doldurulmuşsa sessizce yok say)
+  const a = cleanApplication(kind, body);
+  const ws = appWs();
+  const key = 'form:' + crypto.createHash('sha256').update([kind, a.email || a.phone, String(a.brand_name || a.name).toLocaleLowerCase('tr-TR'), today()].join('|')).digest('hex').slice(0, 32);
+  const id = insertApplication(ws, kind, a, { source: 'site', key });
+  if (id) notify(ws, 'app_' + kind, kind === 'brand' ? `Yeni marka başvurusu: ${a.brand_name}` : `Yeni influencer başvurusu: ${a.name}`,
+    kind === 'brand' ? [a.name, a.position].filter(Boolean).join(' · ') : [a.social, a.followers && a.followers + ' takipçi', a.category].filter(Boolean).join(' · '),
+    kind === 'brand' ? '#/brands/applications' : '#/influencers/applications', id);
+  return { ok: true };
+}, { pub: true, cors: true });
+
+R('GET', '/api/applications', ({ u, ws, query }) => {
+  const kind = query.kind; needApp(u, kind, false);
+  const st = ['yeni', 'incelendi', 'eklendi', 'reddedildi'].includes(query.status) ? query.status : null;
+  const rows = all(`SELECT a.*, us.name reviewer FROM applications a LEFT JOIN users us ON us.id=a.reviewed_by WHERE a.ws=? AND a.kind=? ${st ? 'AND a.status=?' : ''} ORDER BY a.created_at DESC, a.id DESC LIMIT 1000`, ...(st ? [ws, kind, st] : [ws, kind]));
+  const counts = Object.fromEntries(all('SELECT status, COUNT(*) n FROM applications WHERE ws=? AND kind=? GROUP BY status', ws, kind).map((r) => [r.status, r.n]));
+  return { rows, counts };
+});
+R('GET', '/api/applications/counts', ({ u, ws }) => {
+  const c = (k) => appPerm(u, k, false) ? one("SELECT COUNT(*) n FROM applications WHERE ws=? AND kind=? AND status='yeni'", ws, k).n : 0;
+  return { brand: c('brand'), influencer: c('influencer') };
+});
+R('PUT', '/api/applications/:id', ({ u, ws, p, body }) => {
+  const a = owned('applications', p.id, ws); needApp(u, a.kind, true);
+  const status = body.status !== undefined ? (['yeni', 'incelendi', 'eklendi', 'reddedildi'].includes(body.status) ? body.status : (() => { throw new HttpErr(400, 'Geçersiz durum'); })()) : a.status;
+  run('UPDATE applications SET status=?, note=?, reviewed_by=?, reviewed_at=? WHERE id=?', status, body.note !== undefined ? clip(body.note, 2000) : a.note, u.id, now(), a.id);
+  return { ok: true };
+});
+R('DELETE', '/api/applications/:id', ({ u, ws, p }) => {
+  const a = owned('applications', p.id, ws); needApp(u, a.kind, true);
+  run('DELETE FROM applications WHERE id=?', a.id);
+  audit(u, ws, 'sil', 'başvuru', a.id, { kind: a.kind });
+  return { ok: true };
+});
+function parseFollowers(v) {
+  const s = String(v || '').toLowerCase().replace(/\s+/g, ' ').trim(); if (!s) return null;
+  const m = /([\d.,]+)\s*(k|b|bin|m|mn|milyon)?/.exec(s); if (!m) return null;
+  let n = m[1];
+  if (m[2]) n = Number(n.replace(',', '.')); else n = Number(n.replace(/[.,](?=\d{3}\b)/g, '').replace(',', '.'));
+  if (!Number.isFinite(n)) return null;
+  const mul = { k: 1e3, b: 1e3, bin: 1e3, m: 1e6, mn: 1e6, milyon: 1e6 }[m[2]] || 1;
+  return Math.round(n * mul);
+}
+function parseSocial(v) {
+  const s = String(v || '').trim(); if (!s) return null;
+  try {
+    const url = new URL(/^https?:\/\//i.test(s) ? s : (/\.(com|net)\//i.test(s) ? 'https://' + s : 'x:'));
+    const host = url.hostname.replace(/^www\./, '');
+    const platform = /tiktok/.test(host) ? 'tiktok' : /youtu/.test(host) ? 'youtube' : /instagram/.test(host) ? 'instagram' : null;
+    const seg = url.pathname.split('/').filter(Boolean)[0] || '';
+    if (platform && seg) return { platform, handle: seg.replace(/^@/, '').slice(0, 80), url: url.origin + url.pathname };
+  } catch { /* URL değil */ }
+  const h = s.replace(/^@/, '').split(/[\s/]/)[0];
+  return h ? { platform: 'instagram', handle: h.slice(0, 80), url: '' } : null;
+}
+R('POST', '/api/applications/:id/convert', ({ u, ws, p }) => {
+  const a = owned('applications', p.id, ws); needApp(u, a.kind, true);
+  if (a.brand_id || a.influencer_id) throw new HttpErr(409, 'Bu başvuru zaten eklendi');
+  let newId;
+  db.exec('BEGIN');
+  try {
+    if (a.kind === 'brand') {
+      const existing = one('SELECT id FROM brands WHERE ws=? AND lower(name)=lower(?)', ws, a.brand_name);
+      const contact = { name: a.name, role: a.position || '', email: a.email || '', phone: a.phone || '' };
+      if (existing) {
+        const b = one('SELECT contacts FROM brands WHERE id=?', existing.id); const cs = J(b.contacts, []);
+        if (!cs.some((c) => (c.email && c.email === contact.email) || (c.phone && c.phone === contact.phone))) cs.push(contact);
+        run('UPDATE brands SET contacts=? WHERE id=?', JSON.stringify(cs), existing.id); newId = existing.id;
+      } else {
+        const notes = [a.message && `Başvuru notu: ${a.message}`, a.web && `Web: ${a.web}`].filter(Boolean).join('\n');
+        newId = run('INSERT INTO brands(ws,name,sector,owner_id,currency,next_step,contacts,notes,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+          ws, a.brand_name, '', u.id, 'TRY', 'Başvuruya dönüş yap', JSON.stringify([contact]), notes, now()).lastInsertRowid;
+      }
+      run("UPDATE applications SET status='eklendi', brand_id=?, reviewed_by=?, reviewed_at=? WHERE id=?", newId, u.id, now(), a.id);
+    } else {
+      const soc = parseSocial(a.social);
+      const dup = soc ? one('SELECT i.id FROM accounts ac JOIN influencers i ON i.id=ac.influencer_id WHERE i.ws=? AND ac.platform=? AND lower(ac.handle)=lower(?)', ws, soc.platform, soc.handle) : null;
+      if (dup) newId = dup.id;
+      else {
+        newId = run('INSERT INTO influencers(ws,name,language,categories,contact_email,contact_phone,notes,created_at) VALUES(?,?,?,?,?,?,?,?)',
+          ws, a.name, 'Türkçe', a.category || '', a.email || '', a.phone || '', `Web sitesinden başvurdu (${String(a.created_at || '').slice(0, 10)})`, now()).lastInsertRowid;
+        if (soc) { const f = parseFollowers(a.followers); run('INSERT INTO accounts(influencer_id,platform,handle,url,followers,metric_source,metric_updated) VALUES(?,?,?,?,?,?,?)', newId, soc.platform, soc.handle, soc.url, f, f != null ? 'Başvuru formu' : null, f != null ? today() : null); }
+      }
+      run("UPDATE applications SET status='eklendi', influencer_id=?, reviewed_by=?, reviewed_at=? WHERE id=?", newId, u.id, now(), a.id);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  audit(u, ws, 'başvurudan ekle', a.kind === 'brand' ? 'marka' : 'influencer', newId, { application_id: a.id });
+  return { ok: true, id: newId, kind: a.kind };
+});
+// Eski site panelindeki (api.php) başvuruları bir kez içe aktarır; aynı kayıt ikinci kez gelmez. Veri sunucudan sunucuya gelir.
+R('POST', '/api/applications/import-site', async ({ u, ws }) => {
+  if (u.role !== 'owner') throw new HttpErr(403, 'Bu işlemi yalnızca ajans sahibi yapabilir');
+  const src = process.env.SITE_APPLICATIONS_URL || 'https://infy.com.tr/api.php?action=get_submissions';
+  let d;
+  try { const r = await fetch(src, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20_000) }); if (!r.ok) throw new Error('HTTP ' + r.status); d = await r.json(); }
+  catch (e) { throw new HttpErr(502, `Siteden başvurular okunamadı (${e.message})`); }
+  const out = { brand: 0, influencer: 0, skipped: 0 };
+  db.exec('BEGIN');
+  try {
+    for (const [kind, list] of [['brand', d?.brandSubmissions], ['influencer', d?.influencerSubmissions]]) {
+      for (const raw of Array.isArray(list) ? list.slice(0, 5000) : []) {
+        let a; try { a = cleanApplication(kind, raw || {}); } catch { out.skipped++; continue; }
+        const date = Number.isFinite(Date.parse(raw.date)) ? new Date(raw.date).toISOString() : now();
+        const key = 'site:' + crypto.createHash('sha256').update([kind, date, a.email, a.phone, a.name].join('|')).digest('hex').slice(0, 32);
+        const id = insertApplication(ws, kind, a, { source: 'site-eski', createdAt: date, status: raw.read ? 'incelendi' : 'yeni', key });
+        if (id) out[kind]++; else out.skipped++;
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  audit(u, ws, 'site başvurularını aktar', 'başvuru', null, out);
+  return { ok: true, ...out };
+});
+
+R('GET', '/api/notifications', ({ u, ws }) => {
+  const rows = all(`SELECT n.*, r.read_at FROM notifications n LEFT JOIN notification_reads r ON r.notification_id=n.id AND r.user_id=? WHERE n.ws=? ORDER BY n.id DESC LIMIT 200`, u.id, ws)
+    .filter((n) => !n.kind?.startsWith('app_') || appPerm(u, n.kind.slice(4), false));
+  return { unread: rows.filter((n) => !n.read_at).length, items: rows.slice(0, 40) };
+});
+R('POST', '/api/notifications/read', ({ u, ws, body }) => {
+  const ids = body.all ? all('SELECT id FROM notifications WHERE ws=?', ws).map((r) => r.id) : (Array.isArray(body.ids) ? body.ids.map(Number).filter(Number.isInteger).slice(0, 500) : []);
+  const ts = now();
+  for (const id of ids) if (one('SELECT id FROM notifications WHERE id=? AND ws=?', id, ws)) run('INSERT OR IGNORE INTO notification_reads(notification_id,user_id,read_at) VALUES(?,?,?)', id, u.id, ts);
+  return { ok: true };
+});
+
 // Gmail OAuth + salt okunur mail zincirleri + görev + yanıt taslakları
 R('POST', '/api/integrations/gmail/connect', ({ u, ws }) => {
   if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET)
@@ -2993,8 +3158,17 @@ http.createServer(async (req, res) => {
       if (!f.startsWith(PUBLIC_DIR + path.sep) || path.basename(f).startsWith('.') || !fs.existsSync(f) || !fs.statSync(f).isFile()) return send(res, 404, 'Bulunamadı', 'text/plain');
       return send(res, 200, fs.readFileSync(f), MIME[path.extname(f).toLowerCase()] || 'application/octet-stream', { 'Cache-Control': 'no-cache' });
     }
+    const origin = String(req.headers.origin || '').replace(/\/$/, '');
+    if (req.method === 'OPTIONS') { // web sitesi formları için CORS ön kontrolü
+      const rc = routes.find((r) => r.cors && r.re.test(url.pathname));
+      if (!rc || !APPLY_ORIGINS.has(origin)) throw new HttpErr(404, 'Uç nokta yok');
+      res.writeHead(204, { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin' });
+      return res.end();
+    }
     const rt = routes.find((r) => r.m === req.method && r.re.test(url.pathname));
     if (!rt) throw new HttpErr(404, 'Uç nokta yok');
+    const corsOk = !!rt.cors && APPLY_ORIGINS.has(origin);
+    if (corsOk) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Vary', 'Origin'); }
     const ip = clientIp(req);
     if (rt.pub && !rt.re.test('/api/health')) { const lim = PUB_IP(ip); if (!lim.ok) throw new HttpErr(429, 'Çok fazla istek; biraz sonra tekrar deneyin'); }
     if (rt.maxBody) { // büyük gövdeli uçlar: gövdeyi okumadan önce sahibin oturumunu ve isteğin kaynağını doğrula
@@ -3021,7 +3195,7 @@ http.createServer(async (req, res) => {
       sess = { user_id: t.user_id, ws: t.ws, via_token: t.id };
       if (!t.last_used_at || Date.parse(t.last_used_at) < Date.now() - 60_000) run('UPDATE api_tokens SET last_used_at=? WHERE id=?', now(), t.id);
     }
-    if (!bearer && req.method !== 'GET' && req.method !== 'HEAD' && !sameOriginWrite(req)) throw new HttpErr(403, 'İstek panelin kendi sayfasından gelmedi (güvenlik nedeniyle reddedildi)');
+    if (!bearer && req.method !== 'GET' && req.method !== 'HEAD' && !corsOk && !sameOriginWrite(req)) throw new HttpErr(403, 'İstek panelin kendi sayfasından gelmedi (güvenlik nedeniyle reddedildi)');
     let body = {};
     if (raw) { try { body = JSON.parse(raw); } catch { throw new HttpErr(400, 'İstek gövdesi geçerli JSON değil'); } }
     if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};

@@ -28,6 +28,31 @@ code{font-size:.92em;background:#f1edf2;padding:1px 5px;border-radius:5px}
 nav{background:var(--ink);color:#efe6ee;padding:20px 14px 12px;display:flex;flex-direction:column;gap:1px;position:sticky;top:0;height:100vh;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#4a2a40 transparent}
 nav .logo{display:flex;align-items:center;padding:0 10px 12px;margin:0;background:none!important;box-shadow:none!important}
 nav .logo img{height:34px;width:auto;display:block}
+nav .navtop{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-right:2px}
+nav .navtop .logo{padding-bottom:12px}
+.bell{position:relative;display:grid;place-items:center;width:38px;height:38px;flex:none;border:0;border-radius:10px;background:rgba(255,255,255,.08);color:#fff;cursor:pointer;margin-bottom:12px}
+.bell:hover{background:rgba(255,255,255,.16)}
+.bell svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.bdot{position:absolute;top:3px;right:2px;min-width:18px;height:18px;padding:0 4px;border-radius:99px;background:var(--p);color:#fff;font-size:10.5px;font-weight:700;line-height:18px;text-align:center;box-shadow:0 0 0 2px var(--ink)}
+.npop{position:fixed;z-index:70;width:min(380px,calc(100vw - 16px));max-height:min(70vh,560px);display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 60px rgba(38,16,31,.28);overflow:hidden}
+.nphead{display:flex;align-items:center;gap:8px;padding:12px 12px 10px 16px;border-bottom:1px solid var(--line)}
+.nphead b{flex:1;font-family:var(--display);font-size:16px}
+.npx{border:0;background:none;font-size:22px;line-height:1;width:32px;height:32px;border-radius:8px;cursor:pointer;color:var(--m)}
+.npx:hover{background:#f3edf3;color:var(--ink)}
+.nplist{overflow-y:auto;overscroll-behavior:contain}
+.nitem{display:flex;gap:10px;padding:11px 16px;text-decoration:none;border-bottom:1px solid var(--line)}
+.nitem:last-child{border-bottom:0}
+.nitem:hover{background:#fcf7fa}
+.nitem>span:last-child{display:flex;flex-direction:column;gap:1px;min-width:0}
+.nitem b{font-weight:600;font-size:13.5px}
+.nitem.unread{background:#fdf2f8}
+.nitem.unread b{font-weight:700}
+.nk{flex:none;width:9px;height:9px;border-radius:50%;margin-top:6px;background:#d6ccd7}
+.nitem.unread .nk{background:var(--p)}
+.appgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:12px}
+.appcard{display:flex;flex-direction:column;gap:4px}
+.appcard.isnew{border-left:3px solid var(--p)}
+.appmsg{margin:4px 0;white-space:pre-wrap;line-height:1.5;max-height:9.5em;overflow:auto}
 nav .grp{font-size:12px;color:#a8929f;padding:13px 10px 4px;font-weight:500}
 nav .grp:first-of-type{padding-top:4px}
 nav a{position:relative;padding:6px 10px 6px 12px;border-radius:9px;text-decoration:none;color:#e9dde6;font-size:13.5px;transition:background .15s,color .15s}
@@ -170,6 +195,9 @@ pre{white-space:pre-wrap;font-size:12px;background:#fbf9fb;border:1px solid var(
   .mbar .mmenu{display:grid;place-items:center;width:44px;height:44px;border:0;background:none;color:#fff;border-radius:10px;cursor:pointer}
   .mbar .mmenu svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
   .mbar .mlogo img{height:22px;display:block}
+  .mbar .bell{margin:0 0 0 6px;width:40px;height:40px}
+  .mbar .bdot{box-shadow:0 0 0 2px var(--ink)}
+  .npop{left:8px;right:8px;top:calc(var(--mbar) + env(safe-area-inset-top) + 6px);width:auto;max-height:calc(100dvh - var(--mbar) - var(--tabbar) - 40px)}
   .mbar .mtitle{flex:1;min-width:0;text-align:right;font-family:var(--display);font-weight:650;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:8px;color:#f3e9f0}
   /* Soldan açılan menü */
   nav.side{position:fixed;top:0;left:0;bottom:0;z-index:50;width:min(300px,86vw);height:100dvh;padding:calc(18px + env(safe-area-inset-top)) 12px calc(14px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));transform:translateX(-105%);transition:transform .22s ease;box-shadow:0 0 40px rgba(0,0,0,.35);overscroll-behavior:contain}

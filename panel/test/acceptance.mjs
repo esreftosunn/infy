@@ -1126,6 +1126,54 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   } finally { ps.kill(); pmock.close(); }
   ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok) ve tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay)');
 }
+// 25. Web sitesi başvuruları → panel: CORS, bot tuzağı, bildirim, markaya/havuza ekleme, eski site kayıtlarını aktarma
+{
+  const OLD = { brandSubmissions: [{ date: '2026-11-20T10:00:00.000Z', read: true, contactName: 'Eski Kişi', brandName: 'Eski Marka', position: 'CMO', web: 'eskimarka.com', phone: '0555 111 22 33', email: 'eski@marka.com', goals: 'Lansman' }],
+    influencerSubmissions: [{ date: '2026-11-21T10:00:00.000Z', read: false, name: 'Eski Fenomen', social: 'https://www.tiktok.com/@eskifenomen', followers: '120K', category: 'Yemek', phone: '', email: 'f@x.com' }, { date: 'bozuk', name: '', email: '' }] };
+  const smock = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(OLD)); });
+  await new Promise((ok) => smock.listen(3988, ok));
+  const AD = '/tmp/infy-apply-test'; fs.rmSync(AD, { recursive: true, force: true }); fs.mkdirSync(AD);
+  const as = await new Promise((ok) => { const p7 = spawn('node', ['server.js'], { env: { ...process.env, PORT: 3989, DB_FILE: AD + '/infy.db', PUBLIC_FORM_ORIGINS: 'https://infy.com.tr', SITE_APPLICATIONS_URL: 'http://localhost:3988/api.php?action=get_submissions', BACKUP_DISABLED: '1', AUTO_DIGEST: '0', AI_PROVIDER: 'none' }, stdio: ['ignore', 'pipe', 'inherit'] }); p7.stdout.on('data', (d) => { if (String(d).includes('http')) ok(p7); }); });
+  try {
+    const B = 'http://localhost:3989/api';
+    const pre = await fetch(B + '/public/apply/brand', { method: 'OPTIONS', headers: { Origin: 'https://infy.com.tr', 'Access-Control-Request-Method': 'POST' } });
+    assert.equal(pre.status, 204); assert.equal(pre.headers.get('access-control-allow-origin'), 'https://infy.com.tr');
+    assert.equal((await fetch(B + '/public/apply/brand', { method: 'OPTIONS', headers: { Origin: 'https://kotu.site' } })).status, 404);
+    const post = (kind, body, origin = 'https://infy.com.tr') => fetch(B + '/public/apply/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, 'Sec-Fetch-Site': 'cross-site' }, body: JSON.stringify(body) });
+    const r1 = await post('brand', { contactName: 'Ayşe Kaya', brandName: 'Lezzet Evi', position: 'Pazarlama', web: 'lezzetevi.com', phone: '0532 000 00 00', email: 'ayse@lezzetevi.com', goals: 'Yeni şube açılışı için 5 influencer' });
+    assert.equal(r1.status, 200, await r1.clone().text()); assert.equal(r1.headers.get('access-control-allow-origin'), 'https://infy.com.tr');
+    assert.equal((await post('brand', { contactName: 'X', brandName: 'Y', email: 'x@y.com' }, 'https://kotu.site')).status, 403, 'izinsiz siteden başvuru reddedilmeli');
+    assert.equal((await post('influencer', { name: '', email: '' })).status, 400);
+    assert.equal((await post('influencer', { name: 'Bot', email: 'b@b.com', website: 'spam' })).status, 200);
+    assert.equal((await post('influencer', { name: 'Mert Yılmaz', social: '@mertyemek', followers: '45.000', category: 'Gastronomi', phone: '0533 111 11 11', email: 'mert@x.com' })).status, 200);
+    assert.equal((await post('brand', { contactName: 'Ayşe Kaya', brandName: 'Lezzet Evi', email: 'ayse@lezzetevi.com' })).status, 200);
+    let ck = '';
+    const c7 = async (path, body, method) => { const r = await fetch(B + path, { method: method || (body ? 'POST' : 'GET'), headers: { 'Content-Type': 'application/json', cookie: ck }, body: body ? JSON.stringify(body) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) ck = sc.split(';')[0]; return { s: r.status, d: await r.json().catch(() => ({})) }; };
+    await c7('/login', { email: 'sahip@infy.local', password: 'infy2026' }); await c7('/me/password', { current: 'infy2026', new: 'BasvuruTest2026' });
+    const nt = (await c7('/notifications')).d;
+    assert.equal(nt.unread, 2, 'bot ve aynı günkü tekrar başvuru bildirim üretmemeli'); assert.ok(nt.items.some((n) => /Lezzet Evi/.test(n.title) && n.link === '#/brands/applications'));
+    assert.ok(nt.items.some((n) => /Mert Yılmaz/.test(n.title) && n.link === '#/influencers/applications'));
+    assert.deepEqual((await c7('/applications/counts')).d, { brand: 1, influencer: 1 });
+    const ba = (await c7('/applications?kind=brand')).d.rows; assert.equal(ba.length, 1); assert.equal(ba[0].message, 'Yeni şube açılışı için 5 influencer');
+    const cb = await c7(`/applications/${ba[0].id}/convert`, {}); assert.equal(cb.s, 200);
+    const brand = (await c7('/brands/' + cb.d.id)).d; assert.equal(brand.name, 'Lezzet Evi'); assert.equal(brand.contacts[0].email, 'ayse@lezzetevi.com');
+    assert.equal((await c7(`/applications/${ba[0].id}/convert`, {})).s, 409);
+    const ia = (await c7('/applications?kind=influencer')).d.rows[0];
+    const ci = await c7(`/applications/${ia.id}/convert`, {}); assert.equal(ci.s, 200);
+    const inf = (await c7('/influencers/' + ci.d.id)).d; assert.equal(inf.accounts[0].handle, 'mertyemek'); assert.equal(inf.accounts[0].followers, 45000);
+    assert.equal((await c7('/notifications/read', { all: true })).s, 200); assert.equal((await c7('/notifications')).d.unread, 0);
+    const imp = await c7('/applications/import-site', {}); assert.equal(imp.s, 200, JSON.stringify(imp.d));
+    assert.equal(imp.d.brand, 1); assert.equal(imp.d.influencer, 1); assert.equal(imp.d.skipped, 1);
+    const imp2 = await c7('/applications/import-site', {}); assert.equal(imp2.d.brand + imp2.d.influencer, 0, 'ikinci aktarım çift kayıt üretmemeli');
+    const old = (await c7('/applications?kind=influencer')).d.rows.find((r) => r.name === 'Eski Fenomen');
+    assert.equal(old.status, 'yeni'); assert.equal(old.created_at, '2026-11-21T10:00:00.000Z'); assert.equal(old.source, 'site-eski');
+    const oi = await c7(`/applications/${old.id}/convert`, {}); const oinf = (await c7('/influencers/' + oi.d.id)).d;
+    assert.equal(oinf.accounts[0].platform, 'tiktok'); assert.equal(oinf.accounts[0].handle, 'eskifenomen'); assert.equal(oinf.accounts[0].followers, 120000);
+    assert.equal((await c7('/applications?kind=brand&status=incelendi')).d.rows[0].brand_name, 'Eski Marka');
+    assert.equal((await c7('/applications/' + old.id, null, 'DELETE')).s, 200);
+  } finally { as.kill(); smock.close(); }
+  ok('Web sitesi başvuruları: CORS yalnızca infy.com.tr, bot tuzağı, bildirim, markaya/havuza ekleme (platform ve takipçi ayrıştırma), eski site kayıtlarını bir kez aktarma');
+}
 // 10. Kalıcılık
 srv.kill(); await new Promise((r) => setTimeout(r, 300)); srv = await start();
 assert.equal((await call('fin', '/campaigns/' + camp)).d.finance.gross_profit, 60000);
