@@ -1445,7 +1445,7 @@ function linkParasutInvoice(u, ws, inv, campId, brandId, fxRate = 1) {
 // Fatura geçmişi markaya yalnızca okunur bilgi olarak bağlanır: finans kaydı (gelir) açmaz, kampanya brüt kârını değiştirmez.
 const LEGAL_WORDS = new Set(['a', 's', 'as', 'anonim', 'sirketi', 'sirket', 'limited', 'ltd', 'sti', 'san', 'sanayi', 'sanayii', 'tic', 'ticaret', 've', 'ith', 'ihr', 'ithalat', 'ihracat', 'paz', 'pazarlama', 'hiz', 'hizm', 'hizmetleri', 'ins', 'insaat', 'taah', 'taahhut', 'org', 'organizasyon', 'turz', 'turizm', 'ltdsti', 'koll', 'kollektif', 'ortakligi', 'tasarim', 'yatirim']);
 const legalKey = (s) => trNorm(s).replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w && !LEGAL_WORDS.has(w)).join(' ');
-const LEGAL_CUT = new Set(['sanayi', 'sanayii', 'san', 'ticaret', 'tic', 'ltd', 'limited', 'anonim', 'as', 'sti', 'ltdsti', 'ith', 'ithalat', 'ihr', 'ihracat', 'pazarlama', 'paz', 'hizmetleri', 'koll', 'kollektif']);
+const LEGAL_CUT = new Set(['sanayi', 'sanayii', 'san', 'ticaret', 'tic', 'ltd', 'limited', 'anonim', 'as', 'sti', 'ltdsti', 'ith', 'ithalat', 'ihr', 'ihracat', 'pazarlama', 'paz', 'hizmetleri', 'koll', 'kollektif', 'turizm', 'insaat', 'danismanlik', 'isletmecilik', 'rehberlik', 'bilisim', 'dagitim', 'organizasyon', 'org', 'rekl']);
 function brandNameFromLegal(name) {
   const toks = String(name || '').replace(/\s+/g, ' ').trim().split(' ');
   const k = (t) => trNorm(t).replace(/[^a-z0-9]/g, '');
