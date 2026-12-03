@@ -1457,15 +1457,17 @@ function brandNameFromLegal(name) {
 }
 // Fatura açıklamasından marka adı tahmini: "Swivel - Merkez / Galata Çalışma Faturası" → "Swivel". Influencer adları/kullanıcı adları elenir.
 const DESC_DROP = new Set(['faturasi', 'fatura', 'hizmet', 'hizmeti', 'hizmetleri', 'ayi', 'ay', 'calisma', 'ucreti', 'ucretleri', 'ucret', 'izlenme', 'ek', 'bedeli', 'odemesi', 'kampanyasi', 'kampanya', 'reklam', 'icerik', 'paylasim', 'ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran', 'temmuz', 'agustos', 'eylul', 'ekim', 'kasim', 'aralik', 'influencer', 'calismasi']);
+const MONTHS = new Set(['ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran', 'temmuz', 'agustos', 'eylul', 'ekim', 'kasim', 'aralik']);
 function brandFromDescriptions(descs, infNames) {
   const score = new Map();
   for (const d of descs) {
-    const head = String(d || '').split(/\s[-–—/|]\s|;|\(/)[0].replace(/[+]?\d[\d.,]*\+?\s*(?:izlenme)?/gi, ' ').replace(/\s+/g, ' ').trim();
-    const toks = head.split(' ').filter(Boolean);
+    const head = String(d || '').split(/\s[-–—/|]\s|;|\(/)[0].replace(/\+?\d{1,3}(?:[.,]\d{3})+\+?|\+\d[\d.,]*|\d[\d.,]*\+|\d[\d.,]*\s*izlenme/gi, ' ').replace(/\s+/g, ' ').trim();
+    const toks = head.split(' ').filter((t) => t && !MONTHS.has(trNorm(t).replace(/[^a-z]/g, '')));
     while (toks.length && DESC_DROP.has(trNorm(toks.at(-1)).replace(/[^a-z0-9]/g, ''))) toks.pop();
     const cand = toks.join(' ').replace(/[\s,.:-]+$/, '').trim();
     const k = trNorm(cand).replace(/[^a-z0-9]+/g, '');
     if (cand.length < 3 || toks.length > 4 || !/\p{L}/u.test(cand)) continue;
+    if (k === 'infy' || k.startsWith('infy')) continue; // ajansın kendi adı
     if (infNames.some((n) => n.length >= 4 && (k.includes(n) || n.includes(k)))) continue;
     score.set(cand, (score.get(cand) || 0) + 1);
   }
