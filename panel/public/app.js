@@ -451,12 +451,57 @@ async function brands(sub, _x, aqs = {}) {
     const body = await applicationsView('brand', aqs);
     return shell('brands', `<div class="row"><h1 class="grow">Markalar ve satış fırsatları</h1></div>${appTabs('brand', true, ac.brand)}${body}`);
   }
+  if (sub === 'parasut') return parasutBrandImport();
   const q = sessionStorage.bq || ''; const rows = await api('/brands?q=' + encodeURIComponent(q));
-  shell('brands', `<div class="row"><h1 class="grow">Markalar ve satış fırsatları</h1>${can('brand.w') ? '<button class="btn p" onclick="A.newBrand()">+ Marka</button>' : ''}</div>
+  const fin = can('finance.r');
+  shell('brands', `<div class="row"><h1 class="grow">Markalar ve satış fırsatları</h1>${can('brand.w') && fin ? '<a class="btn" href="#/brands/parasut">Paraşüt’ten aktar</a> ' : ''}${can('brand.w') ? '<button class="btn p" onclick="A.newBrand()">+ Marka</button>' : ''}</div>
   ${appTabs('brand', false, ac.brand)}<div id="nb"></div><input placeholder="Türkçe arama (ör. gastronomi, şef)" value="${esc(q)}" oninput="sessionStorage.bq=this.value;clearTimeout(window._t);window._t=setTimeout(route,300)">
-  <table><tr><th>Marka</th><th>Sektör</th><th class="n">Tahmini bütçe</th><th>Sonraki adım</th><th>Takip</th></tr>
-  ${rows.map((b) => `<tr><td><a href="#/brand/${b.id}" class="brandcell">${brandLogo(b, 32)}<span>${esc(b.name)}</span></a></td><td>${esc(b.sector)}</td><td class="n">${money(b.est_budget, b.currency)}</td><td>${esc(b.next_step)}</td><td>${esc(b.follow_up || '')}</td></tr>`).join('')}</table>`);
+  <table><tr><th>Marka</th><th>Sektör</th><th class="n">Tahmini bütçe</th>${fin ? '<th class="n">Faturalanan (KDV hariç)</th><th class="n">Kalan tahsilat</th>' : ''}<th>Sonraki adım</th><th>Takip</th></tr>
+  ${rows.map((b) => `<tr><td><a href="#/brand/${b.id}" class="brandcell">${brandLogo(b, 32)}<span>${esc(b.name)}</span></a></td><td>${esc(b.sector)}</td><td class="n">${money(b.est_budget, b.currency)}</td>${fin ? `<td class="n">${b.billed?.length ? b.billed.map((t) => `${money(t.net, t.currency)} <span class="muted">· ${t.count} fatura</span>`).join('<br>') : '<span class="muted">—</span>'}</td><td class="n">${b.billed?.some((t) => t.remaining > 0) ? b.billed.filter((t) => t.remaining > 0).map((t) => money(t.remaining, t.currency)).join('<br>') : '<span class="muted">—</span>'}</td>` : ''}<td>${esc(b.next_step)}</td><td>${esc(b.follow_up || '')}</td></tr>`).join('')}</table>`);
 }
+// ---------- Paraşüt carilerini markalara aktar ----------
+const moneyList = (ts, k) => (ts || []).map((t) => money(t[k], t.currency)).join('<br>') || '—';
+async function parasutBrandImport() {
+  const d = await api('/parasut/brand-import');
+  const cs = d.candidates;
+  const opts = (c) => `<option value="new" ${c.suggestion.action === 'new' ? 'selected' : ''}>Yeni marka oluştur</option><option value="skip">Atla</option>
+    <optgroup label="Mevcut markaya bağla">${d.brands.map((b) => `<option value="b${b.id}" ${c.suggestion.brand_id === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</optgroup>`;
+  const nNew = cs.filter((c) => c.suggestion.action === 'new').length, nLink = cs.length - nNew;
+  shell('brands', `<div class="row"><h1 class="grow">Paraşüt carilerini markalara aktar</h1><a class="btn" href="#/brands">Markalara dön</a></div>
+  ${!d.connection ? '<div class="warn">Paraşüt bağlı değil. Ayarlar › Entegrasyonlar’dan bağlayıp Finans › “Tüm geçmişi çek” ile carileri çekin.</div>' : ''}
+  <p class="muted">${cs.length} müşteri carisi bulundu (${nNew} yeni marka, ${nLink} mevcut markayla eşleşti). Her satırda ne yapılacağını seçin; yeni markaların adını buradan düzeltebilirsiniz.
+  Carinin kampanyaya eşleşmemiş tüm faturaları markaya bağlanır ve marka sayfasında fatura geçmişi olarak görünür. Bu işlem finans kaydı (gelir) açmaz, kampanya brüt kârını değiştirmez. Sonradan Paraşüt’ten gelen yeni faturalar da aynı markaya otomatik bağlanır.
+  ${d.connection?.last_sync_at ? `Son eşitleme: ${new Date(d.connection.last_sync_at).toLocaleString('tr-TR')}.` : ''}</p>
+  ${cs.length ? `<form id="pbi"><div class="row card"><button type="button" class="btn s" onclick="A.pbiAll('new')">Tümü: yeni marka</button><button type="button" class="btn s" onclick="A.pbiAll('skip')">Tümünü atla</button><button type="button" class="btn s" onclick="A.pbiAll('reset')">Önerilere dön</button><span class="grow"></span><button class="btn p">Seçilenleri aktar</button></div>
+  <div class="scroll"><table class="pbitab"><tr><th>Paraşüt carisi</th><th>Panelde</th><th class="n">Fatura</th><th class="n">KDV hariç toplam</th><th class="n">KDV dahil</th><th class="n">Kalan</th><th>İlk / son fatura</th></tr>
+  ${cs.map((c) => `<tr data-id="${esc(c.external_id)}" data-sug="${c.suggestion.action === 'new' ? 'new' : 'b' + c.suggestion.brand_id}">
+    <td><b>${esc(c.name)}</b><div class="muted">${[c.tax_number && 'VKN/TCKN ' + c.tax_number, c.city, c.email].filter(Boolean).map(esc).join(' · ')}</div></td>
+    <td><select name="act" onchange="A.pbiRow(this)">${opts(c)}</select>${c.suggestion.how ? ` <span class="pill ${c.suggestion.how === 'bağlı' ? 'g' : 'w'}">${esc(c.suggestion.how)}</span>` : ''}
+      <input name="nm" value="${esc(c.suggestion.name || '')}" placeholder="Marka adı" ${c.suggestion.action === 'new' ? '' : 'hidden'} style="margin-top:4px;width:100%"></td>
+    <td class="n">${c.invoices}</td><td class="n">${moneyList(c.totals, 'net')}</td><td class="n">${moneyList(c.totals, 'gross')}</td><td class="n">${c.totals.some((t) => t.remaining > 0) ? moneyList(c.totals.filter((t) => t.remaining > 0), 'remaining') : '—'}</td>
+    <td class="nw">${c.first ? esc(c.first) + (c.last && c.last !== c.first ? '<br>' + esc(c.last) : '') : '—'}</td></tr>`).join('')}
+  </table></div></form>` : '<p class="muted">Aktarılacak cari yok. Önce Finans › “Tüm geçmişi çek” ile Paraşüt’ten carileri çekin.</p>'}`);
+  const f = $('#pbi'); if (!f) return;
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const items = [...f.querySelectorAll('tr[data-id]')].map((tr) => {
+      const v = tr.querySelector('[name=act]').value, nm = tr.querySelector('[name=nm]').value.trim();
+      return v === 'new' ? { external_id: tr.dataset.id, action: 'new', name: nm } : v === 'skip' ? { external_id: tr.dataset.id, action: 'skip' } : { external_id: tr.dataset.id, action: 'link', brand_id: +v.slice(1) };
+    }).filter((x) => x.action !== 'skip');
+    if (!items.length) return toast('Aktarılacak cari seçilmedi');
+    if (items.some((x) => x.action === 'new' && !x.name)) return toast('Yeni markaların adını doldurun');
+    const nn = items.filter((x) => x.action === 'new').length;
+    if (!confirm(`${nn} yeni marka oluşturulacak, ${items.length - nn} cari mevcut markaya bağlanacak. Devam edilsin mi?`)) return;
+    const btn = f.querySelector('.btn.p'); btn.disabled = true; btn.textContent = 'Aktarılıyor…';
+    try {
+      const r = await api('/parasut/brand-import', { body: { items } });
+      toast(`${r.created} marka oluşturuldu, ${r.linked} cari bağlandı, ${r.invoices} fatura markalara işlendi`, 8000);
+      location.hash = '#/brands';
+    } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Seçilenleri aktar'; } }
+  };
+}
+A.pbiRow = (sel) => { const nm = sel.closest('tr').querySelector('[name=nm]'); nm.hidden = sel.value !== 'new'; if (sel.value === 'new' && !nm.value) nm.focus(); };
+A.pbiAll = (mode) => { document.querySelectorAll('#pbi tr[data-id]').forEach((tr) => { const s = tr.querySelector('[name=act]'); s.value = mode === 'reset' ? tr.dataset.sug : mode; A.pbiRow(s); }); };
 A.newBrand = () => {
   $('#nb').innerHTML = `<form class="card form" id="bf">${logoPicker('')}<label>Marka adı*<input name="name" required></label><label>Sektör<input name="sector"></label><label>Tahmini bütçe<input name="est_budget" type="number"></label>
   <label>Para birimi<select name="currency"><option>TRY</option><option>EUR</option><option>USD</option></select></label>
@@ -510,6 +555,7 @@ async function brand(id) {
   <div class="cards"><div class="card"><h3>İletişim</h3>${b.contacts.map((c) => `<div>${esc(c.name)} ${esc(c.title || '')}<br><a href="mailto:${esc(c.email)}">${esc(c.email)}</a> · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>`).join('') || '<div class="muted">Kişi yok</div>'}</div>
   <div class="card"><h3>Satış</h3>Tahmini bütçe: <b>${money(b.est_budget, b.currency)}</b><br>Sonraki adım: ${esc(b.next_step)}<br>Takip: ${esc(b.follow_up || '-')}</div>
   <div class="card"><h3>Fırsatlar</h3>${b.opportunities.map((o) => `<div>${esc(o.title)} <span class="pill">${esc(o.stage)}</span></div>`).join('')}${can('brand.w') ? `<button class="btn s" onclick="A.opp(${b.id})">+ Fırsat</button>` : ''}</div></div>
+  ${brandBillingHtml(b)}
   ${digestCard(b.id, digests, bInteg.ai)}
   <h2>Görüşme geçmişi</h2><form class="row" id="ix"><input name="note" class="grow" placeholder="Görüşme notu"><input type="date" name="date"><button class="btn">Ekle</button></form>
   ${b.interactions.map((x) => `<div class="muted">${esc(x.date)} · ${esc(x.user)}: <span style="color:var(--t)">${esc(x.note)}</span></div>`).join('')}
@@ -518,6 +564,23 @@ async function brand(id) {
   <h2>Kampanyalar</h2>${b.campaigns.map((c) => `<div><a href="#/campaign/${c.id}">${esc(c.name)}</a> <span class="pill">${esc(c.status)}</span></div>`).join('') || '<div class="muted">-</div>'}`);
   $('#ix').onsubmit = async (e) => { e.preventDefault(); await api(`/brands/${id}/interactions`, { body: formData(e.target) }); route(); };
 }
+function brandBillingHtml(b) {
+  const bl = b.billing; if (!bl) return '';
+  const info = [b.legal_name && `<b>${esc(b.legal_name)}</b>`, b.tax_number && `VKN/TCKN ${esc(b.tax_number)}${b.tax_office ? ' · ' + esc(b.tax_office) + ' VD' : ''}`, b.billing_address && esc(b.billing_address)].filter(Boolean).join('<br>');
+  const head = `<div class="cards"><div class="card"><h3>Fatura bilgileri</h3>${info || '<span class="muted">Girilmedi</span>'}${can('brand.w') ? `<div style="margin-top:6px"><button class="btn s" onclick="A.brandBillEdit(${b.id})">Düzenle</button></div><div id="bbedit"></div>` : ''}
+    ${bl.contacts.length ? `<div class="muted" style="margin-top:6px">Paraşüt carisi: ${bl.contacts.map((c) => esc(c.name)).join(', ')}</div>` : ''}</div>
+    ${bl.totals.map((t) => `<div class="card"><h3>Faturalanan (${esc(t.currency)})</h3><b style="font-size:1.3em">${money(t.net, t.currency)}</b> <span class="muted">KDV hariç</span><br>KDV dahil: ${money(t.gross, t.currency)}<br>Kalan tahsilat: <b>${money(t.remaining, t.currency)}</b><br><span class="muted">${t.count} fatura · ${esc(bl.first || '')}${bl.last && bl.last !== bl.first ? ' → ' + esc(bl.last) : ''}</span></div>`).join('')}</div>`;
+  if (!bl.invoices.length) return head + (bl.contacts.length ? '' : `<p class="muted">Paraşüt fatura geçmişi yok.${can('brand.w') ? ' Paraşüt carisini bu markaya bağlamak için <a href="#/brands/parasut">Paraşüt’ten aktar</a>.' : ''}</p>`);
+  return head + `<details class="card"><summary><b>Paraşüt fatura geçmişi (${bl.invoices.length})</b></summary><div class="scroll"><table style="margin-top:6px"><tr><th>Fatura No</th><th>Tarih</th><th>Açıklama</th><th class="n">KDV hariç</th><th class="n">KDV dahil</th><th class="n">Kalan</th><th>Kampanya</th></tr>
+    ${bl.invoices.map((i) => `<tr><td><b>${esc(i.invoice_no)}</b></td><td class="nw">${esc(i.issue_date || '')}${i.due_date ? `<div class="muted">vade ${esc(i.due_date)}</div>` : ''}</td><td>${esc(i.description || '')}</td><td class="n">${money(i.net_total, i.currency)}</td><td class="n">${money(i.gross_total, i.currency)}</td><td class="n">${i.remaining > 0 ? money(i.remaining, i.currency) : '<span class="pill g">Tahsil edildi</span>'}</td><td>${i.campaign_id ? `<a href="#/campaign/${i.campaign_id}/finance">Kampanya #${i.campaign_id}</a>` : '<span class="muted">—</span>'}</td></tr>`).join('')}
+  </table></div></details>`;
+}
+A.brandBillEdit = async (id) => {
+  const b = await api('/brands/' + id);
+  const host = $('#bbedit'); if (!host) return;
+  host.innerHTML = `<form class="form" id="bbf" style="margin-top:8px"><label>Ticari unvan<input name="legal_name" value="${esc(b.legal_name || '')}"></label><label>VKN / TCKN<input name="tax_number" value="${esc(b.tax_number || '')}" inputmode="numeric"></label><label>Vergi dairesi<input name="tax_office" value="${esc(b.tax_office || '')}"></label><label style="grid-column:1/-1">Fatura adresi<input name="billing_address" value="${esc(b.billing_address || '')}"></label><div><button class="btn p">Kaydet</button> <button type="button" class="btn" onclick="route()">Vazgeç</button></div></form>`;
+  host.querySelector('form').onsubmit = async (e) => { e.preventDefault(); await api('/brands/' + id, { method: 'PUT', body: formData(e.target) }); toast('Fatura bilgileri kaydedildi'); route(); };
+};
 A.opp = async (bid) => { const t = prompt('Fırsat başlığı'); if (t) { await api('/opportunities', { body: { brand_id: bid, title: t } }); route(); } };
 
 // ---------- Influencer havuzu ----------
