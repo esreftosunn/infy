@@ -1145,7 +1145,7 @@ function finInsightsHtml(d) {
     <div>Açık alacak<b>${tl(k.open_receivable)}</b><span class="muted">30 günde vadesi gelecek ${tl(k.expected_30d)}</span></div>
     <div>Vadesi geçmiş<b class="${k.overdue > 0 ? 'neg' : ''}">${tl(k.overdue)}</b><span class="muted">${k.overdue_count} fatura</span></div>
     <div>Tahsilat oranı (12 ay)<b>${k.collection_rate_pct == null ? '—' : '%' + k.collection_rate_pct}</b><span class="muted">Kesilen faturaların tahsil edilen payı</span></div>
-    <div>Müşteri<b>${k.customers_period}</b><span class="muted">${k.customers_new} yeni · ort. fatura ${k.avg_invoice ? tl(k.avg_invoice) : '—'}</span></div>
+    <div>Müşteri<b>${k.customers_period}</b><span class="muted">${k.customers_new == null ? 'veri bu dönemde başlıyor' : k.customers_new + ' yeni'} · ort. fatura ${k.avg_invoice ? tl(k.avg_invoice) : '—'}</span></div>
     ${d.payables ? `<div>Influencer ödemesi (30 gün)<b>${tl(d.payables.next30)}</b><span class="muted">${d.payables.overdue ? `Gecikmiş ${tl(d.payables.overdue)}` : `Toplam bekleyen ${tl(d.payables.open)}`}</span></div>` : ''}
     ${k.campaign_margin_pct != null ? `<div>Kampanya brüt marjı<b>%${k.campaign_margin_pct}</b><span class="muted">Brüt kâr ${tl(k.campaign_gross_profit)}</span></div>` : ''}
   </div>

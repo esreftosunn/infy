@@ -101,11 +101,13 @@ export function registerFinanceInsights(ctx) {
     const curM = monthly.at(-1), lastM = monthly.at(-2);
     const billed12 = sum(y12, 'gross'), open12 = sum(y12, 'open');
 
+    const dataStart = all0.reduce((m, r) => (!m || r.date < m ? r.date : m), null);
+    const prevCovered = !!dataStart && ym(dataStart) <= prevStart; // önceki dönemin başında veri var mı
     const kpi = {
-      revenue_period: revPer, revenue_prev_period: revPrev, change_pct: revPrev ? pct(revPer - revPrev, revPrev) : null,
+      revenue_period: revPer, revenue_prev_period: revPrev, change_pct: revPrev && prevCovered ? pct(revPer - revPrev, revPrev) : null, data_start: dataStart, prev_covered: prevCovered,
       revenue_12m: sum(y12), avg_month_12m: r2(sum(y12) / 12), mtd: curM.revenue, last_month: lastM.revenue,
       invoices_period: per.length, avg_invoice: per.length ? r2(revPer / per.length) : null,
-      customers_period: custs.filter((c) => c.period > 0).length, customers_new: newCusts.length,
+      customers_period: custs.filter((c) => c.period > 0).length, customers_new: dataStart && ym(dataStart) >= start ? null : newCusts.length,
       open_receivable: sum(open, 'open'), overdue: sum(overdue, 'open'), overdue_count: overdue.length,
       collection_rate_pct: billed12 ? pct(billed12 - open12, billed12) : null, expected_30d: expected30,
       overhead_period: ohPer, campaign_gross_profit: gp, campaign_margin_pct: gpRev ? pct(gp, gpRev) : null, campaign_linked_pct: linkedShare,
@@ -129,7 +131,7 @@ export function registerFinanceInsights(ctx) {
       if (k.change_pct >= 15) add('iyi', `Ciro %${k.change_pct} arttı`, s);
       else if (k.change_pct <= -15) add('dikkat', `Ciro %${Math.abs(k.change_pct)} düştü`, s + ' Düşüşün hangi müşterilerden geldiğine “Uzun süredir fatura kesilmeyenler” listesinden bakın.');
       else add('bilgi', `Ciro yatay (%${k.change_pct > 0 ? '+' : ''}${k.change_pct})`, s);
-    } else if (k.revenue_period > 0) add('bilgi', `Son ${n} ayda ${fmt(k.revenue_period)} faturalandı`, `Karşılaştırma için önceki ${n} ayda fatura verisi yok.`);
+    } else if (k.revenue_period > 0) add('bilgi', `Son ${n} ayda ${fmt(k.revenue_period)} faturalandı`, k.data_start && !k.prev_covered ? `Fatura verisi ${k.data_start} tarihinden başlıyor; önceki ${n} ayla karşılaştırma için yeterli veri yok. Daha kısa bir dönem seçerek karşılaştırabilirsiniz.` : `Karşılaştırma için önceki ${n} ayda fatura verisi yok.`);
     if (k.mtd > 0 || k.last_month > 0) add('bilgi', `Bu ay şimdiye kadar ${fmt(k.mtd)}`, `Geçen ay toplam ${fmt(k.last_month)}; son 12 ayın aylık ortalaması ${fmt(k.avg_month_12m)}.`);
     if (k.overdue > 0) {
       const top = d.debtors.filter((x) => x.overdue > 0)[0];
@@ -146,7 +148,7 @@ export function registerFinanceInsights(ctx) {
       if (d.concentration.top1_pct >= 30) add('dikkat', `Ciro tek müşteriye bağımlı: ${c.name} %${d.concentration.top1_pct}`, `Son ${n} ayın en büyük müşterisi; ilk 3 müşteri toplamın %${d.concentration.top3_pct}’i. Bu müşteri giderse ciro ciddi düşer; yeni marka kazanımına ağırlık verin.`, c.brand_id ? `#/brand/${c.brand_id}` : null);
       else if (d.concentration.top3_pct >= 60) add('dikkat', `İlk 3 müşteri cironun %${d.concentration.top3_pct}’i`, 'Müşteri dağılımı dar; birkaç markadaki kayıp ciroyu belirgin etkiler.');
     }
-    if (d.new_customers.length) add('iyi', `${d.new_customers.length} yeni müşteri`, `Son ${n} ayda ilk kez fatura kesilenler: ${d.new_customers.slice(0, 6).join(', ')}${d.new_customers.length > 6 ? '…' : ''}.`);
+    if (k.customers_new) add('iyi', `${k.customers_new} yeni müşteri`, `Son ${n} ayda ilk kez fatura kesilenler: ${d.new_customers.slice(0, 6).join(', ')}${d.new_customers.length > 6 ? '…' : ''}.`);
     if (d.dormant.length) add('firsat', `${d.dormant.length} müşteriye 90+ gündür fatura kesilmedi`, `${d.dormant.slice(0, 4).map((x) => `${x.name} (son ${x.last}, toplam ${fmt(x.total)})`).join(', ')}. Yeni dönem teklifiyle tekrar aranabilir.`);
     const low = d.campaigns.filter((c) => c.margin != null && c.margin < 20);
     if (low.length) add(low.some((c) => c.margin < 0) ? 'risk' : 'dikkat', `${low.length} kampanyada brüt marj %20’nin altında`, low.slice(0, 4).map((c) => `${c.name} (${c.brand}) %${c.margin}`).join(', ') + '.', `#/campaign/${low[0].id}/finance`);
