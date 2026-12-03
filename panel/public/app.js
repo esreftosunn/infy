@@ -1097,9 +1097,79 @@ A.metrics = async (id, cur) => {
   await api('/deliverables/' + id, { method: 'PUT', body: { metrics: out } }); route();
 };
 
+// ---------- Finans yorumu ----------
+const FIN_LV = { risk: ['Risk', '▲', 'r'], dikkat: ['Dikkat', '!', 'w'], firsat: ['Fırsat', '◆', 'f'], iyi: ['İyi', '✓', 'g'], bilgi: ['Bilgi', 'i', 'i'] };
+const tl = (n) => money(n, 'TRY');
+const shortTL = (n) => { const a = Math.abs(n); return a >= 1e6 ? (n / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' Mn' : a >= 1e3 ? Math.round(n / 1e3).toLocaleString('tr-TR') + ' B' : Math.round(n).toLocaleString('tr-TR'); };
+function finChart(ms) {
+  const W = 720, H = 220, L = 52, R = 8, T = 12, Bt = 28, max = Math.max(1, ...ms.map((m) => m.revenue));
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * 10 ** Math.floor(Math.log10(max / 3))).find((s) => max / s <= 4) || max / 3;
+  const top = Math.ceil(max / step) * step, y = (v) => T + (H - T - Bt) * (1 - v / top), bw = (W - L - R) / ms.length, w = Math.min(34, bw * 0.62);
+  const grid = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step).map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" class="fax">${shortTL(v)}</text>`).join('');
+  const bars = ms.map((m, i) => {
+    const x = L + i * bw + (bw - w) / 2, h = Math.max(0, y(0) - y(m.revenue)), r = Math.min(4, h);
+    const path = h ? `M${x},${y(0)} V${y(m.revenue) + r} Q${x},${y(m.revenue)} ${x + r},${y(m.revenue)} H${x + w - r} Q${x + w},${y(m.revenue)} ${x + w},${y(m.revenue) + r} V${y(0)} Z` : '';
+    return `<g class="fbar" tabindex="0" data-i="${i}" onmouseenter="A.finTip(this)" onfocus="A.finTip(this)" onmouseleave="A.finTip()" onblur="A.finTip()"><rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - Bt}" fill="transparent"/>${path ? `<path d="${path}" fill="var(--p)"/>` : ''}<text x="${L + i * bw + bw / 2}" y="${H - 9}" text-anchor="middle" class="fax">${esc(m.label)}</text></g>`;
+  }).join('');
+  return `<div class="fchart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Son 12 ay aylık faturalanan tutar (KDV hariç)">${grid}${bars}</svg><div class="ftip" hidden></div></div>`;
+}
+A.finTip = (g) => {
+  const box = document.querySelector('.fchart'), tip = box?.querySelector('.ftip'); if (!tip) return;
+  if (!g) { tip.hidden = true; return; }
+  const m = window._finMonthly[+g.dataset.i], r = g.getBoundingClientRect(), b = box.getBoundingClientRect();
+  tip.innerHTML = `<b>${esc(m.label)}</b><div>Faturalanan: <b>${tl(m.revenue)}</b> <span class="muted">KDV hariç</span></div><div>${m.count} fatura · tahsil edilen ${tl(m.collected)}</div>${m.overhead ? `<div>Genel gider: ${tl(m.overhead)}</div>` : ''}`;
+  tip.hidden = false;
+  tip.style.left = Math.min(Math.max(0, r.left - b.left + r.width / 2 - 110), b.width - 220) + 'px'; tip.style.top = Math.max(0, r.top - b.top - tip.offsetHeight + 30) + 'px';
+};
+function finInsightsHtml(d) {
+  window._finMonthly = d.monthly;
+  const k = d.kpi, n = d.period.months, ch = k.change_pct;
+  const chg = ch == null ? '' : `<span class="fchg ${ch >= 0 ? 'up' : 'down'}">${ch >= 0 ? '▲' : '▼'} %${Math.abs(ch)} <span class="muted">önceki ${n} aya göre</span></span>`;
+  const sel = `<select onchange="sessionStorage.fim=this.value;route()" aria-label="Dönem">${[3, 6, 12, 24].map((m) => `<option value="${m}" ${m === n ? 'selected' : ''}>Son ${m} ay</option>`).join('')}</select>`;
+  const lv = (l) => { const [t, ic, c] = FIN_LV[l] || FIN_LV.bilgi; return `<span class="flv ${c}"><span aria-hidden="true">${ic}</span> ${t}</span>`; };
+  const c = d.comment;
+  const ai = c ? `<div class="faicard"><div class="row"><h3 class="grow" style="margin:0">Yönetici yorumu</h3><span class="muted">${esc(c.engine === 'claude' ? 'Claude' : c.engine === 'openai_responses' ? 'OpenAI' : c.engine || '')} · ${new Date(c.created_at).toLocaleString('tr-TR')}</span>${c.stale ? ' <span class="pill w">Veriler değişti</span>' : ''}<button class="btn s" onclick="A.finComment(this)">${c.stale ? 'Yeniden yorumla' : 'Yenile'}</button></div>
+      <p class="fozet">${esc(c.ozet)}</p>
+      <div class="fcols">${c.one_cikanlar?.length ? `<div><h4>Öne çıkanlar</h4><ul>${c.one_cikanlar.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${c.riskler?.length ? `<div><h4>Riskler</h4><ul>${c.riskler.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>
+      ${c.oneriler?.length ? `<h4>Önerilen adımlar</h4><ol class="fsteps">${c.oneriler.map((x) => `<li><b>${esc(x.baslik)}</b> — ${esc(x.detay)}</li>`).join('')}</ol>` : ''}
+      ${c.sorular?.length ? `<details><summary class="muted">Karar için eksik bilgiler (${c.sorular.length})</summary><ul>${c.sorular.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}</div>`
+    : d.ai ? `<div class="faicard empty"><div class="grow"><b>Yönetici yorumu</b><div class="muted">Aşağıdaki rakamları ve bulguları Claude yorumlasın: genel durum, riskler ve somut adımlar.</div></div><button class="btn p" onclick="A.finComment(this)">Yorum oluştur</button></div>`
+    : `<div class="faicard empty"><div class="grow"><b>Yönetici yorumu</b><div class="muted">Bulgular kodla hesaplanıyor ve anahtarsız da çalışıyor. Sunucuya Claude anahtarı (ANTHROPIC_API_KEY) eklenince bu rakamları yorumlayan yönetici özeti ve serbest soru-cevap da açılır.</div></div></div>`;
+  const tbl = (title, head, rows, empty) => `<div class="card"><h3>${title}</h3>${rows.length ? `<table class="ftbl"><tr>${head}</tr>${rows.join('')}</table>` : `<div class="muted">${empty}</div>`}</div>`;
+  const nm = (x) => x.brand_id ? `<a href="#/brand/${x.brand_id}">${esc(x.name)}</a>` : esc(x.name);
+  return `<div class="row"><h2 class="grow" style="margin-bottom:0">Finans yorumu</h2>${sel}</div>
+  <p class="muted" style="margin:4px 0 12px">Paraşüt satış faturaları ve paneldeki fatura, gider ve kampanya kayıtlarından hesaplanır. Ciro KDV hariç, alacaklar KDV dahildir; TL dışı faturalar ayrı tutulur.</p>
+  <div class="kpi fkpi">
+    <div>Son ${n} ay ciro (KDV hariç)<b>${tl(k.revenue_period)}</b>${chg}</div>
+    <div>Bu ay<b>${tl(k.mtd)}</b><span class="muted">Geçen ay ${tl(k.last_month)}</span></div>
+    <div>Açık alacak<b>${tl(k.open_receivable)}</b><span class="muted">30 günde vadesi gelecek ${tl(k.expected_30d)}</span></div>
+    <div>Vadesi geçmiş<b class="${k.overdue > 0 ? 'neg' : ''}">${tl(k.overdue)}</b><span class="muted">${k.overdue_count} fatura</span></div>
+    <div>Tahsilat oranı (12 ay)<b>${k.collection_rate_pct == null ? '—' : '%' + k.collection_rate_pct}</b><span class="muted">Kesilen faturaların tahsil edilen payı</span></div>
+    <div>Müşteri<b>${k.customers_period}</b><span class="muted">${k.customers_new} yeni · ort. fatura ${k.avg_invoice ? tl(k.avg_invoice) : '—'}</span></div>
+    ${d.payables ? `<div>Influencer ödemesi (30 gün)<b>${tl(d.payables.next30)}</b><span class="muted">${d.payables.overdue ? `Gecikmiş ${tl(d.payables.overdue)}` : `Toplam bekleyen ${tl(d.payables.open)}`}</span></div>` : ''}
+    ${k.campaign_margin_pct != null ? `<div>Kampanya brüt marjı<b>%${k.campaign_margin_pct}</b><span class="muted">Brüt kâr ${tl(k.campaign_gross_profit)}</span></div>` : ''}
+  </div>
+  <div class="fgrid">
+    <div class="card"><h3>Aylık faturalanan (KDV hariç) · son 12 ay</h3>${finChart(d.monthly)}
+      <details><summary class="muted">Tablo olarak gör</summary><table class="ftbl"><tr><th>Ay</th><th class="n">Faturalanan</th><th class="n">Fatura</th><th class="n">Tahsil edilen (KDV dahil)</th><th class="n">Genel gider</th></tr>${d.monthly.map((m) => `<tr><td>${esc(m.label)}</td><td class="n">${tl(m.revenue)}</td><td class="n">${m.count}</td><td class="n">${tl(m.collected)}</td><td class="n">${m.overhead ? tl(m.overhead) : '—'}</td></tr>`).join('')}</table></details></div>
+    <div class="card"><h3>Bulgular</h3><ul class="ffind">${d.findings.map((f) => `<li>${lv(f.level)}<div><b>${f.link ? `<a href="${esc(f.link)}">${esc(f.title)}</a>` : esc(f.title)}</b><div class="muted">${esc(f.detail)}</div></div></li>`).join('')}</ul></div>
+  </div>
+  ${ai}
+  <div class="cards fcards">
+    ${tbl('Alacak yaşlandırma', '<th>Gecikme</th><th class="n">Açık (KDV dahil)</th><th class="n">Fatura</th>', d.aging.filter((a) => a.count).map((a) => `<tr><td>${esc(a.bucket)}</td><td class="n">${tl(a.amount)}</td><td class="n">${a.count}</td></tr>`), 'Açık alacak yok.')}
+    ${tbl('Tahsilat takibi', '<th>Müşteri</th><th class="n">Gecikmiş</th><th class="n">Gün</th>', d.debtors.map((x) => `<tr><td>${nm(x)}</td><td class="n">${x.overdue ? tl(x.overdue) : `<span class="muted">${tl(x.open)} açık</span>`}</td><td class="n">${x.max_days || '—'}</td></tr>`), 'Açık alacak yok.')}
+    ${tbl(`En büyük müşteriler (son ${n} ay)`, '<th>Müşteri</th><th class="n">Ciro</th><th class="n">Pay</th>', d.top_customers.map((x) => `<tr><td>${nm(x)}</td><td class="n">${tl(x.revenue)}</td><td class="n">%${x.share_pct ?? 0}</td></tr>`), 'Bu dönemde fatura yok.')}
+    ${tbl('90+ gündür fatura kesilmeyenler', '<th>Müşteri</th><th>Son fatura</th><th class="n">Toplam</th>', d.dormant.map((x) => `<tr><td>${nm(x)}</td><td class="nw">${esc(x.last)}</td><td class="n">${tl(x.total)}</td></tr>`), 'Yok — tüm düzenli müşterilere son 90 günde fatura kesilmiş.')}
+  </div>`;
+}
+A.finComment = async (btn) => {
+  btn.disabled = true; const t = btn.textContent; btn.textContent = 'Yorumlanıyor…';
+  try { await api('/finance/insights/comment', { body: { months: +(sessionStorage.fim || 12) } }); toast('Finans yorumu hazır'); route(); }
+  finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = t; } }
+};
 // ---------- Finans ----------
 async function finance() {
-  const [d, p] = await Promise.all([api('/finance'), api('/parasut/data')]);
+  const [d, p, fi] = await Promise.all([api('/finance'), api('/parasut/data'), api('/finance/insights?months=' + (sessionStorage.fim || 12)).catch(() => null)]);
   const pc = p.connection;
   const parasutHtml = `<h2>Paraşüt mutabakat ve fatura eşleştirme</h2>
   <div class="card">
@@ -1135,14 +1205,15 @@ async function finance() {
       </table></details>` : ''}
     <p class="muted" style="margin:8px 0 0">Aynı Paraşüt faturası tekrar eşitlendiğinde veya güncellendiğinde ikinci bir gelir/fatura kaydı oluşturulmaz.</p>
   </div>`;
-  shell('finance', `<h1>Finans</h1><p class="muted">${esc(d.note)} Dönem: ${d.from} → ${d.to}</p>
-  <h2>Kampanya bazında</h2><div class="scroll"><table><tr><th>Kampanya</th><th>Marka</th><th class="n">Teklif edilen</th><th class="n">Onaylanan</th><th class="n">Faturalanan</th><th class="n">Tahsil</th><th class="n">Doğrudan maliyet</th><th class="n">Brüt kâr</th><th class="n">Brüt marj</th></tr>
+  shell('finance', `<h1>Finans</h1>
+  ${fi ? finInsightsHtml(fi) : ''}
+  <h2>Kampanya bazında</h2><p class="muted">${esc(d.note)} Dönem: ${d.from} → ${d.to}</p><div class="scroll"><table><tr><th>Kampanya</th><th>Marka</th><th class="n">Teklif edilen</th><th class="n">Onaylanan</th><th class="n">Faturalanan</th><th class="n">Tahsil</th><th class="n">Doğrudan maliyet</th><th class="n">Brüt kâr</th><th class="n">Brüt marj</th></tr>
   ${d.campaigns.map((c) => `<tr><td><a href="#/campaign/${c.id}/finance">${esc(c.name)}</a></td><td>${esc(c.brand)}</td><td class="n">${money(c.offered, c.currency)}</td><td class="n">${money(c.approved, c.currency)}</td><td class="n">${money(c.invoiced, c.currency)}</td><td class="n">${money(c.collected, c.currency)}</td><td class="n">${money(c.direct_costs, c.currency)}</td><td class="n">${money(c.gross_profit, c.currency)}</td><td class="n">${c.gross_margin == null ? 'Hesaplanamaz' : '%' + c.gross_margin}</td></tr>`).join('')}</table></div>
   ${parasutHtml}
   <h2>Dönem sonucu</h2><div class="kpi">${Object.entries(d.by_currency).map(([k, v]) => `<div>Kampanya brüt kârı (${k})<b>${money(v.profit, k)}</b></div>`).join('')}<div>Genel ajans giderleri (TRY)<b>${money(d.overhead_total_try)}</b></div><div>Nakit giriş (tahsilat−iade)<b>${money((d.cash.collection || 0) - (d.cash.refund || 0))}</b></div><div>Nakit çıkış (ödeme+genel gider)<b>${money((d.cash.payment || 0) + (d.cash.overhead || 0))}</b></div></div>
   ${can('finance.w') ? `<h2>Genel gider ekle</h2><form class="row" id="oh"><input name="category" placeholder="Kalem (kira, maaş…)" required><input name="amount" type="number" placeholder="Tutar" required><select name="currency"><option>TRY</option><option>EUR</option><option>USD</option></select><input name="fx_rate" placeholder="Kur→TRY" size="7"><input type="date" name="date"><button class="btn">Ekle</button></form>` : ''}
   <table>${d.overheads.map((o) => `<tr><td>${esc(o.date)}</td><td>${esc(o.category)}</td><td class="n">${money(o.amount, o.currency)}</td><td>${o.fx_rate !== 1 ? 'kur ' + o.fx_rate : ''}</td></tr>`).join('')}</table>
-  <h2>Finans asistanı</h2><div class="row">${['Hangi marka ödemeyi geciktirdi?', 'Bu ay hangi kampanyaların marjı en yüksek?', 'Önümüzdeki 30 gün ne kadar influencer ödemem var?'].map((q) => `<button class="btn s" onclick="A.ask('${q}')">${q}</button>`).join('')}</div>
+  <h2>Finans asistanı</h2><p class="muted">${fi?.ai ? 'Serbest soru sorabilirsiniz; cevap yukarıdaki hesaplanmış özetten verilir.' : 'Anahtarsız hazır sorular çalışır; serbest soru için yapay zekâ anahtarı gerekir.'}</p><div class="row">${['Hangi marka ödemeyi geciktirdi?', 'Bu ay hangi kampanyaların marjı en yüksek?', 'Önümüzdeki 30 gün ne kadar influencer ödemem var?', ...(fi?.ai ? ['Cironun düşmesinin nedeni ne olabilir?', 'Hangi müşterilere yeniden teklif götürmeliyim?'] : [])].map((q) => `<button class="btn s" onclick="A.ask('${q}')">${q}</button>`).join('')}</div>
   <form class="row" id="as"><input name="q" class="grow" placeholder="Soru sorun"><button class="btn p">Sor</button></form><div id="ans"></div>`);
   $('#oh') && ($('#oh').onsubmit = async (e) => { e.preventDefault(); await api('/finance', { body: { ...formData(e.target), kind: 'overhead' } }); route(); });
   $('#as').onsubmit = (e) => { e.preventDefault(); A.ask(formData(e.target).q); };

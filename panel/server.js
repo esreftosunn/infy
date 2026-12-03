@@ -12,6 +12,7 @@ import { callClaude, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_FAST_MODEL } from './l
 import { registerCanva } from './lib/canva.js';
 import { registerReports } from './lib/reports.js';
 import { registerShoots } from './lib/shoots.js';
+import { registerFinanceInsights } from './lib/finance_insights.js';
 import { registerAssistant } from './lib/assistant.js';
 import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC } from './lib/security.js';
 
@@ -1126,7 +1127,7 @@ R('GET', '/api/finance', ({ u, ws, query }) => {
   const byCur = {}; for (const c of camps) { const k = c.currency; byCur[k] ??= { revenue: 0, profit: 0 }; byCur[k].revenue += c.approved; byCur[k].profit += c.gross_profit; }
   return { from, to, campaigns: camps, by_currency: byCur, overheads, overhead_total_try: r2(overheads.reduce((a, e) => a + e.amount * e.fx_rate, 0)), cash: Object.fromEntries(cash.map((x) => [x.kind, r2(x.s)])), note: 'Kampanya tutarları kendi para biriminde; farklı para birimleri kur girilmeden toplanmaz. Nakit akışı fiilî tahsilat/ödeme tarihlerine göredir.' };
 });
-R('POST', '/api/assistant', ({ u, ws, body }) => {
+R('POST', '/api/assistant', async ({ u, ws, body }) => {
   need(u, 'finance.r'); const q = trNorm(body.question);
   if (/gecik/.test(q)) {
     const rows = all("SELECT f.id,f.amount,f.currency,f.due_date,c.name campaign,b.name brand FROM finance_entries f JOIN campaigns c ON c.id=f.campaign_id JOIN brands b ON b.id=c.brand_id WHERE f.ws=? AND f.kind='invoice' AND f.status='bekliyor' AND f.due_date<? ORDER BY f.due_date", ws, today());
@@ -1142,7 +1143,8 @@ R('POST', '/api/assistant', ({ u, ws, body }) => {
     const tot = {}; rows.forEach((r) => (tot[r.currency] = r2((tot[r.currency] || 0) + r.amount)));
     return { answer: rows.length ? 'Önümüzdeki 30 günde influencer ödemesi: ' + Object.entries(tot).map(([c, v]) => v.toLocaleString('tr-TR') + ' ' + c).join(' + ') : 'Önümüzdeki 30 günde planlanmış influencer ödemesi yok.', range: today() + ' → ' + addDays(30), currency: Object.keys(tot).join(', ') || '-', basis: rows };
   }
-  return { answer: 'Bu soruyu henüz yanıtlayamıyorum. Desteklenen: gecikmiş ödemeler, aylık marj sıralaması, 30 günlük influencer ödemeleri.', basis: [] };
+  if (aiProvider() && String(body.question || '').trim()) return FININS.financeAsk(u, ws, body.question); // serbest soru: hesaplanmış finans özetiyle
+  return { answer: 'Bu soruyu yanıtlamak için yapay zekâ anahtarı gerekiyor. Anahtarsız desteklenenler: gecikmiş ödemeler, aylık marj sıralaması, 30 günlük influencer ödemeleri. Finans yorumu bölümündeki bulgular anahtarsız da hesaplanır.', basis: [] };
 });
 
 R('GET', '/api/integrations', ({ u, ws }) => {
@@ -3287,6 +3289,7 @@ const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken
 registerCanva(CANVA);
 const SHOOTS = { ...FEAT, CANVA };
 registerShoots(SHOOTS);
+const FININS = registerFinanceInsights({ ...FEAT });
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
 

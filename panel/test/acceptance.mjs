@@ -25,6 +25,7 @@ const claudeMock = http.createServer((req, res) => {
     else if (req2.includes('cevap')) text = JSON.stringify({ cevap: 'En çok izlenen üretici Ali Kahve.\n- 2 video\n- 105.000 izlenme', baglantilar: [{ tur: 'influencer', id: 1, ad: 'Ali Kahve' }] });
     else if (req2.includes('genel_tema')) text = JSON.stringify({ genel_tema: 'Kış menüsü', fikirler: [{ uretici: 'Ali Kahve', icerik_turu: 'Reels', baslik: 'İlk yudum', kanca: 'Bu kahveyi denemeden kış bitmez', akis: ['Kapı', 'Sipariş', 'İlk yudum', 'Tepki'], cekim_listesi: ['Vitrin', 'Bar', 'Fincan yakın plan'], cta: 'Kaydet ve git', hashtagler: ['#kahve'] }] });
     else if (req2.includes('konu')) text = JSON.stringify({ konu: 'Haftalık özet', metin: 'Merhaba,\nBu hafta 4 video yayınlandı.\nInfy Ekibi' });
+    else if (req2.includes('sorular')) text = JSON.stringify({ ozet: 'Ciro güçlü, tahsilat izlenmeli.', one_cikanlar: ['Yeni müşteri kazanıldı'], riskler: ['Vadesi geçmiş alacak'], oneriler: [{ baslik: 'Tahsilat araması', detay: 'Bu hafta gecikmiş müşteriyi arayın.' }], sorular: ['Genel giderler nedir?'] });
     else if (req2.includes('ozet')) text = JSON.stringify({ ozet: 'Kampanya izlenmede marka ortalamasının üstünde.', one_cikanlar: ['En çok izlenen üretici öne çıktı'], influencerlar: [{ ad: 'Test', degerlendirme: 'İyi', oneri: 'tekrar çalışılmalı' }], riskler: ['Kaydetme verisi eksik'], sonraki_adimlar: ['Ekran görüntülerini iste'] });
     else if (req2.includes('genel')) text = JSON.stringify({ genel: 'Üreticilerin çoğu istikrarlı.', influencerlar: [{ ad: 'Test', etiket: 'öne çıkan', yorum: 'Yüksek izlenme' }], firsatlar: ['Tekrar çalış'], uyarilar: ['Az veri'] });
     else if (req2.includes('saves')) text = JSON.stringify({ views: 52000, likes: null, comments: null, saves: 640, shares: 310, notes: 'Insights ekranı okundu' });
@@ -322,6 +323,18 @@ assert.equal(cAfterMatch.finance.approved, 200000);
 assert.equal(cAfterMatch.finance.gross_profit, 60000);
 const pdata = (await call('fin', '/parasut/data')).d;
 assert.equal((await call('fin', '/parasut/brand-import')).s, 403); // marka yazma yetkisi gerekir
+{ // Finans yorumu (yapay zekâsız): kodla hesaplanan göstergeler ve bulgular, rol ayrımı
+  const fi = await call('fin', '/finance/insights?months=12'); assert.equal(fi.s, 200, JSON.stringify(fi.d));
+  assert.equal(fi.d.monthly.length, 12); assert.equal(fi.d.ai, false); assert.equal(fi.d.comment, null);
+  assert.equal(Math.round(fi.d.monthly.reduce((a, m) => a + m.revenue, 0)), Math.round(fi.d.kpi.revenue_12m));
+  assert.ok(fi.d.kpi.revenue_12m >= 200000 && fi.d.kpi.open_receivable >= 150000, 'Paraşüt faturası ciro ve açık alacağa girmeli');
+  assert.equal(fi.d.top_customers.filter((x) => x.name === 'Anadolu Sofrası').length, 1, 'kampanyaya eşlenmiş Paraşüt faturası finans kaydıyla çift sayılmamalı');
+  assert.ok(Array.isArray(fi.d.findings) && fi.d.findings.length > 0 && fi.d.findings.every((f) => ['risk', 'dikkat', 'firsat', 'iyi', 'bilgi'].includes(f.level)));
+  assert.ok(fi.d.payables, 'inf.cost rolü influencer ödemelerini görür');
+  const fpm = await call('pm', '/finance/insights?months=6'); assert.equal(fpm.s, 200); assert.equal(fpm.d.payables, null, 'alış/ödeme yalnızca inf.cost'); assert.equal(fpm.d.period.months, 6);
+  assert.equal((await call('fin', '/finance/insights/comment', { months: 12 })).s, 503);
+  assert.match((await call('fin', '/assistant', { question: 'Nakit durumum nasıl?' })).d.answer, /yapay zekâ anahtarı/);
+}
 assert.equal((await call('pm', '/parasut/brand-import')).s, 200);
 assert.ok(Array.isArray((await call('fin', '/brands/' + brand)).d.billing.invoices));
 assert.equal(pdata.invoices.find((x) => x.external_id === 'p_inv_42').campaign_id, camp);
@@ -956,9 +969,15 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const dg = await call('pm', `/brands/${rbId}/digests`, {}); assert.equal(dg.s, 200); assert.match(dg.d.body, /Merhaba/);
   const dgSent = JSON.stringify(claudeReqs[0].body.messages); assert.ok(!/buy_price|unit_cost|maliyet|GIZLI-IC-NOT/.test(dgSent));
   assert.equal((await call('own', `/brands/${rbId}/digests`)).d.length, 1);
+  claudeReqs.length = 0;
+  const fc = await call('own', '/finance/insights/comment', { months: 12 }); assert.equal(fc.s, 200, JSON.stringify(fc.d)); assert.match(fc.d.ozet, /tahsilat/); assert.equal(fc.d.oneriler[0].baslik, 'Tahsilat araması');
+  const fcSent = JSON.stringify(claudeReqs[0].body); assert.ok(fcSent.includes('kpi') && !/internal_notes|GIZLI-IC-NOT|unit_cost/.test(fcSent));
+  const fg = (await call('own', '/finance/insights?months=12')).d; assert.equal(fg.comment.ozet, fc.d.ozet); assert.equal(fg.comment.stale, false); assert.equal(fg.ai, true);
+  assert.equal((await call('pm', '/finance/insights?months=12')).d.comment, null, 'influencer ödemesi içeren yorum inf.cost olmayan role gösterilmez');
+  const fq = (await call('own', '/assistant', { question: 'Nakit durumum nasıl?' })).d; assert.ok(fq.answer.length > 3); assert.equal(fq.engine, 'claude');
   const trg = await call('own', '/gmail/triage', { thread_ids: ['abcdef123'] }); assert.equal(trg.s, 400); assert.match(trg.d.error, /Gmail/); // Gmail bağlı değil
   srv.kill(); await new Promise((r) => setTimeout(r, 300)); srv = await start();
-  ok('Teklif + PDF sunum birleşti (tekliften PDF sürümleri, alış korunarak revize, listede bir arada); Claude bağlantısı: kişisel API anahtarı (okuma + görev ekleme, iptal), MCP sunucusu araçları; sabah notu (günde bir), panelde sor (rol yetkisine göre veri), içerik fikirleri, haftalık marka özeti (maliyetsiz)');
+  ok('Teklif + PDF sunum birleşti (tekliften PDF sürümleri, alış korunarak revize, listede bir arada); Claude bağlantısı: kişisel API anahtarı (okuma + görev ekleme, iptal), MCP sunucusu araçları; sabah notu (günde bir), finans yorumu ve serbest finans sorusu, panelde sor (rol yetkisine göre veri), içerik fikirleri, haftalık marka özeti (maliyetsiz)');
 }
 // 22. Güvenlik: CSRF, bağlantı şemaları, yükleme imzası, yol geçişi, oturum özeti, hata sızıntısı, başlıklar, portal, SSRF, canlı varsayılan şifre
 {

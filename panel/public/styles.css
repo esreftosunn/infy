@@ -380,3 +380,35 @@ table.rnt input,table.rnt select{width:100%;box-sizing:border-box}
 .pbidesc{margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:13px}
 .pbidesc .chip{border:1px solid var(--line,#e6d7e0);background:#fff;border-radius:999px;padding:2px 10px;font:inherit;font-size:12px;cursor:pointer;max-width:100%;text-align:left}
 .pbidesc .chip:hover,.pbidesc .chip:focus-visible{border-color:#db0175;color:#db0175}
+
+/* ---------- Finans yorumu ---------- */
+.fkpi>div{display:flex;flex-direction:column;gap:2px}
+.fkpi .muted{font-size:12px}
+.fkpi b.neg{color:#b0162f}
+.fchg{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+.fchg.up{color:#17633a}.fchg.down{color:#b0162f}
+.fgrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:14px;margin-top:14px;align-items:start}
+.fgrid>.card,.fcards>.card{margin:0}
+.fchart{position:relative}
+.fchart svg{width:100%;height:auto;display:block;overflow:visible}
+.fchart .fax{font-size:11px;fill:var(--m);font-variant-numeric:tabular-nums}
+.fchart .fbar{cursor:default;outline:none}
+.fchart .fbar:hover path,.fchart .fbar:focus path{fill:var(--pd)}
+.fchart .fbar:focus-visible rect{stroke:var(--p);stroke-width:2}
+.ftip{position:absolute;z-index:5;width:220px;background:#fff;border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 6px 20px rgba(38,16,31,.12);padding:8px 10px;font-size:12.5px;pointer-events:none;line-height:1.45}
+.ffind{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.ffind li{display:grid;grid-template-columns:78px minmax(0,1fr);gap:10px;align-items:start}
+.ffind .muted{font-size:12.5px}
+.flv{justify-self:start;display:inline-flex;gap:4px;align-items:center;justify-content:center;font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap}
+.flv.r{background:#fde3e6;color:#b0162f}.flv.w{background:#fdf1c4;color:#6a5000}.flv.g{background:#e2f3e7;color:#17633a}.flv.f{background:var(--l);color:var(--pd)}.flv.i{background:#efeaf0;color:#5b4d5f}
+.faicard{background:#fff;border:1px solid var(--line);border-left:3px solid var(--p);border-radius:var(--r-card);padding:16px 18px;margin:14px 0}
+.faicard.empty{display:flex;gap:14px;align-items:center}
+.faicard h4{margin:12px 0 4px;font-size:13px}
+.faicard ul,.faicard ol{margin:0;padding-left:20px}
+.faicard li{margin:3px 0}
+.fozet{font-size:15px;line-height:1.6;margin:10px 0 4px;max-width:78ch}
+.fcols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.fcards{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))!important;margin-top:4px}
+.ftbl{margin-top:6px;font-size:13px}
+.ftbl td,.ftbl th{padding:6px 8px}
+@media (max-width:900px){.fgrid,.fcols{grid-template-columns:1fr}.faicard.empty{flex-direction:column;align-items:flex-start}.ffind li{grid-template-columns:1fr;gap:4px}}

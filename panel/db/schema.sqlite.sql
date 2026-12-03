@@ -56,3 +56,5 @@ CREATE TABLE IF NOT EXISTS briefings(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL
 CREATE TABLE IF NOT EXISTS campaign_ideas(id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE, data TEXT NOT NULL, note TEXT, engine TEXT, model TEXT, created_by INTEGER, created_at TEXT);
 CREATE TABLE IF NOT EXISTS brand_digests(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, brand_id INTEGER NOT NULL REFERENCES brands(id) ON DELETE CASCADE, week_start TEXT, subject TEXT, body TEXT, data TEXT, engine TEXT, model TEXT, created_by INTEGER, created_at TEXT);
 CREATE TABLE IF NOT EXISTS mail_triage(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, user_id INTEGER NOT NULL, thread_id TEXT NOT NULL, data TEXT, created_at TEXT, UNIQUE(ws, user_id, thread_id));
+
+CREATE TABLE IF NOT EXISTS finance_insights(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, months INTEGER, with_cost INTEGER DEFAULT 0, content TEXT NOT NULL, data_hash TEXT, engine TEXT, model TEXT, created_by INTEGER, created_at TEXT);
