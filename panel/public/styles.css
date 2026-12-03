@@ -375,3 +375,8 @@ table.rnt input,table.rnt select{width:100%;box-sizing:border-box}
 .idea h3{margin:4px 0 8px;font-size:16px}.idea ol,.idea ul{margin:4px 0 10px;padding-left:18px}.idea p{margin:6px 0}
 .digest{background:var(--surf);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:6px 0 10px;line-height:1.55;max-width:80ch}
 .triage{margin:8px 0 4px;padding:8px 10px;border-radius:10px;background:var(--surf);border:1px solid var(--line)}
+
+/* Paraşüt aktarımı: fatura açıklamaları */
+.pbidesc{margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:13px}
+.pbidesc .chip{border:1px solid var(--line,#e6d7e0);background:#fff;border-radius:999px;padding:2px 10px;font:inherit;font-size:12px;cursor:pointer;max-width:100%;text-align:left}
+.pbidesc .chip:hover,.pbidesc .chip:focus-visible{border-color:#db0175;color:#db0175}

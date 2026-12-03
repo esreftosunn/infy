@@ -1455,12 +1455,35 @@ function brandNameFromLegal(name) {
   const up = cut === cut.toLocaleUpperCase('tr');
   return (up ? cut.toLocaleLowerCase('tr').replace(/(^|[\s'’(-])(\p{L})/gu, (m, a, b) => a + b.toLocaleUpperCase('tr')) : cut).slice(0, 120);
 }
+// Fatura açıklamasından marka adı tahmini: "Swivel - Merkez / Galata Çalışma Faturası" → "Swivel". Influencer adları/kullanıcı adları elenir.
+const DESC_DROP = new Set(['faturasi', 'fatura', 'hizmet', 'hizmeti', 'hizmetleri', 'ayi', 'ay', 'calisma', 'ucreti', 'ucretleri', 'ucret', 'izlenme', 'ek', 'bedeli', 'odemesi', 'kampanyasi', 'kampanya', 'reklam', 'icerik', 'paylasim', 'ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran', 'temmuz', 'agustos', 'eylul', 'ekim', 'kasim', 'aralik', 'influencer', 'calismasi']);
+function brandFromDescriptions(descs, infNames) {
+  const score = new Map();
+  for (const d of descs) {
+    const head = String(d || '').split(/\s[-–—/|]\s|;|\(/)[0].replace(/[+]?\d[\d.,]*\+?\s*(?:izlenme)?/gi, ' ').replace(/\s+/g, ' ').trim();
+    const toks = head.split(' ').filter(Boolean);
+    while (toks.length && DESC_DROP.has(trNorm(toks.at(-1)).replace(/[^a-z0-9]/g, ''))) toks.pop();
+    const cand = toks.join(' ').replace(/[\s,.:-]+$/, '').trim();
+    const k = trNorm(cand).replace(/[^a-z0-9]+/g, '');
+    if (cand.length < 3 || toks.length > 4 || !/\p{L}/u.test(cand)) continue;
+    if (infNames.some((n) => n.length >= 4 && (k.includes(n) || n.includes(k)))) continue;
+    score.set(cand, (score.get(cand) || 0) + 1);
+  }
+  const best = [...score.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (!best) return null;
+  const c = best[0];
+  return (c === c.toLocaleUpperCase('tr') ? c.toLocaleLowerCase('tr').replace(/(^|[\s'’(-])(\p{L})/gu, (m, a, b) => a + b.toLocaleUpperCase('tr')) : c).slice(0, 120);
+}
 const pAttr = (c) => J(c.raw, {})?.attributes || {};
 function parasutBrandCandidates(ws) {
   const contacts = all('SELECT external_id, name, email, tax_number, contact_type, brand_id, raw FROM parasut_contacts WHERE ws=? ORDER BY name', ws);
   const stats = Object.fromEntries(all(`SELECT contact_external_id cid, COUNT(*) n, MIN(issue_date) first, MAX(issue_date) last FROM parasut_invoices WHERE ws=? AND contact_external_id IS NOT NULL GROUP BY contact_external_id`, ws).map((r) => [r.cid, r]));
   const sums = all(`SELECT contact_external_id cid, currency, SUM(net_total) net, SUM(gross_total) gross, SUM(COALESCE(remaining,0)) remaining FROM parasut_invoices WHERE ws=? AND contact_external_id IS NOT NULL GROUP BY contact_external_id, currency`, ws);
   const brandsL = all('SELECT id, name FROM brands WHERE ws=? ORDER BY name', ws).map((b) => ({ ...b, key: legalKey(b.name) }));
+  const descs = {};
+  for (const r of all("SELECT contact_external_id cid, description FROM parasut_invoices WHERE ws=? AND contact_external_id IS NOT NULL AND COALESCE(description,'')<>'' ORDER BY issue_date DESC", ws)) (descs[r.cid] ||= []).push(r.description);
+  const infNames = [...all('SELECT name FROM influencers WHERE ws=?', ws).map((r) => r.name), ...all('SELECT a.handle name FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=?', ws).map((r) => r.name)]
+    .map((n) => trNorm(n).replace(/[^a-z0-9]+/g, '')).filter(Boolean);
   const byId = Object.fromEntries(brandsL.map((b) => [b.id, b]));
   return contacts.map((c) => {
     const a = pAttr(c);
@@ -1468,17 +1491,21 @@ function parasutBrandCandidates(ws) {
     const isCustomer = a.account_type ? a.account_type === 'customer' : true;
     if (!st.n && !isCustomer) return null; // faturası olmayan tedarikçiler marka değildir
     const key = legalKey(c.name);
+    const dl = [...new Set(descs[c.external_id] || [])];
+    const fromDesc = brandFromDescriptions(dl, infNames);
     let match = c.brand_id && byId[c.brand_id] ? byId[c.brand_id] : null, how = match ? 'bağlı' : null;
+    if (!match && fromDesc) { const dk = legalKey(fromDesc); match = brandsL.find((b) => b.key && b.key === dk); if (match) how = 'fatura açıklaması'; }
     if (!match && key.length >= 3) {
       match = brandsL.find((b) => b.key && b.key === key) || brandsL.find((b) => b.key.length >= 4 && (key.startsWith(b.key + ' ') || b.key.startsWith(key + ' ')));
-      if (match) how = 'benzer ad';
+      if (match) how = 'benzer unvan';
     }
     return {
       external_id: c.external_id, name: c.name, tax_number: c.tax_number || '', email: c.email || '', city: a.city || '',
       account_type: a.account_type || null, linked_brand_id: c.brand_id || null,
       invoices: st.n, first: st.first, last: st.last,
       totals: sums.filter((s) => s.cid === c.external_id).map((s) => ({ currency: s.currency || 'TRY', net: r2(s.net || 0), gross: r2(s.gross || 0), remaining: r2(s.remaining || 0) })),
-      suggestion: match ? { action: 'link', brand_id: match.id, brand_name: match.name, how } : { action: 'new', name: brandNameFromLegal(c.name) },
+      descriptions: dl.slice(0, 6),
+      suggestion: match ? { action: 'link', brand_id: match.id, brand_name: match.name, how } : fromDesc ? { action: 'new', name: fromDesc, source: 'fatura açıklaması' } : { action: 'new', name: brandNameFromLegal(c.name), source: 'ticari unvan' },
     };
   }).filter(Boolean).sort((x, y) => (y.invoices - x.invoices) || String(x.name).localeCompare(String(y.name), 'tr'));
 }
@@ -1522,7 +1549,8 @@ R('POST', '/api/parasut/brand-import', ({ u, ws, body }) => {
       run(`UPDATE brands SET legal_name=COALESCE(NULLIF(legal_name,''),?), tax_number=COALESCE(NULLIF(tax_number,''),?), tax_office=COALESCE(NULLIF(tax_office,''),?) WHERE id=?`,
         c.name || '', c.tax_number || a.tax_number || '', a.tax_office || '', brandId);
       run('UPDATE parasut_contacts SET brand_id=? WHERE ws=? AND external_id=?', brandId, ws, c.external_id);
-      invoices += run('UPDATE parasut_invoices SET brand_id=? WHERE ws=? AND contact_external_id=? AND campaign_id IS NULL', brandId, ws, c.external_id).changes;
+      // Elle başka markaya taşınmış faturalar korunur; yalnızca markasız ya da carinin önceki markasındaki faturalar taşınır
+      invoices += run('UPDATE parasut_invoices SET brand_id=? WHERE ws=? AND contact_external_id=? AND campaign_id IS NULL AND (brand_id IS NULL OR brand_id IS ?)', brandId, ws, c.external_id, c.brand_id ?? null).changes;
       out.push({ external_id: c.external_id, brand_id: brandId });
     }
     db.exec('COMMIT');
@@ -1530,9 +1558,20 @@ R('POST', '/api/parasut/brand-import', ({ u, ws, body }) => {
   audit(u, ws, 'paraşüt carileri markaya aktar', 'marka', null, { created, linked, invoices });
   return { ok: true, created, linked, invoices, items: out };
 });
+// Aynı şirketin birden fazla markası olabilir: kampanyaya bağlanmamış tek bir faturayı başka markaya taşı (eşitleme bunu ezmez)
+R('PUT', '/api/parasut/invoices/:externalId/brand', ({ u, ws, p, body }) => {
+  need(u, 'brand.w'); need(u, 'finance.r');
+  const inv = one('SELECT external_id, invoice_no, brand_id, campaign_id FROM parasut_invoices WHERE ws=? AND external_id=?', ws, p.externalId);
+  if (!inv) throw new HttpErr(404, 'Paraşüt faturası bulunamadı');
+  if (inv.campaign_id) throw new HttpErr(409, 'Bu fatura bir kampanyaya eşleşmiş; markasını Finans › Paraşüt eşleştirmeden değiştirin');
+  const bid = owned('brands', +body.brand_id, ws).id;
+  run('UPDATE parasut_invoices SET brand_id=? WHERE ws=? AND external_id=?', bid, ws, inv.external_id);
+  audit(u, ws, 'paraşüt faturası marka değiştir', 'marka', bid, { external_id: inv.external_id, invoice_no: inv.invoice_no, from: inv.brand_id });
+  return { ok: true };
+});
 function brandBilling(ws, brandId) {
-  const inv = all(`SELECT external_id, invoice_no, description, issue_date, due_date, currency, net_total, gross_total, remaining, contact_name, campaign_id
-    FROM parasut_invoices WHERE ws=? AND (brand_id=? OR contact_external_id IN (SELECT external_id FROM parasut_contacts WHERE ws=? AND brand_id=?))
+  const inv = all(`SELECT external_id, invoice_no, description, issue_date, due_date, currency, net_total, gross_total, remaining, contact_name, campaign_id, brand_id
+    FROM parasut_invoices WHERE ws=? AND (brand_id=? OR (brand_id IS NULL AND contact_external_id IN (SELECT external_id FROM parasut_contacts WHERE ws=? AND brand_id=?)))
     ORDER BY issue_date DESC, external_id DESC`, ws, brandId, ws, brandId);
   const totals = {};
   for (const i of inv) {
@@ -1540,7 +1579,7 @@ function brandBilling(ws, brandId) {
     t.count++; t.net = r2(t.net + (i.net_total || 0)); t.gross = r2(t.gross + (i.gross_total || 0)); t.remaining = r2(t.remaining + (i.remaining || 0));
   }
   const contacts = all('SELECT external_id, name, tax_number FROM parasut_contacts WHERE ws=? AND brand_id=? ORDER BY name', ws, brandId);
-  return { contacts, invoices: inv, totals: Object.values(totals), first: inv.at(-1)?.issue_date || null, last: inv[0]?.issue_date || null };
+  return { contacts, invoices: inv, totals: Object.values(totals), first: inv.at(-1)?.issue_date || null, last: inv[0]?.issue_date || null, brands: all('SELECT id, name FROM brands WHERE ws=? ORDER BY name', ws) };
 }
 
 // ---------- Paraşüt'te taslak satış faturası (resmileştirme Paraşüt'te yapılır) ----------

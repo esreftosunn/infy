@@ -1163,16 +1163,19 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const tdb3 = new DatabaseSync(PD + '/infy.db');
     tdb3.prepare("INSERT INTO parasut_contacts(ws,external_id,name,tax_number,contact_type,raw) VALUES(1,'99','ANADOLU SOFRASI GIDA SANAYİ VE TİCARET LİMİTED ŞİRKETİ','1234567890','company',?)").run(JSON.stringify({ attributes: { account_type: 'customer', tax_office: 'Kadıköy', address: 'Moda Cad. 1', district: 'Kadıköy', city: 'İstanbul', email: 'muhasebe@anadolu.test', phone: '0216 000 00 00' } }));
     tdb3.prepare("INSERT INTO parasut_contacts(ws,external_id,name,contact_type,raw) VALUES(1,'98','Kırtasiye Tedarik Ltd','company',?)").run(JSON.stringify({ attributes: { account_type: 'supplier' } }));
+    const pinv = tdb3.prepare("INSERT INTO parasut_invoices(ws,external_id,invoice_no,description,issue_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name) VALUES(1,?,?,?,?,'TRY',1000,1200,0,'99','ANADOLU')");
+    pinv.run('d1', 'D1', 'Swivel - Merkez / Galata Çalışma Faturası', '2026-06-01'); pinv.run('d2', 'D2', 'Swivel - Kadıköy', '2026-07-01'); pinv.run('d3', 'D3', 'Ayşe Yemek', '2026-08-01'); pinv.run('d4', 'D4', 'Swivel Coffee Haziran Ayı Hizmet Faturası', '2026-09-01');
     tdb3.close();
     const bi = await c6('/parasut/brand-import'); assert.equal(bi.s, 200, JSON.stringify(bi.d));
     const cand = (id) => bi.d.candidates.find((x) => x.external_id === id);
     assert.ok(!cand('98'), 'faturasız tedarikçi marka adayı olmamalı');
     assert.equal(bi.d.candidates[0].external_id, '1'); assert.equal(cand('1').invoices, 30); assert.deepEqual(cand('1').totals, [{ currency: 'TRY', net: 30000, gross: 36000, remaining: 18000 }]);
-    assert.deepEqual(cand('1').suggestion, { action: 'new', name: 'Cari 1' });
-    assert.equal(cand('99').suggestion.name, 'Anadolu Sofrası Gıda', 'ticari unvandan marka adı türetilmeli');
+    assert.deepEqual(cand('1').suggestion, { action: 'new', name: 'Cari 1', source: 'ticari unvan' });
+    assert.deepEqual(cand('99').suggestion, { action: 'new', name: 'Swivel', source: 'fatura açıklaması' }, 'marka adı fatura açıklamasından önerilmeli (influencer adı elenir)');
+    assert.equal(cand('99').descriptions.length, 4);
     assert.equal(cand('7').suggestion.action, 'link'); assert.equal(cand('7').suggestion.brand_id, bid); assert.equal(cand('7').suggestion.how, 'bağlı');
     const imp = await c6('/parasut/brand-import', { items: [{ external_id: '1', action: 'new', name: 'Birinci Marka' }, { external_id: '99', action: 'new', name: 'Anadolu Sofrası' }, { external_id: '2', action: 'link', brand_id: bid }, { external_id: '3', action: 'skip' }] });
-    assert.equal(imp.s, 200, JSON.stringify(imp.d)); assert.equal(imp.d.created, 2); assert.equal(imp.d.linked, 1); assert.equal(imp.d.invoices, 30);
+    assert.equal(imp.s, 200, JSON.stringify(imp.d)); assert.equal(imp.d.created, 2); assert.equal(imp.d.linked, 1); assert.equal(imp.d.invoices, 34);
     const b1 = imp.d.items.find((x) => x.external_id === '1').brand_id, b99 = imp.d.items.find((x) => x.external_id === '99').brand_id;
     const bl = (await c6('/brands')).d; const bl1 = bl.find((x) => x.id === b1);
     assert.deepEqual(bl1.billed, [{ currency: 'TRY', net: 30000, remaining: 18000, count: 30, last: bl1.billed[0].last }]);
@@ -1186,6 +1189,14 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal((await c6('/brands/' + b1)).d.billing.invoices.length, 30);
     assert.equal(new DatabaseSync(PD + '/infy.db').prepare("SELECT brand_id FROM parasut_invoices WHERE external_id='inv5'").get().brand_id, b1);
     const bad2 = await c6('/parasut/brand-import', { items: [{ external_id: 'yok', action: 'new', name: 'X' }] }); assert.equal(bad2.s, 404);
+    // Aynı şirketin başka markası: tek faturayı taşı; yeniden aktarma ve eşitleme bunu ezmez; kampanyalı fatura taşınmaz
+    const put6 = async (path, body) => { const r = await fetch('http://localhost:3992/api' + path, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie: ck }, body: JSON.stringify(body) }); return { s: r.status, d: await r.json().catch(() => ({})) }; };
+    assert.equal((await put6('/parasut/invoices/d4/brand', { brand_id: b1 })).s, 200);
+    assert.equal((await c6('/brands/' + b99)).d.billing.invoices.length, 3); assert.equal((await c6('/brands/' + b1)).d.billing.invoices.length, 31);
+    assert.equal((await c6('/parasut/brand-import', { items: [{ external_id: '99', action: 'link', brand_id: b99 }] })).s, 200);
+    assert.equal((await c6('/parasut/sync', {})).s, 200);
+    assert.equal((await c6('/brands/' + b1)).d.billing.invoices.length, 31, 'elle taşınan fatura korunmalı');
+    assert.equal((await put6('/parasut/invoices/new1/brand', { brand_id: b1 })).s, 409);
   } finally { ps.kill(); pmock.close(); }
   ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma');
 }
