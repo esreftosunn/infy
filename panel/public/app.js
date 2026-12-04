@@ -465,13 +465,39 @@ async function brands(sub, _x, aqs = {}) {
     return shell('brands', `<div class="row"><h1 class="grow">Markalar ve satış fırsatları</h1></div>${appTabs('brand', true, ac.brand)}${body}`);
   }
   if (sub === 'parasut') return parasutBrandImport();
-  const q = sessionStorage.bq || ''; const rows = await api('/brands?q=' + encodeURIComponent(q));
+  if (sub === 'duplicates') return brandDuplicates();
+  const q = sessionStorage.bq || ''; const [rows, dup] = await Promise.all([api('/brands?q=' + encodeURIComponent(q)), can('brand.w') ? api('/brand-duplicates').catch(() => ({ groups: [] })) : { groups: [] }]);
   const fin = can('finance.r');
   shell('brands', `<div class="row"><h1 class="grow">Markalar ve satış fırsatları</h1>${can('brand.w') && fin ? '<a class="btn" href="#/brands/parasut">Paraşüt’ten aktar</a> ' : ''}${can('brand.w') ? '<button class="btn p" onclick="A.newBrand()">+ Marka</button>' : ''}</div>
-  ${appTabs('brand', false, ac.brand)}<div id="nb"></div><input placeholder="Türkçe arama (ör. gastronomi, şef)" value="${esc(q)}" oninput="sessionStorage.bq=this.value;clearTimeout(window._t);window._t=setTimeout(route,300)">
+  ${appTabs('brand', false, ac.brand)}${dup.groups.length ? `<div class="warn"><b>${dup.groups.reduce((a, g) => a + g.items.length, 0)} marka, ${dup.groups.length} şirkete ait görünüyor</b> (aynı VKN ya da ticari unvan). <a href="#/brands/duplicates">Gözden geçir ve birleştir →</a></div>` : ''}<div id="nb"></div><input placeholder="Türkçe arama (ör. gastronomi, şef)" value="${esc(q)}" oninput="sessionStorage.bq=this.value;clearTimeout(window._t);window._t=setTimeout(route,300)">
   <table><tr><th>Marka</th><th>Sektör</th><th class="n">Tahmini bütçe</th>${fin ? '<th class="n">Faturalanan (KDV hariç)</th><th class="n">Kalan tahsilat</th>' : ''}<th>Sonraki adım</th><th>Takip</th></tr>
   ${rows.map((b) => `<tr><td><a href="#/brand/${b.id}" class="brandcell">${brandLogo(b, 32)}<span>${esc(b.name)}</span></a></td><td>${esc(b.sector)}</td><td class="n">${money(b.est_budget, b.currency)}</td>${fin ? `<td class="n">${b.billed?.length ? b.billed.map((t) => `${money(t.net, t.currency)} <span class="muted">· ${t.count} fatura</span>`).join('<br>') : '<span class="muted">—</span>'}</td><td class="n">${b.billed?.some((t) => t.remaining > 0) ? b.billed.filter((t) => t.remaining > 0).map((t) => money(t.remaining, t.currency)).join('<br>') : '<span class="muted">—</span>'}</td>` : ''}<td>${esc(b.next_step)}</td><td>${esc(b.follow_up || '')}</td></tr>`).join('')}</table>`);
 }
+// ---------- Aynı şirkete ait tekrar eden markalar ----------
+async function brandDuplicates() {
+  const d = await api('/brand-duplicates');
+  const tag = (b) => [b.parasut && '<span class="pill g">Paraşüt carisi</span>', b.invoices && `<span class="pill">${b.invoices} fatura</span>`, b.usage && `<span class="pill">${b.usage} kayıt</span>`, !b.parasut && !b.invoices && !b.usage && '<span class="pill w">boş</span>'].filter(Boolean).join(' ');
+  shell('brands', `<div class="row"><h1 class="grow">Aynı şirkete ait markalar</h1><a class="btn" href="#/brands">Markalara dön</a></div>
+  <p class="muted">Aynı VKN/TCKN ya da aynı ticari unvanla kayıtlı markalar. Birleştirince seçtiğiniz markada kalınır; diğerinin fırsat, teklif, kampanya, kısa liste, çekim, rapor, Paraşüt carisi ve faturaları ona taşınır, boş alanları (logo, sektör, fatura bilgileri, kişiler) tamamlanır ve tekrar eden marka silinir. Kalan markanın adı değişmez. Bir şirketin gerçekten birden fazla markası varsa birleştirmeyin.</p>
+  ${d.groups.length ? d.groups.map((g, gi) => `<div class="card dupg" data-g="${gi}"><div class="row" style="margin:0"><div class="grow"><b>${esc(g.legal_name || 'Ticari unvan yok')}</b> <span class="muted">${g.tax_number ? 'VKN/TCKN ' + esc(g.tax_number) : ''}</span></div></div>
+    ${g.several_linked ? '<div class="warn" style="margin:8px 0">Bu şirketin birden fazla markası Paraşüt carisine bağlı; ayrı markalar olabilir, emin değilseniz birleştirmeyin.</div>' : ''}
+    <table style="margin-top:8px"><tr><th>Kalacak</th><th>Marka</th><th>Durum</th><th>Eklenme</th></tr>${g.items.map((b) => `<tr><td><input type="radio" name="keep${gi}" value="${b.id}" ${b.id === g.keep ? 'checked' : ''}></td><td><a href="#/brand/${b.id}" class="brandcell">${brandLogo(b, 28)}<span>${esc(b.name)}</span></a></td><td>${tag(b)}</td><td class="nw muted">${b.created_at ? new Date(b.created_at).toLocaleString('tr-TR') : ''}</td></tr>`).join('')}</table>
+    <div class="row" style="margin:8px 0 0"><button class="btn p" onclick="A.dupMerge(${gi})">Seçili markada birleştir</button></div></div>`).join('') : '<p class="muted">Aynı şirkete ait tekrar eden marka yok.</p>'}`);
+  window._dup = d.groups;
+}
+A.dupMerge = async (gi) => {
+  const g = window._dup[gi]; const keep = +document.querySelector(`input[name=keep${gi}]:checked`)?.value; if (!keep) return;
+  const kept = g.items.find((b) => b.id === keep), others = g.items.filter((b) => b.id !== keep);
+  if (!confirm(`${others.map((b) => '“' + b.name + '”').join(', ')} → “${kept.name}” markasına birleştirilecek ve silinecek. Kayıtları taşınır. Devam edilsin mi?`)) return;
+  for (const b of others) await api(`/brands/${b.id}/merge`, { body: { into: keep } });
+  toast(`${others.length} marka “${kept.name}” ile birleştirildi`); route();
+};
+A.brandMergeInto = async (id) => {
+  const sel = $('#beMerge'); const src = +sel.value; if (!src) return toast('Birleştirilecek markayı seçin');
+  const name = sel.options[sel.selectedIndex].text;
+  if (!confirm(`“${name}” bu markaya birleştirilecek: kayıtları buraya taşınır ve “${name}” silinir. Devam edilsin mi?`)) return;
+  await api(`/brands/${src}/merge`, { body: { into: id } }); toast(`“${name}” bu markayla birleştirildi`); route();
+};
 // ---------- Paraşüt carilerini markalara aktar ----------
 const moneyList = (ts, k) => (ts || []).map((t) => money(t[k], t.currency)).join('<br>') || '—';
 async function parasutBrandImport() {
@@ -666,7 +692,8 @@ A.brandEdit = async (id) => {
     <label>Sonraki adım<input name="next_step" value="${esc(b.next_step || '')}"></label>
     <label>Takip tarihi<input name="follow_up" type="date" value="${esc(b.follow_up || '')}"></label>
     ${fin ? `<label>Ticari unvan<input name="legal_name" value="${esc(b.legal_name || '')}"></label><label>VKN / TCKN<input name="tax_number" value="${esc(b.tax_number || '')}" inputmode="numeric"></label><label>Vergi dairesi<input name="tax_office" value="${esc(b.tax_office || '')}"></label><label style="grid-column:1/-1">Fatura adresi<input name="billing_address" value="${esc(b.billing_address || '')}"></label>` : ''}
-    <div class="row" style="grid-column:1/-1;margin:0"><button class="btn p">Kaydet</button><button type="button" class="btn" onclick="$('#bedit').innerHTML=''">Vazgeç</button></div></form>`;
+    <div class="row" style="grid-column:1/-1;margin:0"><button class="btn p">Kaydet</button><button type="button" class="btn" onclick="$('#bedit').innerHTML=''">Vazgeç</button></div></form>
+    <div class="card" style="margin-top:8px"><b>Tekrar eden markayı buna kat</b><p class="muted" style="margin:4px 0">Aynı markanın panelde iki kaydı varsa diğerini seçin: teklif, kampanya, Paraşüt carisi ve faturaları bu markaya taşınır, o kayıt silinir.</p><div class="row" style="margin:0"><select id="beMerge"><option value="">Marka seçin…</option>${(await api('/brands')).filter((x) => x.id !== b.id).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><button type="button" class="btn" onclick="A.brandMergeInto(${b.id})">Bu markaya birleştir</button></div></div>`;
   const f = $('#bef'), lg = f.querySelector('[name=logo_url]');
   const show = (u) => { lg.value = u; $('#beLogo').innerHTML = brandLogo({ name: f.querySelector('[name=name]').value, logo_url: u }, 56); };
   $('#beFile').onchange = async (e) => { const x = e.target.files[0]; if (!x || !checkLogoFile(x)) return; $('#beMsg').textContent = 'Yükleniyor…'; show(await uploadImageFile(x)); $('#beMsg').textContent = 'Kaydet’e basın'; };

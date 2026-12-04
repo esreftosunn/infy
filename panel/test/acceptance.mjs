@@ -1244,6 +1244,17 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       const rf = await c6('/parasut/brand-refresh', {}); assert.equal(rf.s, 200, JSON.stringify(rf.d)); assert.ok(rf.d.brands >= 2);
       const b99d = (await c6('/brands/' + b99)).d; assert.equal(b99d.name, 'Swivel Coffee', 'Paraşüt güncellemesi panelde verilen marka adını ezmemeli'); assert.equal(b99d.sector, 'Kafe');
       const db6 = new DatabaseSync(PD + '/infy.db'); db6.exec("DELETE FROM parasut_invoices WHERE external_id='d9'; DELETE FROM parasut_contacts WHERE external_id IN ('96','97')"); db6.close();
+      // Aynı şirketin tekrar eden markası: bulunur, birleştirilince kayıtları taşınır, boş alanlar tamamlanır, kopya silinir; ad değişmez
+      const cp = (await c6('/brands', { name: 'Anadolu Kopya', sector: 'Restoran', logo_url: '' })).d.id;
+      assert.equal(await putB('/brands/' + cp, { tax_number: '1234567890', legal_name: 'ANADOLU SOFRASI GIDA SANAYİ VE TİCARET LİMİTED ŞİRKETİ' }), 200);
+      assert.equal((await c6('/opportunities', { brand_id: cp, title: 'Kopyadaki fırsat' })).s, 200);
+      const dg = (await c6('/brand-duplicates')).d.groups.find((g) => g.items.some((b) => b.id === cp));
+      assert.ok(dg, 'aynı VKN’li marka tekrar olarak bulunmalı'); assert.equal(dg.keep, b99, 'Paraşüt carisi olan marka kalmalı');
+      assert.equal((await c6(`/brands/${cp}/merge`, { into: cp })).s, 400);
+      const mg = await c6(`/brands/${cp}/merge`, { into: b99 }); assert.equal(mg.s, 200, JSON.stringify(mg.d)); assert.equal(mg.d.moved.opportunities, 1);
+      assert.equal((await c6('/brands/' + cp)).s, 404);
+      const kept = (await c6('/brands/' + b99)).d; assert.equal(kept.name, 'Swivel Coffee'); assert.equal(kept.sector, 'Kafe'); assert.ok(kept.opportunities.some((o) => o.title === 'Kopyadaki fırsat'));
+      assert.ok(!(await c6('/brand-duplicates')).d.groups.some((g) => g.items.some((b) => b.id === b99)));
     }
     // Influencer listesi: Türkçe başlıklar, profil bağlantısı, 400K/oran/Barter, dosya içi tekrar, kara liste, tekrar aktarımda güncelleme
     const icsv = 'ŞEHİR;UYRUK;CİNSİYET;ALAN;TAKİPÇİ SAYISI;KULLANICI ADI;ORTALAMA İZLENMESİ;ETKİLEŞİM ORANI;BÜTÇESİ;RESMİYET DURUMU;AJANSI;MAİL ADRESİ\n'
