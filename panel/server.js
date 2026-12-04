@@ -3249,6 +3249,25 @@ R('POST', '/api/uploads', ({ body }) => {
 // ---------- Bağlantıdan görsel: dış adresteki fotoğraf/logo indirilip /uploads'a kaydedilir ----------
 // Instagram/CDN gibi başka sitelerde gösterilmeyen ya da süresi dolan görseller de böylece panelde görünür.
 // Bağlantı bir web sayfasıysa (marka sitesi, profil) sayfanın paylaşım görseli/logosu bulunur.
+// Meta Business Discovery: Infy'nin Instagram işletme hesabı üzerinden başka bir işletme/içerik üreticisi hesabının herkese açık bilgisi
+function igMetaReady() { return !!(process.env.META_ACCESS_TOKEN && process.env.META_IG_USER_ID); }
+async function igDiscover(handle, fields = 'username,followers_count,media_count,profile_picture_url') {
+  const tok = process.env.META_ACCESS_TOKEN, igu = process.env.META_IG_USER_ID;
+  if (!tok || !igu) throw new HttpErr(400, 'Instagram otomatik güncellemesi için Meta bağlantısı gerekli (META_ACCESS_TOKEN ve META_IG_USER_ID). Şimdilik takipçiyi havuz tablosunda elle düzenleyebilir, fotoğrafı yükleyebilirsiniz.');
+  const h = String(handle || '').replace(/^@/, '').trim();
+  if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz Instagram kullanıcı adı');
+  const base = (process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, ''), ver = process.env.META_API_VERSION || 'v26.0';
+  let r, j;
+  try { r = await fetch(`${base}/${ver}/${encodeURIComponent(igu)}?fields=${encodeURIComponent(`business_discovery.username(${h}){${fields}}`)}`, { headers: { Authorization: 'Bearer ' + tok }, signal: AbortSignal.timeout(12_000) }); j = await r.json().catch(() => ({})); }
+  catch { throw new HttpErr(502, 'Instagram’a (Meta) şu an ulaşılamadı, biraz sonra tekrar deneyin'); }
+  if (!r.ok || !j?.business_discovery) {
+    const code = j?.error?.code;
+    if (code === 190 || r.status === 401) throw new HttpErr(502, 'Meta erişim anahtarının süresi dolmuş ya da geçersiz; Ayarlar’dan yenilenmeli');
+    if (code === 4 || code === 17 || code === 32 || code === 613) throw new HttpErr(429, 'Meta saatlik sorgu sınırına ulaşıldı; biraz sonra tekrar deneyin');
+    throw new HttpErr(422, `@${h} bulunamadı ya da işletme/içerik üreticisi hesabı değil (kişisel hesapların verisini Meta vermiyor)`);
+  }
+  return j.business_discovery;
+}
 const IMG_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/webp': '.webp', 'image/svg+xml': '.svg' };
 async function localizeImage(raw) {
   const s0 = String(raw ?? '').trim();
@@ -3258,12 +3277,8 @@ async function localizeImage(raw) {
   // Instagram profil sayfası giriş ekranı döndürür (ikonu profil fotoğrafı sanmayalım): Meta bağlantısı varsa Business Discovery'den alınır
   const ig = /^https:\/\/(www\.)?instagram\.com\/([\w.]+)\/?(\?.*)?$/i.exec(url);
   if (ig && !['p', 'reel', 'reels', 'stories', 'explore'].includes(ig[2].toLowerCase())) {
-    const tok = process.env.META_ACCESS_TOKEN, igu = process.env.META_IG_USER_ID;
-    if (!tok || !igu) throw new Error('Instagram profil fotoğrafını giriş yapmadan vermiyor. Meta bağlantısı kurulunca otomatik alınır; şimdilik fotoğrafın kendi bağlantısını yapıştırın ya da dosyayı yükleyin');
-    const base = (process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, ''), ver = process.env.META_API_VERSION || 'v26.0';
-    const r = await fetch(`${base}/${ver}/${igu}?fields=${encodeURIComponent(`business_discovery.username(${ig[2]}){profile_picture_url}`)}&access_token=${encodeURIComponent(tok)}`, { signal: AbortSignal.timeout(12_000) });
-    const j = await r.json().catch(() => ({}));
-    const pic = j?.business_discovery?.profile_picture_url;
+    if (!igMetaReady()) throw new Error('Instagram profil fotoğrafını giriş yapmadan vermiyor. Meta bağlantısı kurulunca otomatik alınır; şimdilik fotoğrafın kendi bağlantısını yapıştırın ya da dosyayı yükleyin');
+    let pic; try { pic = (await igDiscover(ig[2], 'profile_picture_url')).profile_picture_url; } catch (e) { throw new Error(e.message); }
     if (!pic) throw new Error('Instagram bu hesabın fotoğrafını vermedi (kişisel hesap olabilir); fotoğrafı yükleyin');
     img = await safeFetchImage(pic, { maxBytes: 10e6, timeoutMs: 12_000 });
   } else {
@@ -3293,6 +3308,40 @@ R('POST', '/api/media/fetch', async ({ u, body, req }) => {
   if (!MEDIA_LIMIT('m:' + u.id).ok) throw new HttpErr(429, 'Çok fazla istek, biraz sonra tekrar deneyin');
   const url = String(body?.url || '').trim(); if (!url) throw new HttpErr(400, 'Bağlantı gerekli');
   try { return { url: await localizeImage(url) }; } catch (e) { throw new HttpErr(422, `Bu bağlantıdan görsel alınamadı: ${e.message}. Görseli bilgisayarınıza indirip “Yükle” ile ekleyebilirsiniz.`); }
+});
+// Influencer profilinden tek tıkla Instagram güncellemesi: takipçi ve/veya profil fotoğrafı (Meta Business Discovery)
+const IG_REFRESH_LIMIT = rateLimiter({ windowMs: 10 * 60 * 1000, max: 60 });
+R('GET', '/api/instagram/status', () => ({ configured: igMetaReady() }));
+R('POST', '/api/influencers/:id/instagram-refresh', async ({ u, ws, p, body }) => {
+  need(u, 'inf.w'); const inf = owned('influencers', p.id, ws);
+  const what = ['photo', 'followers'].includes(body?.what) ? body.what : 'all';
+  const accs = all("SELECT * FROM accounts WHERE influencer_id=? AND platform='instagram' ORDER BY id", inf.id);
+  if (!accs.length) throw new HttpErr(400, 'Bu influencer’ın kayıtlı Instagram hesabı yok');
+  if (!igMetaReady()) await igDiscover(accs[0].handle); // anlaşılır "Meta bağlantısı gerekli" hatası
+  if (!IG_REFRESH_LIMIT('ig:' + u.id).ok) throw new HttpErr(429, 'Çok fazla güncelleme isteği; birkaç dakika sonra tekrar deneyin');
+  const out = { accounts: [], photo_url: inf.photo_url, errors: [] }; let pic = null;
+  for (const a of accs) {
+    try {
+      const d = await igDiscover(a.handle);
+      if (what !== 'photo' && Number.isFinite(d.followers_count)) {
+        run('UPDATE accounts SET followers=?, metric_source=?, metric_updated=? WHERE id=?', d.followers_count, 'Instagram (Meta)', today(), a.id);
+        out.accounts.push({ id: a.id, handle: a.handle, followers: d.followers_count, before: a.followers });
+      }
+      if (!pic && d.profile_picture_url) pic = d.profile_picture_url;
+    } catch (e) { out.errors.push(e.message); }
+  }
+  if (what !== 'followers') {
+    if (pic) {
+      try { const img = await safeFetchImage(pic, { maxBytes: 10e6, timeoutMs: 12_000 }); const ext = IMG_EXT[img.type];
+        if (!ext || !sniffImage(img.buf, ext)) throw new Error('Görsel içeriği güvenli değil ya da bozuk');
+        const fname = `${Date.now()}-${crypto.randomBytes(16).toString('hex')}${ext}`; fs.writeFileSync(path.join(UPLOADS_DIR, fname), img.buf);
+        out.photo_url = '/uploads/' + fname; run('UPDATE influencers SET photo_url=? WHERE id=?', out.photo_url, inf.id);
+      } catch (e) { out.errors.push('Fotoğraf indirilemedi: ' + e.message); }
+    } else if (!out.errors.length) out.errors.push('Instagram bu hesabın profil fotoğrafını vermedi');
+  }
+  if (!out.accounts.length && out.photo_url === inf.photo_url && out.errors.length) throw new HttpErr(422, out.errors[0]);
+  audit(u, ws, 'instagram güncelle', 'influencer', inf.id, { what, followers: out.accounts.map((x) => x.followers), photo: out.photo_url !== inf.photo_url });
+  return out;
 });
 // Kayıtlı dış bağlantılı logo ve fotoğrafları toplu indir (sahip / marka+influencer yazma)
 R('POST', '/api/media/localize-all', async ({ u, ws }) => {

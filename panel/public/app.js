@@ -666,6 +666,17 @@ async function influencers(sub, _x, aqs = {}) {
   window.sel = sel; window.saveSel = saveSel;
   $('#ff').onsubmit = (e) => { e.preventDefault(); sessionStorage.if = JSON.stringify(formData(e.target)); route(); };
 }
+// Influencer profilinde Instagram'dan takipçi / profil fotoğrafı güncelle (Meta Business Discovery)
+A.igRefresh = async (id, what) => {
+  const msg = $('#igRefMsg'), btns = ['#igRefF', '#igRefP'].map((q) => $(q)).filter(Boolean);
+  btns.forEach((b) => (b.disabled = true)); msg.textContent = what === 'photo' ? 'Profil fotoğrafı Instagram’dan alınıyor…' : 'Takipçi sayısı Instagram’dan alınıyor…';
+  try {
+    const r = await api(`/influencers/${id}/instagram-refresh`, { body: { what } });
+    const f = r.accounts.map((a) => `@${a.handle}: ${numf(a.before)} → ${numf(a.followers)}`).join(', ');
+    toast(what === 'photo' ? (r.errors.length ? r.errors[0] : 'Profil fotoğrafı güncellendi') : `Takipçi güncellendi${f ? ' — ' + f : ''}`);
+    route();
+  } catch (e) { msg.textContent = e.message || 'Güncellenemedi'; btns.forEach((b) => (b.disabled = false)); }
+};
 A.infDel = () => { bsSet('influencers').clear(); [...sel].forEach((i) => bsSet('influencers').add(String(i))); A.bsDel('influencers'); };
 A.sel = (id, on) => { on ? sel.add(id) : sel.delete(id); saveSel(); route(); };
 A.selAll = (ids) => { ids.forEach((i) => sel.add(i)); saveSel(); route(); };
@@ -685,6 +696,7 @@ async function influencer(id) {
   const demo = (() => { try { return i.demographics ? JSON.parse(i.demographics) : {}; } catch { return {}; } })();
   const g = demo.gender || {}; const ag = demo.age || {};
   shell('influencers', `<div class="row">${i.photo_url ? `<img src="${esc(safeUrl(i.photo_url))}" alt="${esc(i.name)}" style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid var(--t)">` : ''}<h1 class="grow" style="margin:0">${esc(i.name)} ${blPill(i)}</h1><span>${i.accounts.map(hlink).join(' ')}</span></div>
+  ${i.accounts.some((a) => a.platform === 'instagram') ? `<div class="card igref"><div class="grow">${i.accounts.filter((a) => a.platform === 'instagram').map((a) => `<div><b>@${esc(a.handle)}</b> · ${numf(a.followers)} takipçi${a.metric_updated ? ` <span class="muted">· ${esc(a.metric_source || 'kaynak yok')} · ${esc(parseD(a.metric_updated).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' }))}</span>` : ''}</div>`).join('')}<div class="muted" id="igRefMsg"></div></div>${can('inf.w') ? `<button class="btn s" id="igRefF" onclick="A.igRefresh(${i.id},'followers')">↻ Takipçiyi güncelle</button><button class="btn s" id="igRefP" onclick="A.igRefresh(${i.id},'photo')">↻ Fotoğrafı güncelle</button>` : ''}</div>` : ''}
   ${i.blacklisted ? `<div class="warn"><b>Kara listede.</b> ${esc(i.blacklist_reason || '')} Teklif ve kısa listelere eklenirken uyarı verilir.</div>` : ''}
   ${scorecardCard(sc)}
   <form class="card form" id="ie">${['name:Ad', 'city:Şehir', 'language:Dil', 'categories:Kategoriler', 'manager:Menajer', 'contact_email:E-posta', 'contact_phone:Telefon', 'portfolio:Portfolyo linki', 'availability:Müsaitlik', 'audience:Hedef kitle özeti', 'audience_source:Kitle verisi kaynağı'].map((s) => { const [k, t] = s.split(':'); return `<label>${t}<input name="${k}" value="${esc(i[k] || '')}"></label>`; }).join('')}

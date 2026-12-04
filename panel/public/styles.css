@@ -444,3 +444,5 @@ img.avprev{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px 
 /* Liste avatarı */
 .av{float:left;width:34px;height:34px;border-radius:50%;object-fit:cover;margin:0 10px 0 0;border:1px solid var(--line);background:#fde8f3}
 .av0{display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;color:#db0175}
+.igref{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.igref .grow{flex:1;min-width:200px}

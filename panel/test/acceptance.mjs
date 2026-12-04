@@ -830,6 +830,19 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   IGDATA[h1] = { followers: 520000, media: [pm('BBB222bb', 90000, 3000, 200, '2026-11-12T10:00:00+0000')] };
   IGDATA[h2] = { followers: 98000, media: [pm('HID444dd', 20000, null, 40)] };
   const brandsR = (await call('own', '/brands')).d; const rb = brandsR.find((b) => b.name === 'Logolu Kafe') || brandsR[0];
+  // Influencer profilinden Instagram güncelle: takipçi Meta'dan yazılır; fotoğraf yoksa anlaşılır hata; yetkisiz rol yazamaz; bilinmeyen hesap 422
+  {
+    assert.equal((await call('fin', `/influencers/${five[1]}/instagram-refresh`, { what: 'followers' })).s, 403);
+    const rf = await call('own', `/influencers/${five[1]}/instagram-refresh`, { what: 'followers' }); assert.equal(rf.s, 200, JSON.stringify(rf.d));
+    assert.equal(rf.d.accounts[0].followers, 520000);
+    const acc1 = (await call('own', '/influencers/' + five[1])).d.accounts.find((a) => a.platform === 'instagram');
+    assert.equal(acc1.followers, 520000); assert.equal(acc1.metric_source, 'Instagram (Meta)');
+    const rp = await call('own', `/influencers/${five[1]}/instagram-refresh`, { what: 'photo' }); assert.equal(rp.s, 422); assert.match(rp.d.error, /fotoğraf/);
+    const nobody = (await call('own', '/influencers', { name: 'IG Yok Kişi', handle: 'olmayanhesap_xyz', platform: 'instagram' })).d.id;
+    const rn = await call('own', `/influencers/${nobody}/instagram-refresh`, {}); assert.equal(rn.s, 422); assert.match(rn.d.error, /işletme\/içerik üreticisi/);
+    assert.equal((await call('own', '/instagram/status')).d.configured, true);
+    await call('own', '/bulk-delete', { items: [{ kind: 'influencer', id: nobody }] });
+  }
   // Doğrulama
   assert.equal((await call('pm', '/reports', { posts: [{ url: 'https://www.instagram.com/reel/AAA111aa/' }] })).s, 400); // marka yok
   assert.equal((await call('pm', '/reports', { brand_id: rb.id, posts: [] })).s, 400);
@@ -1247,6 +1260,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const blg = await put6b('/brands/' + b1, { logo_url: 'https://127.0.0.1/logo.png' }); assert.equal(blg.s, 200); assert.match(blg.d.warning, /indirilemedi/); assert.equal(blg.d.logo_url, 'https://127.0.0.1/logo.png');
     const bmf = await c6('/media/fetch', { url: 'https://localhost/x.png' }); assert.equal(bmf.s, 422); assert.match(bmf.d.error, /görsel alınamadı/);
     assert.equal((await put6b('/brands/' + b1, { logo_url: '' })).s, 200);
+    { const anyInf = (await c6('/influencers')).d.find((i) => i.accounts.some((a) => a.platform === 'instagram')); if (anyInf) { const nr = await c6(`/influencers/${anyInf.id}/instagram-refresh`, { what: 'followers' }); assert.equal(nr.s, 400); assert.match(nr.d.error, /Meta bağlantısı gerekli/); } }
     const igf = await c6('/media/fetch', { url: 'https://www.instagram.com/hilalbgc/' }); assert.equal(igf.s, 422); assert.match(igf.d.error, /giriş yapmadan/, 'Instagram giriş ekranının ikonu profil fotoğrafı sanılmamalı');
     // Aynı şirketin başka markası: tek faturayı taşı; yeniden aktarma ve eşitleme bunu ezmez; kampanyalı fatura taşınmaz
     const put6 = async (path, body) => { const r = await fetch('http://localhost:3992/api' + path, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie: ck }, body: JSON.stringify(body) }); return { s: r.status, d: await r.json().catch(() => ({})) }; };
