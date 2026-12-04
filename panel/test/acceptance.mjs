@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { addMonths } from '../lib/features.js';
 import { callClaude, sanitizeSchema, toClaudeMessages } from '../lib/ai.js';
 import { assertPublicHttps, sniffImage, cleanLink } from '../lib/security.js';
+import { payBreakdown, methodFromTaxStatus } from '../lib/payment_methods.js';
 // Sahte Claude Messages API — gerçek ağa çıkılmaz
 const claudeReqs = [];
 const claudeMock = http.createServer((req, res) => {
@@ -563,6 +564,34 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const cf = (await call('fin', '/campaigns/' + camp)).d.finance; assert.equal(cf.gross_profit, 60000); assert.equal(cf.paid_out, 24000);
   pay = (await call('fin', '/payables')).d; assert.equal(pay.totals.TRY.odendi, 24000); assert.equal(pay.totals.TRY.bekliyor, 96000);
   ok('Influencer ödemeleri: tekliften 5 kayıt (120.000 TL), tekrar üretimde mükerrer yok, belgesiz ödeme engellendi, ödeme sonrası brüt kâr 60.000 TL kaldı, PM göremiyor');
+
+  // 12b. Ödeme yöntemi ve vergi hesabı (net tutardan brütleştirme)
+  { let b = payBreakdown('istisna', 20000); assert.equal(b.gross, 23529.41); assert.equal(b.stopaj, 3529.41); assert.equal(b.to_influencer, 20000); assert.equal(b.cost, 23529.41);
+    assert.equal(+(b.gross * 0.85).toFixed(2), 20000);
+    b = payBreakdown('gider_pusulasi', 18000); assert.equal(b.gross, 20000); assert.equal(b.stopaj, 2000); assert.equal(b.to_state, 2000);
+    b = payBreakdown('fatura', 10000); assert.equal(b.kdv, 2000); assert.equal(b.to_influencer, 12000); assert.equal(b.to_state, 0); assert.equal(b.cost, 10000);
+    b = payBreakdown('tevkifatli', 10000); assert.equal(b.kdv, 2000); assert.equal(b.tevkifat, 600); assert.equal(b.to_influencer, 11400); assert.equal(b.to_state, 600); assert.equal(b.cost, 10000);
+    b = payBreakdown(null, 5000); assert.equal(b.to_influencer, 5000); assert.equal(b.to_state, 0);
+    assert.equal(methodFromTaxStatus('ARTI %20 KDV'), 'fatura'); assert.equal(methodFromTaxStatus('ARTI %15 STOPAJ'), 'istisna'); assert.equal(methodFromTaxStatus('Tevkifatlı fatura'), 'tevkifatli');
+    assert.equal(methodFromTaxStatus('gider pusulası'), 'gider_pusulasi'); assert.equal(methodFromTaxStatus('ARTI %20 KDV , ARTI 15 STOPAJ'), null); assert.equal(methodFromTaxStatus(''), null); }
+  assert.equal((await call('own', '/influencers/' + five[1], { payment_method: 'nakit' }, 'PUT')).s, 400);
+  assert.equal((await call('own', '/influencers/' + five[1], { payment_method: 'istisna' }, 'PUT')).s, 200);
+  assert.equal((await call('pm', '/influencers/' + five[1])).d.payment_method, 'istisna');
+  { const fcw = (await call('fin', '/campaigns/' + camp)).d.finance; assert.equal(fcw.cost_breakdown['Stopaj (vergi dairesi)'], 4235.29); assert.equal(fcw.gross_profit, 55764.71);
+    const qOwn = (await call('own', '/quotes/' + (await call('own', '/campaigns/' + camp)).d.quote_id)).d; assert.equal(qOwn.totals.withholding, 4235.29);
+    const qPm = (await call('pm', '/quotes/' + qOwn.id)).d; assert.ok(!('withholding' in qPm.totals) && !('margin' in qPm.totals)); }
+  { const p1 = (await call('fin', '/payables')).d.rows.find((x) => x.influencer_id === five[1]);
+    assert.equal((await call('fin', '/payables/' + p1.id, { payment_method: 'yanlis' }, 'PUT')).s, 400);
+    assert.equal((await call('fin', '/payables/' + p1.id, { payment_method: 'istisna' }, 'PUT')).s, 200);
+    const pl = (await call('fin', '/payables')).d; const p1b = pl.rows.find((x) => x.id === p1.id);
+    assert.equal(p1b.breakdown.to_influencer, 24000); assert.equal(p1b.breakdown.to_state, 4235.29); assert.equal(pl.totals.TRY.vergi_bekliyor, 4235.29);
+    const pr = (await call('fin', `/payables/${p1.id}/pay`, { confirm_no_doc: true })).d; assert.ok(pr.tax_entry_id);
+    const fes = (await call('fin', '/campaigns/' + camp)).d.finance.entries.filter((e) => e.note && e.note.includes('#' + p1.id));
+    assert.deepEqual(fes.map((e) => [e.category, e.amount]).sort(), [['Influencer', 24000], ['Stopaj (vergi dairesi)', 4235.29]]);
+    assert.equal((await call('fin', '/payables/' + p1.id, { payment_method: 'fatura' }, 'PUT')).s, 409); }
+  assert.equal((await call('own', '/influencers/' + five[1], { payment_method: '' }, 'PUT')).s, 200);
+  assert.equal((await call('fin', '/campaigns/' + camp)).d.finance.gross_profit, 60000);
+  ok('Ödeme yöntemi: istisna 20.000 net → 23.529,41 brüt / 3.529,41 stopaj; gider pusulası %10; fatura +%20 KDV; tevkifat 3/10; stopaj kampanya marjına gider olarak yansır, ödemede vergi dairesi kaydı ayrı, PM stopaj/marj göremez');
 
   // 13. Sonuç raporu (CPM / etkileşim başı maliyet; müşteri çıktısında alış yok)
   await call('own', '/deliverables/' + reels.id, { metrics: { izlenme: 100000, 'erişim': 80000, 'beğeni': 4000, yorum: 300, kaydetme: 500, 'gönderme': 200, 'tıklama': 1200, 'dönüşüm': null } }, 'PUT');

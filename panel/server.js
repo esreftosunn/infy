@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import OpenAI from 'openai';
 import { DEFAULT_TERMS, computeProposalSummary, renderProposalHtml, renderHtmlToPdf, configurePdf } from './lib/proposal_renderer.js';
 import { registerFeatures, addMonths } from './lib/features.js';
+import { PAY_METHODS, payBreakdown, extraCost, methodFromTaxStatus } from './lib/payment_methods.js';
 import { callClaude, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_FAST_MODEL } from './lib/ai.js';
 import { registerCanva } from './lib/canva.js';
 import { registerReports } from './lib/reports.js';
@@ -55,7 +56,9 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!icols.has('photo_url')) db.exec('ALTER TABLE influencers ADD COLUMN photo_url TEXT');
   if (!icols.has('demographics')) db.exec('ALTER TABLE influencers ADD COLUMN demographics TEXT');
   if (!cols('accounts').has('avg_views')) db.exec('ALTER TABLE accounts ADD COLUMN avg_views INTEGER');
-  { const ic = cols('influencers'); for (const [c, t] of [['gender', 'TEXT'], ['nationality', 'TEXT'], ['agency', 'TEXT'], ['tax_status', 'TEXT'], ['list_budget', 'REAL'], ['barter', 'INTEGER DEFAULT 0'], ['blacklisted', 'INTEGER DEFAULT 0'], ['blacklist_reason', 'TEXT']]) if (!ic.has(c)) db.exec(`ALTER TABLE influencers ADD COLUMN ${c} ${t}`); }
+  { const ic = cols('influencers'); for (const [c, t] of [['gender', 'TEXT'], ['nationality', 'TEXT'], ['agency', 'TEXT'], ['tax_status', 'TEXT'], ['list_budget', 'REAL'], ['barter', 'INTEGER DEFAULT 0'], ['blacklisted', 'INTEGER DEFAULT 0'], ['blacklist_reason', 'TEXT'], ['payment_method', 'TEXT']]) if (!ic.has(c)) db.exec(`ALTER TABLE influencers ADD COLUMN ${c} ${t}`);
+    if (!ic.has('payment_method')) for (const r of db.prepare("SELECT id, tax_status FROM influencers WHERE COALESCE(tax_status,'')<>''").all()) { const m = methodFromTaxStatus(r.tax_status); if (m) db.prepare('UPDATE influencers SET payment_method=? WHERE id=?').run(m, r.id); } }
+  if (!cols('influencer_payables').has('payment_method')) db.exec('ALTER TABLE influencer_payables ADD COLUMN payment_method TEXT');
   if (!cols('deliverables').has('delivered_at')) db.exec('ALTER TABLE deliverables ADD COLUMN delivered_at TEXT');
   if (!cols('proposals').has('quote_id')) db.exec('ALTER TABLE proposals ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE SET NULL');
   if (!cols('canva_designs').has('quote_id')) db.exec('ALTER TABLE canva_designs ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE CASCADE');
@@ -221,6 +224,12 @@ function quoteTotals(q, lines) {
   const cost = lines.reduce((a, l) => a + l.qty * (l.unit_cost || 0), 0);
   return { subtotal: r2(subtotal), fee: r2(fee), discount: r2(q.discount), net: r2(net), vat: r2(vat), total: r2(net + vat), cost: r2(cost) };
 }
+// Stopajlı ödeme yöntemlerinde (istisna %15, gider pusulası %10) brüt − net ajansa ek gider olur; KDV/tevkifat indirilebildiği için gider sayılmaz.
+function withholdingCost(lines) {
+  const per = {}; for (const l of lines) if (l.influencer_id && l.unit_cost) per[l.influencer_id] = (per[l.influencer_id] || 0) + l.qty * l.unit_cost;
+  let x = 0; for (const [id, amt] of Object.entries(per)) { const m = one('SELECT payment_method FROM influencers WHERE id=?', +id)?.payment_method; x += extraCost(m, amt); }
+  return r2(x);
+}
 const stripCost = (u, rows) => can(u, 'inf.cost') ? rows : rows.map(({ unit_cost, buy_price, ...r }) => r);
 
 function campaignFinance(c) {
@@ -236,6 +245,7 @@ function campaignFinance(c) {
   const cash = (e) => !e.is_barter;
   const costByCat = {};
   costByCat['Influencer (teklif)'] = t.cost;
+  const wh = withholdingCost(lines); if (wh > 0) costByCat['Stopaj (vergi dairesi)'] = wh;
   for (const e of act.filter((e) => e.kind === 'cost' && cash(e))) costByCat[e.category] = r2((costByCat[e.category] || 0) + conv(e));
   const directCosts = r2(Object.values(costByCat).reduce((a, b) => a + b, 0));
   const revenue = t.net;
@@ -819,6 +829,9 @@ R('PUT', '/api/influencers/:id', async ({ u, ws, p, body }) => {
   run('UPDATE influencers SET name=?,city=?,language=?,categories=?,manager=?,contact_email=?,contact_phone=?,portfolio=?,availability=?,notes=?,audience=?,audience_source=?,audience_updated=?,photo_url=?,demographics=? WHERE id=?',
     body.name ?? cur.name, body.city ?? cur.city, body.language ?? cur.language, body.categories ?? cur.categories, body.manager ?? cur.manager, body.contact_email ?? cur.contact_email, body.contact_phone ?? cur.contact_phone, body.portfolio ?? cur.portfolio, body.availability ?? cur.availability, body.notes ?? cur.notes, body.audience ?? cur.audience, body.audience_source !== undefined ? (body.audience_source || null) : cur.audience_source, body.audience ? today() : cur.audience_updated, photo, demo, p.id);
   { const g = (k, n = 200) => body[k] !== undefined ? String(body[k] ?? '').trim().slice(0, n) : cur[k];
+    const pm = body.payment_method !== undefined ? (PAY_METHODS[body.payment_method] ? body.payment_method : null) : (body.tax_status !== undefined && !cur.payment_method ? methodFromTaxStatus(body.tax_status) : cur.payment_method);
+    if (body.payment_method !== undefined && body.payment_method && !PAY_METHODS[body.payment_method]) throw new HttpErr(400, 'Geçersiz ödeme yöntemi');
+    run('UPDATE influencers SET payment_method=? WHERE id=?', pm, cur.id);
     run('UPDATE influencers SET gender=?, nationality=?, agency=?, tax_status=?, blacklisted=?, blacklist_reason=? WHERE id=?', g('gender', 30), g('nationality', 60), g('agency', 120), g('tax_status', 120),
       body.blacklisted !== undefined ? (body.blacklisted && body.blacklisted !== '0' ? 1 : 0) : cur.blacklisted || 0, g('blacklist_reason', 300), cur.id);
     if (can(u, 'inf.cost') && (body.list_budget !== undefined || body.barter !== undefined)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', body.list_budget !== undefined ? num(body.list_budget) : cur.list_budget, body.barter !== undefined ? (body.barter && body.barter !== '0' ? 1 : 0) : cur.barter || 0, cur.id); }
@@ -889,6 +902,7 @@ R('POST', '/api/import/commit', ({ u, ws, body }) => {
         run(`UPDATE influencers SET city=COALESCE(NULLIF(city,''),?), categories=COALESCE(NULLIF(categories,''),?), gender=COALESCE(NULLIF(gender,''),?), nationality=COALESCE(NULLIF(nationality,''),?), agency=COALESCE(NULLIF(agency,''),?), tax_status=COALESCE(NULLIF(tax_status,''),?), contact_email=COALESCE(NULLIF(contact_email,''),?) WHERE id=?`,
           o.city || '', cats(o), o.gender || '', o.nationality || '', yesNo(o.agency), o.tax_status && o.tax_status !== '-' ? o.tax_status : '', o.contact_email || '', o.target);
         if (costOk && (bd.amt != null || bd.barter)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', bd.amt, bd.barter, o.target);
+        { const pm = methodFromTaxStatus(o.tax_status); if (pm) run('UPDATE influencers SET payment_method=? WHERE id=? AND payment_method IS NULL', pm, o.target); }
         return;
       }
       let id = o.target ?? created[o.fileRef];
@@ -896,6 +910,7 @@ R('POST', '/api/import/commit', ({ u, ws, body }) => {
         id = run('INSERT INTO influencers(ws,name,city,language,categories,manager,contact_email,contact_phone,gender,nationality,agency,tax_status,list_budget,barter,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
           ws, o.name || o.handle, o.city || '', o.language || 'Türkçe', cats(o), o.manager || '', o.contact_email || '', o.contact_phone || '', o.gender || '', String(o.nationality || '').trim(), yesNo(o.agency), o.tax_status && o.tax_status !== '-' ? o.tax_status : '', costOk ? bd.amt : null, costOk ? bd.barter : 0, now()).lastInsertRowid;
         created[idx] = id;
+        { const pm = methodFromTaxStatus(o.tax_status); if (pm) run('UPDATE influencers SET payment_method=? WHERE id=?', pm, id); }
       }
       if (o.handle) run('INSERT INTO accounts(influencer_id,platform,handle,url,followers,avg_views,er,metric_source,metric_updated) VALUES(?,?,?,?,?,?,?,?,?)', id, o.platform, o.handle, o.url || '', fol, av, er, fol != null || av != null ? src : null, fol != null || av != null ? today() : null);
       for (const t of ['reels', 'story', 'tiktok', 'youtube']) if (num(o[t + '_sell']) != null || num(o[t + '_buy']) != null)
@@ -937,7 +952,7 @@ R('DELETE', '/api/shortlists/:id/items/:iid', ({ u, ws, p }) => { need(u, 'short
 function quoteFull(u, q) {
   const lines = all('SELECT l.*, i.name influencer FROM quote_lines l LEFT JOIN influencers i ON i.id=l.influencer_id WHERE quote_id=? ORDER BY l.id', q.id);
   const t = quoteTotals(q, lines);
-  if (!can(u, 'inf.cost')) delete t.cost; else { t.margin = r2(t.net - t.cost); }
+  if (!can(u, 'inf.cost')) delete t.cost; else { t.withholding = withholdingCost(lines); t.margin = r2(t.net - t.cost - t.withholding); }
   return { ...q, lines: stripCost(u, lines), totals: t, brand: one('SELECT id,name FROM brands WHERE id=?', q.brand_id), campaign: one('SELECT id FROM campaigns WHERE quote_id=?', q.id), proposals: all('SELECT id, version, created_at FROM proposals WHERE quote_id=? ORDER BY version DESC', q.id), versions: all('SELECT id,version,status,approved_at FROM quotes WHERE opportunity_id=? AND package_name=? ORDER BY version', q.opportunity_id, q.package_name), packages: all('SELECT id,package_name,version,status FROM quotes WHERE opportunity_id=? ORDER BY package_name,version', q.opportunity_id) };
 }
 R('POST', '/api/quotes', ({ u, ws, body }) => {
@@ -2567,7 +2582,7 @@ function buildMailToQuoteProposal(u, ws, brand, brief, selectedIds, aiReasons = 
   const totals = {
     currency: opts.currency || brief.currency || brand?.currency || 'TRY',
     subtotal: t.subtotal, fee: t.fee, discount: t.discount, net: t.net, vat: t.vat, total: t.total,
-    ...(showCost ? { cost: t.cost, gross_profit: r2(t.net - t.cost), gross_margin: t.net > 0 ? r2((t.net - t.cost) / t.net * 100) : null } : {}),
+    ...(showCost ? (() => { const wh = withholdingCost(lines); const gp = r2(t.net - t.cost - wh); return { cost: t.cost, withholding: wh, gross_profit: gp, gross_margin: t.net > 0 ? r2(gp / t.net * 100) : null }; })() : {}),
   };
   const quoteStatus = priceConfirmations.length > 0 ? 'Fiyat teyidi bekliyor' : 'taslak';
   return {

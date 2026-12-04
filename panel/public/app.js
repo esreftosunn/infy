@@ -775,7 +775,9 @@ async function influencer(id) {
   <label>Cinsiyet<select name="gender"><option value="">—</option>${['Kadın', 'Erkek', 'Çift', 'Anonim'].map((x) => `<option ${i.gender === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
   <label>Uyruk<input name="nationality" value="${esc(i.nationality || '')}"></label>
   <label>Ajansı<input name="agency" value="${esc(i.agency || '')}" placeholder="yok / var / ajans adı"></label>
-  <label>Resmiyet durumu<input name="tax_status" value="${esc(i.tax_status || '')}" placeholder="ör. ARTI %20 KDV"></label>
+  <label>Ödeme yöntemi<select name="payment_method" id="ipm"><option value="">— seçilmedi —</option>${Object.entries(PAYM).map(([k, v]) => `<option value="${k}" ${i.payment_method === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+  <label>Resmiyet notu<input name="tax_status" value="${esc(i.tax_status || '')}" placeholder="ör. ARTI %20 KDV"></label>
+  ${showCost ? `<div class="card" style="grid-column:1/-1;margin:0"><b>Ödeme hesabı</b> <span class="muted">(iç — tutar influencer’ın istediği net)</span><div class="row" style="margin:6px 0 0"><label style="margin:0">Net tutar (TL)<input type="number" id="ipmNet" value="${esc(String(i.prices.find((x) => x.buy_price)?.buy_price ?? ''))}" style="max-width:160px"></label></div><div id="ipmCalc" style="margin-top:6px"></div>${i.prices.some((x) => x.buy_price) ? `<div class="muted" style="margin-top:6px">${i.prices.filter((x) => x.buy_price).slice(0, 4).map((x) => `${esc(ITEMS[x.item_type] || x.item_type)} alış ${money(x.buy_price, x.currency)}`).join(' · ')}</div>` : ''}</div>` : ''}
   ${showCost ? `<label>Liste bütçesi (alış, TL)<input name="list_budget" type="number" value="${i.list_budget ?? ''}"></label><label>Barter<select name="barter"><option value="0">Hayır</option><option value="1" ${i.barter ? 'selected' : ''}>Evet</option></select></label>` : ''}
   <label>Kara liste<select name="blacklisted"><option value="0">Hayır</option><option value="1" ${i.blacklisted ? 'selected' : ''}>Evet</option></select></label>
   <label>Kara liste sebebi<input name="blacklist_reason" value="${esc(i.blacklist_reason || '')}"></label>
@@ -795,6 +797,7 @@ async function influencer(id) {
   <h2>Fiyat geçmişi</h2><p class="muted">Yeni fiyat eklemek eski teklifleri değiştirmez; teklifler satır bazında fiyat kopyası tutar.</p>
   <table><tr><th>Kalem</th>${showCost ? '<th class="n">Alış</th>' : ''}<th class="n">Satış</th><th>Para</th><th>Geçerlilik</th><th>Eklendi</th></tr>${i.prices.map((p) => `<tr><td>${ITEMS[p.item_type] || p.item_type}</td>${showCost ? `<td class="n">${money(p.buy_price, p.currency)}</td>` : ''}<td class="n">${money(p.sell_price, p.currency)}</td><td>${esc(p.currency)}</td><td>${esc(p.valid_until || '')}</td><td>${p.created_at.slice(0, 10)}</td></tr>`).join('')}</table>
   ${can('inf.w') ? `<form class="row" id="pf"><select name="item_type">${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}">${v}</option>`)}</select>${showCost ? '<input name="buy_price" type="number" placeholder="Alış">' : ''}<input name="sell_price" type="number" placeholder="Satış" required><select name="currency"><option>TRY</option><option>EUR</option><option>USD</option></select><input type="date" name="valid_until"><button class="btn">Fiyat ekle</button></form>` : ''}`);
+  { const upd = () => { const c = $('#ipmCalc'); if (c) c.innerHTML = payCalcHtml($('#ipm').value, +$('#ipmNet').value || 0); }; $('#ipm') && ($('#ipm').onchange = upd); $('#ipmNet') && ($('#ipmNet').oninput = upd); upd(); }
   const showPh = (u) => { $('#iphotoPrev').innerHTML = u ? `<img src="${esc(safeUrl(u))}" alt="" class="avprev">` : ''; };
   $('#iphotoFile') && ($('#iphotoFile').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const url = await uploadImageFile(f); $('#iphoto').value = url; showPh(url); toast('Fotoğraf yüklendi — Kaydet’e basın'); });
   const ph = $('#iphoto');
@@ -1091,7 +1094,7 @@ async function quote(id) {
   ${q.lines.map((l) => `<tr data-id="${l.id}" data-inf="${l.influencer_id ?? ''}"><td>${esc(l.influencer || '—')}</td><td><select name="item_type" ${dis}>${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}" ${k === l.item_type ? 'selected' : ''}>${v}</option>`)}</select></td><td class="n"><input name="qty" type="number" value="${l.qty}" style="width:60px" ${dis}></td><td class="n"><input name="unit_price" type="number" value="${l.unit_price}" style="width:110px" ${dis}></td>${sc ? `<td class="n"><input name="unit_cost" type="number" value="${l.unit_cost}" style="width:110px" ${dis}></td>` : ''}<td class="n">${money(l.qty * l.unit_price, c)}</td><td><input name="client_note" value="${esc(l.client_note)}" ${dis}></td><td>${ed ? `<button type="button" class="btn s" onclick="A.dupLine(this)">+</button><button type="button" class="btn s" onclick="this.closest('tr').remove()">×</button>` : ''}</td></tr>`).join('')}</table>
   <div class="row"><label class="grow">Müşteri notu<textarea name="client_notes" ${dis}>${esc(q.client_notes || '')}</textarea></label><label class="grow">İç not (dışa aktarılmaz)<textarea name="internal_notes" ${dis}>${esc(q.internal_notes || '')}</textarea></label></div>
   ${ed ? '<button class="btn p">Kaydet ve hesapla</button>' : ''}</form>
-  <div class="kpi" style="margin-top:12px"><div>Ara toplam<b>${money(T.subtotal, c)}</b></div><div>Hizmet bedeli<b>${money(T.fee, c)}</b></div><div>İndirim<b>${money(T.discount, c)}</b></div><div>KDV hariç toplam<b>${money(T.net, c)}</b></div><div>KDV<b>${money(T.vat, c)}</b></div><div>Genel toplam<b>${money(T.total, c)}</b></div>${sc ? `<div>Influencer maliyeti (iç)<b>${money(T.cost, c)}</b></div><div>Ajans marjı (iç)<b>${money(T.margin, c)}</b></div>` : ''}</div>
+  <div class="kpi" style="margin-top:12px"><div>Ara toplam<b>${money(T.subtotal, c)}</b></div><div>Hizmet bedeli<b>${money(T.fee, c)}</b></div><div>İndirim<b>${money(T.discount, c)}</b></div><div>KDV hariç toplam<b>${money(T.net, c)}</b></div><div>KDV<b>${money(T.vat, c)}</b></div><div>Genel toplam<b>${money(T.total, c)}</b></div>${sc ? `<div>Influencer maliyeti (iç)<b>${money(T.cost, c)}</b></div>${T.withholding ? `<div>Stopaj (iç)<b>${money(T.withholding, c)}</b><span class="muted">istisna/gider pusulası</span></div>` : ''}<div>Ajans marjı (iç)<b>${money(T.margin, c)}</b></div>` : ''}</div>
   <div class="row" style="margin-top:12px">${can('quote.w') ? `<button class="btn" onclick="A.qv(${q.id})">Yeni sürüm</button><button class="btn" onclick="A.qalt(${q.id})">Alternatif paket</button>` : ''}${q.status === 'taslak' && can('quote.w') ? `<button class="btn" onclick="A.qsend(${q.id})">Gönderildi işaretle</button>` : ''}
   ${q.status !== 'onaylandı' && can('quote.approve') ? `<button class="btn p" onclick="A.qok(${q.id})">Teklifi onayla</button>` : ''}
   ${q.status === 'onaylandı' ? (q.campaign ? `<a class="btn p" href="#/campaign/${q.campaign.id}">Kampanyaya git</a>` : can('campaign.w') ? `<button class="btn p" onclick="A.qconv(${q.id})">Kampanyaya dönüştür</button>` : '') : ''}
@@ -1727,20 +1730,43 @@ async function rightsPage(_id, _sub, qs = {}) {
 }
 
 // ---------- Influencer ödemeleri ----------
+// Influencer ödeme yöntemleri — sunucudaki lib/payment_methods.js ile aynı hesap. Tutar = influencer'ın istediği net (alış).
+const PAYM = {
+  fatura: { label: 'Fatura (+%20 KDV)', short: 'Fatura', kdv: 0.20 },
+  tevkifatli: { label: 'Tevkifatlı fatura (625 Ticari reklam, 3/10)', short: 'Tevkifatlı fatura', kdv: 0.20, tevkifat: 0.3 },
+  istisna: { label: 'İstisna ile ödeme (%15 stopaj)', short: 'İstisna', stopaj: 0.15 },
+  gider_pusulasi: { label: 'Gider pusulası (%10 stopaj)', short: 'Gider pusulası', stopaj: 0.10 },
+};
+const rr2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+function payCalc(method, net) {
+  const n = rr2(net); const m = PAYM[method];
+  const o = { net: n, kdv: 0, tevkifat: 0, stopaj: 0, gross: n, to_influencer: n, to_state: 0, cost: n, cash: n };
+  if (!m || !(n > 0)) return o;
+  if (m.kdv) { o.kdv = rr2(n * m.kdv); o.tevkifat = rr2(o.kdv * (m.tevkifat || 0)); o.to_influencer = rr2(n + o.kdv - o.tevkifat); o.to_state = o.tevkifat; o.cash = rr2(n + o.kdv); o.gross = o.cash; }
+  else { o.gross = rr2(n / (1 - m.stopaj)); o.stopaj = rr2(o.gross - n); o.to_state = o.stopaj; o.cost = o.gross; o.cash = o.gross; }
+  return o;
+}
+function payCalcHtml(method, net, cur = 'TRY') {
+  const m = PAYM[method]; if (!m) return '<span class="muted">Ödeme yöntemi seçilmedi.</span>'; const b = payCalc(method, net); if (!(b.net > 0)) return '';
+  if (m.kdv) return `Net ${money(b.net, cur)} + KDV ${money(b.kdv, cur)}${b.tevkifat ? ` − tevkifat ${money(b.tevkifat, cur)}` : ''} → <b>influencer’a ${money(b.to_influencer, cur)}</b>${b.tevkifat ? ` · vergi dairesine ${money(b.tevkifat, cur)} (KDV tevkifatı)` : ''} <span class="muted">· KDV indirilir, gider ${money(b.cost, cur)}</span>`;
+  return `Brüt ${money(b.gross, cur)} − %${m.stopaj * 100} stopaj ${money(b.stopaj, cur)} → <b>influencer’a ${money(b.to_influencer, cur)}</b> · vergi dairesine ${money(b.stopaj, cur)} <span class="muted">· ajansa toplam gider ${money(b.cost, cur)}</span>`;
+}
+const payExtra = (method, net) => { const b = payCalc(method, net); return rr2(b.cost - b.net); };
 function payablesTable(rows, { showCampaign = true } = {}) {
   const w = can('finance.w');
-  return `<div class="scroll"><table><tr><th>Üretici</th>${showCampaign ? '<th>Kampanya</th>' : ''}<th class="n">Tutar</th><th>Vade</th><th>Belge</th><th>Durum</th><th></th></tr>
-  ${rows.map((p) => `<tr><td>${esc(p.influencer)}</td>${showCampaign ? `<td><a href="#/campaign/${p.campaign_id}/finance">${esc(p.brand)} · ${esc(p.campaign)}</a></td>` : ''}<td class="n">${money(p.amount, p.currency)}</td>
+  return `<div class="scroll"><table><tr><th>Üretici</th>${showCampaign ? '<th>Kampanya</th>' : ''}<th class="n">Tutar (net)</th><th>Ödeme yöntemi</th><th>Vade</th><th>Belge</th><th>Durum</th><th></th></tr>
+  ${rows.map((p) => `<tr><td>${esc(p.influencer)}</td>${showCampaign ? `<td><a href="#/campaign/${p.campaign_id}/finance">${esc(p.brand)} · ${esc(p.campaign)}</a></td>` : ''}<td class="n">${money(p.amount, p.currency)}${p.breakdown && p.breakdown.to_influencer !== p.amount ? `<div class="muted">influencer’a ${money(p.breakdown.to_influencer, p.currency)}</div>` : ''}${p.breakdown?.to_state ? `<div class="muted">vergi dairesine ${money(p.breakdown.to_state, p.currency)}</div>` : ''}</td>
+  <td>${w && p.status === 'bekliyor' ? `<select onchange="A.payUpd(${p.id},{payment_method:this.value},true)" aria-label="Ödeme yöntemi"><option value="">— yöntem —</option>${Object.entries(PAYM).map(([k, v]) => `<option value="${k}" ${k === p.payment_method ? 'selected' : ''}>${v.short}</option>`).join('')}</select>` : esc(PAYM[p.payment_method]?.short || '—')}</td>
   <td>${w && p.status === 'bekliyor' ? `<input type="date" value="${esc(p.due_date || '')}" onchange="A.payUpd(${p.id},{due_date:this.value})">` : esc(p.due_date || '—')}${p.overdue ? ' <span class="pill r">gecikti</span>' : ''}</td>
   <td>${w && p.status === 'bekliyor' ? `<select onchange="A.payUpd(${p.id},{doc_type:this.value})">${Object.entries(PDOC_TR).map(([k, v]) => `<option value="${k}" ${k === p.doc_type ? 'selected' : ''}>${v}</option>`).join('')}</select> <label><input type="checkbox" ${p.doc_received ? 'checked' : ''} onchange="A.payUpd(${p.id},{doc_received:this.checked})"> geldi</label> <input placeholder="belge no" size="9" value="${esc(p.doc_no || '')}" onchange="A.payUpd(${p.id},{doc_no:this.value})">` : `${PDOC_TR[p.doc_type]}${p.doc_no ? ' · ' + esc(p.doc_no) : ''}`}${p.doc_missing ? ' <span class="pill w">belge yok</span>' : ''}</td>
   <td><span class="pill ${p.status === 'odendi' ? 'g' : p.status === 'iptal' ? '' : 'w'}">${p.status === 'odendi' ? 'Ödendi ' + esc(p.paid_at || '') : p.status === 'iptal' ? 'İptal' : 'Bekliyor'}</span></td>
-  <td>${w && p.status === 'bekliyor' ? `<button class="btn s p" onclick="A.payDo(${p.id},${p.doc_missing ? 1 : 0})">Ödendi</button><button class="btn s" onclick="A.payUpd(${p.id},{status:'iptal'},true)">İptal</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="7" class="muted">Kayıt yok</td></tr>`}</table></div>`;
+  <td>${w && p.status === 'bekliyor' ? `<button class="btn s p" onclick="A.payDo(${p.id},${p.doc_missing ? 1 : 0})">Ödendi</button><button class="btn s" onclick="A.payUpd(${p.id},{status:'iptal'},true)">İptal</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="8" class="muted">Kayıt yok</td></tr>`}</table></div>`;
 }
 async function payablesPage(_id, _sub, qs = {}) {
   const d = await api('/payables' + (qs.status ? '?status=' + qs.status : ''));
   const f = (k, t) => `<a class="btn s ${qs.status === k || (!qs.status && !k) ? 'p' : ''}" href="#/payables${k ? '?status=' + k : ''}">${t}</a>`;
-  shell('payables', `<h1>Influencer ödemeleri</h1><p class="muted">Kampanyanın Finans sekmesinden “Tekliften ödenecekleri oluştur” ile alış fiyatlarından kayıt üretilir. Ödeme yapıldığında fiilî ödeme olarak finansa işlenir; beklenen brüt kâr değişmez.</p>
-  <div class="kpi">${Object.entries(d.totals).map(([c, t]) => `<div>Bekleyen (${c})<b>${money(t.bekliyor, c)}</b></div><div>Geciken (${c})<b>${money(t.geciken, c)}</b></div><div>Ödenen (${c})<b>${money(t.odendi, c)}</b></div>`).join('') || '<div>Kayıt yok<b>—</b></div>'}<div>Belgesi gelmeyen<b>${d.doc_missing}</b></div></div>
+  shell('payables', `<h1>Influencer ödemeleri</h1><p class="muted">Kampanyanın Finans sekmesinden “Tekliften ödenecekleri oluştur” ile alış fiyatlarından kayıt üretilir. Ödeme yapıldığında influencer’a giden tutar ve vergi dairesine ödenecek stopaj/tevkifat ayrı fiilî ödeme kayıtları olarak finansa işlenir; beklenen brüt kâr değişmez. Tutar influencer’ın istediği net tutardır; ödeme yöntemi influencer profilinden gelir.</p>
+  <div class="kpi">${Object.entries(d.totals).map(([c, t]) => `<div>Bekleyen (${c})<b>${money(t.bekliyor, c)}</b></div><div>Geciken (${c})<b>${money(t.geciken, c)}</b></div><div>Ödenen (${c})<b>${money(t.odendi, c)}</b></div>${t.vergi_bekliyor ? `<div>Bekleyen stopaj/tevkifat (${c})<b>${money(t.vergi_bekliyor, c)}</b><span class="muted">vergi dairesine</span></div>` : ''}`).join('') || '<div>Kayıt yok<b>—</b></div>'}<div>Belgesi gelmeyen<b>${d.doc_missing}</b></div></div>
   <div class="row">${f('', 'Tümü')}${f('bekliyor', 'Bekleyen')}${f('odendi', 'Ödenen')}${f('iptal', 'İptal')}</div>${payablesTable(d.rows)}`);
 }
 A.payUpd = async (id, patch, reload) => { await api('/payables/' + id, { method: 'PUT', body: patch }); toast('Güncellendi'); if (reload || patch.doc_received !== undefined || patch.doc_type) route(); };
@@ -1977,8 +2003,9 @@ let QC = null; // oluşturucu durumu
 const qcTotals = () => {
   const sub = QC.lines.reduce((a, l) => a + (+l.qty || 0) * (+l.unit_price || 0), 0);
   const fee = sub * (+QC.service_fee_pct || 0) / 100; const net = sub + fee - (+QC.discount || 0); const vat = net * (+QC.vat_pct || 0) / 100;
-  const cost = QC.showCost ? QC.lines.reduce((a, l) => a + (+l.qty || 0) * (+l.unit_cost || 0), 0) : null;
-  return { sub, fee, net, vat, total: net + vat, cost };
+  let cost = QC.showCost ? QC.lines.reduce((a, l) => a + (+l.qty || 0) * (+l.unit_cost || 0), 0) : null;
+  let wh = 0; if (QC.showCost) { const per = {}; for (const l of QC.lines) if (l.influencer_id) per[l.influencer_id] = (per[l.influencer_id] || 0) + (+l.qty || 0) * (+l.unit_cost || 0); for (const [id, a] of Object.entries(per)) wh += payExtra(QC.infs.find((x) => x.id === +id)?.payment_method, a); cost += wh; }
+  return { sub, fee, net, vat, total: net + vat, cost, wh };
 };
 const qcPrice = (inf, type) => inf?.prices?.find((p) => p.item_type === type) || null;
 async function quoteComposer() {
@@ -2045,7 +2072,7 @@ function qcListHtml(list) {
 }
 function qcTotHtml(T, cur, b) {
   const target = +QC.target || 0;
-  return `<div>Ara toplam<b>${money(T.sub, cur)}</b></div><div>Hizmet bedeli<b>${money(T.fee, cur)}</b></div><div>KDV hariç toplam<b>${money(T.net, cur)}</b></div><div>Genel toplam (KDV dahil)<b>${money(T.total, cur)}</b></div>${T.cost != null ? `<div>Tahmini marj (iç)<b>${money(T.net - T.cost, cur)}</b><span class="muted">${T.net ? '%' + ((T.net - T.cost) / T.net * 100).toFixed(1).replace('.', ',') : ''}</span></div>` : ''}${target ? `<div>Hedefe göre<b style="color:${T.net > target ? '#b0162f' : '#17633a'}">${T.net > target ? '+' : ''}${money(T.net - target, cur)}</b></div>` : ''}`;
+  return `<div>Ara toplam<b>${money(T.sub, cur)}</b></div><div>Hizmet bedeli<b>${money(T.fee, cur)}</b></div><div>KDV hariç toplam<b>${money(T.net, cur)}</b></div><div>Genel toplam (KDV dahil)<b>${money(T.total, cur)}</b></div>${T.cost != null ? `<div>Tahmini marj (iç)<b>${money(T.net - T.cost, cur)}</b><span class="muted">${T.net ? '%' + ((T.net - T.cost) / T.net * 100).toFixed(1).replace('.', ',') : ''}${T.wh ? ` · stopaj ${money(T.wh, cur)} düşüldü` : ''}</span></div>` : ''}${target ? `<div>Hedefe göre<b style="color:${T.net > target ? '#b0162f' : '#17633a'}">${T.net > target ? '+' : ''}${money(T.net - target, cur)}</b></div>` : ''}`;
 }
 A.qcF = (k, v, mode) => { QC[k] = v; if (mode === 'r') renderComposer(); else if (mode === 't') A.qcTot(); };
 A.qcType = (k, v) => { QC.types[k] = Math.max(0, +v || 0); };

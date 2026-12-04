@@ -3,6 +3,8 @@
 // içerik takvimi, Meta Ads harcama eşitleme, brief/sözleşme üretimi.
 // server.js yardımcılarını ctx üzerinden alır; ek bağımlılık yoktur.
 
+import { PAY_METHODS, payBreakdown } from './payment_methods.js';
+
 export const METRIC_KEYS = ['izlenme', 'erişim', 'beğeni', 'yorum', 'kaydetme', 'gönderme', 'tıklama', 'dönüşüm'];
 const ENGAGEMENT_KEYS = ['beğeni', 'yorum', 'kaydetme', 'gönderme'];
 const ITEMS_TR = { reels: 'Reels', story: 'Story', tiktok: 'TikTok', youtube: 'YouTube', etkinlik: 'Etkinlik katılımı', collab: 'Collab paylaşım', reklam_hakki: 'Reklam kullanım hakkı', munhasirlik: 'Sektörel münhasırlık' };
@@ -87,6 +89,9 @@ export function registerFeatures(ctx) {
   // 2) Influencer'a ödenecekler (alış fiyatı içerir → inf.cost gerekir)
   // ======================================================================
   const PDOC = ['fatura', 'smm', 'gider_pusulasi', 'yok'];
+  // Ödeme yönteminden varsayılan belge: istisnalı ödemede fatura yoktur (stopajı ajans beyan eder); gider pusulasını ajans düzenler.
+  const docFor = (pm) => pm === 'istisna' ? 'yok' : pm === 'gider_pusulasi' ? 'gider_pusulasi' : 'fatura';
+  const pmOf = (v, infId) => v !== undefined && v !== null && v !== '' ? (PAY_METHODS[v] ? v : (() => { throw new HttpErr(400, 'Geçersiz ödeme yöntemi'); })()) : one('SELECT payment_method FROM influencers WHERE id=?', infId)?.payment_method || null;
   const payableRow = (id, ws) => { const r = one('SELECT * FROM influencer_payables WHERE id=? AND ws=?', id, ws); if (!r) throw new HttpErr(404, 'Kayıt bulunamadı'); return r; };
   function fxFor(c, currency, rate) {
     if (currency === c.currency) return 1;
@@ -96,7 +101,7 @@ export function registerFeatures(ctx) {
     need(u, 'inf.cost');
     const t = today();
     let rows = all(`SELECT p.*, i.name influencer, c.name campaign, c.currency campaign_currency, b.name brand FROM influencer_payables p JOIN campaigns c ON c.id=p.campaign_id JOIN brands b ON b.id=c.brand_id LEFT JOIN influencers i ON i.id=p.influencer_id WHERE p.ws=? ORDER BY CASE p.status WHEN 'bekliyor' THEN 0 WHEN 'odendi' THEN 1 ELSE 2 END, COALESCE(p.due_date,'9999'), p.id`, ws)
-      .map((p) => ({ ...p, overdue: p.status === 'bekliyor' && p.due_date && p.due_date < t, doc_missing: p.status === 'bekliyor' && !p.doc_received && p.doc_type !== 'yok' }));
+      .map((p) => ({ ...p, breakdown: payBreakdown(p.payment_method, p.amount), overdue: p.status === 'bekliyor' && p.due_date && p.due_date < t, doc_missing: p.status === 'bekliyor' && !p.doc_received && p.doc_type !== 'yok' }));
     if (query.status) rows = rows.filter((r) => r.status === query.status);
     if (query.campaign_id) rows = rows.filter((r) => r.campaign_id === +query.campaign_id);
     const totals = {};
@@ -104,6 +109,7 @@ export function registerFeatures(ctx) {
       const k = r.currency; totals[k] ??= { bekliyor: 0, odendi: 0, geciken: 0 };
       totals[k][r.status] = r2(totals[k][r.status] + r.amount);
       if (r.overdue) totals[k].geciken = r2(totals[k].geciken + r.amount);
+      if (r.status === 'bekliyor') { totals[k].vergi_bekliyor = r2((totals[k].vergi_bekliyor || 0) + r.breakdown.to_state); totals[k].odenecek_bekliyor = r2((totals[k].odenecek_bekliyor || 0) + r.breakdown.to_influencer); }
     }
     return { rows, totals, doc_missing: rows.filter((r) => r.doc_missing).length };
   });
@@ -116,7 +122,8 @@ export function registerFeatures(ctx) {
     let created = 0, skipped = 0, zero = 0;
     for (const x of per) {
       if (!(x.amt > 0)) { zero++; continue; }
-      const r = run("INSERT OR IGNORE INTO influencer_payables(ws,campaign_id,influencer_id,source,amount,currency,fx_rate,due_date,doc_type,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", ws, c.id, x.influencer_id, 'teklif', r2(x.amt), q?.currency || c.currency, 1, due, 'fatura', 'bekliyor', u.id, now());
+      const pm = one('SELECT payment_method FROM influencers WHERE id=?', x.influencer_id)?.payment_method || null;
+      const r = run("INSERT OR IGNORE INTO influencer_payables(ws,campaign_id,influencer_id,source,amount,currency,fx_rate,due_date,doc_type,status,payment_method,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", ws, c.id, x.influencer_id, 'teklif', r2(x.amt), q?.currency || c.currency, 1, due, docFor(pm), 'bekliyor', pm, u.id, now());
       if (r.changes) created++; else skipped++;
     }
     audit(u, ws, 'ödenecekleri oluştur', 'kampanya', c.id, { created, skipped });
@@ -126,9 +133,10 @@ export function registerFeatures(ctx) {
     need(u, 'finance.w'); need(u, 'inf.cost'); const c = campOf(body.campaign_id, ws); owned('influencers', body.influencer_id, ws);
     const amount = num(body.amount); if (!(amount > 0)) throw new HttpErr(400, 'Tutar zorunlu');
     const cur = body.currency || c.currency; const rate = fxFor(c, cur, body.fx_rate);
-    const docType = PDOC.includes(body.doc_type) ? body.doc_type : 'fatura';
-    const id = run('INSERT INTO influencer_payables(ws,campaign_id,influencer_id,source,amount,currency,fx_rate,due_date,doc_type,doc_received,doc_no,status,note,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      ws, c.id, +body.influencer_id, 'manuel', amount, cur, rate, isDate(body.due_date) ? body.due_date : null, docType, body.doc_received ? 1 : 0, body.doc_no || null, 'bekliyor', body.note || '', u.id, now()).lastInsertRowid;
+    const pm = pmOf(body.payment_method, +body.influencer_id);
+    const docType = PDOC.includes(body.doc_type) ? body.doc_type : docFor(pm);
+    const id = run('INSERT INTO influencer_payables(ws,campaign_id,influencer_id,source,amount,currency,fx_rate,due_date,doc_type,doc_received,doc_no,status,note,payment_method,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      ws, c.id, +body.influencer_id, 'manuel', amount, cur, rate, isDate(body.due_date) ? body.due_date : null, docType, body.doc_received ? 1 : 0, body.doc_no || null, 'bekliyor', body.note || '', pm, u.id, now()).lastInsertRowid;
     audit(u, ws, 'ödenecek ekle', 'influencer ödemesi', id, { amount, currency: cur }); return { id };
   });
   R('PUT', '/api/payables/:id', ({ u, ws, p, body }) => {
@@ -137,6 +145,7 @@ export function registerFeatures(ctx) {
     const m = { ...r, ...body };
     if (!PDOC.includes(m.doc_type)) throw new HttpErr(400, 'Geçersiz belge türü');
     if (!['bekliyor', 'iptal'].includes(m.status) && m.status !== r.status) throw new HttpErr(400, 'Ödendi durumu için ödeme işlemini kullanın');
+    if (body.payment_method !== undefined) { if (r.status === 'odendi') throw new HttpErr(409, 'Ödenmiş kaydın ödeme yöntemi değiştirilemez'); run('UPDATE influencer_payables SET payment_method=? WHERE id=?', body.payment_method ? pmOf(body.payment_method, r.influencer_id) : null, r.id); }
     run('UPDATE influencer_payables SET amount=?, due_date=?, doc_type=?, doc_received=?, doc_no=?, status=?, note=? WHERE id=?',
       r.status === 'bekliyor' && body.amount !== undefined ? num(body.amount) : r.amount, isDate(m.due_date) ? m.due_date : null, m.doc_type, m.doc_received ? 1 : 0, m.doc_no || null, m.status, m.note || '', r.id);
     audit(u, ws, 'ödenecek güncelle', 'influencer ödemesi', r.id, { from: { status: r.status, doc_received: r.doc_received }, to: { status: m.status, doc_received: m.doc_received ? 1 : 0 } });
@@ -147,11 +156,15 @@ export function registerFeatures(ctx) {
     if (r.status !== 'bekliyor') throw new HttpErr(409, 'Bu kayıt ödenmeye uygun değil (' + r.status + ')');
     if (!r.doc_received && r.doc_type !== 'yok' && !body.confirm_no_doc) throw new HttpErr(409, 'Fatura/makbuz henüz gelmedi. Belgesiz ödemek için ayrıca onay verin.');
     const date = isDate(body.date) ? body.date : today();
-    const fe = run('INSERT INTO finance_entries(ws,campaign_id,kind,category,amount,currency,fx_rate,fx_date,date,status,influencer_id,note,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      ws, r.campaign_id, 'payment', 'Influencer', r.amount, r.currency, r.fx_rate || 1, date, date, 'gerçekleşti', r.influencer_id, `Influencer ödemesi #${r.id}${r.doc_no ? ' · belge ' + r.doc_no : ''}`, u.id, now()).lastInsertRowid;
+    // Influencer'a giden tutar ve vergi dairesine ödenecek stopaj/tevkifat ayrı kayıtlar olarak yazılır (beklenen brüt kâr değişmez).
+    const bd = payBreakdown(r.payment_method, r.amount); const pmL = PAY_METHODS[r.payment_method]?.short;
+    const ins = (cat, amt, note) => run('INSERT INTO finance_entries(ws,campaign_id,kind,category,amount,currency,fx_rate,fx_date,date,status,influencer_id,note,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      ws, r.campaign_id, 'payment', cat, amt, r.currency, r.fx_rate || 1, date, date, 'gerçekleşti', r.influencer_id, note, u.id, now()).lastInsertRowid;
+    const fe = ins('Influencer', bd.to_influencer, `Influencer ödemesi #${r.id}${pmL ? ' · ' + pmL : ''}${r.doc_no ? ' · belge ' + r.doc_no : ''}`);
+    const feTax = bd.to_state > 0 ? ins(bd.stopaj ? 'Stopaj (vergi dairesi)' : 'KDV tevkifatı (vergi dairesi)', bd.to_state, `Influencer ödemesi #${r.id} · ${pmL} · vergi dairesine beyan edilecek`) : null;
     run("UPDATE influencer_payables SET status='odendi', paid_at=?, finance_entry_id=? WHERE id=?", date, fe, r.id);
-    audit(u, ws, 'influencer ödemesi yapıldı', 'influencer ödemesi', r.id, { amount: r.amount, currency: r.currency, finance_entry: fe, without_doc: !r.doc_received && r.doc_type !== 'yok' });
-    return { ok: true, finance_entry_id: fe };
+    audit(u, ws, 'influencer ödemesi yapıldı', 'influencer ödemesi', r.id, { amount: r.amount, paid: bd.to_influencer, tax: bd.to_state, method: r.payment_method, currency: r.currency, finance_entry: fe, tax_entry: feTax, without_doc: !r.doc_received && r.doc_type !== 'yok' });
+    return { ok: true, finance_entry_id: fe, tax_entry_id: feTax, breakdown: bd };
   });
 
   // ======================================================================
