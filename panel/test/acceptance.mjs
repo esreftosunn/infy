@@ -1205,7 +1205,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.deepEqual(cand('1').suggestion, { action: 'new', name: 'Cari 1', source: 'ticari unvan' });
     assert.deepEqual(cand('99').suggestion, { action: 'new', name: 'Swivel', source: 'fatura açıklaması' }, 'marka adı fatura açıklamasından önerilmeli (influencer adı elenir)');
     assert.equal(cand('99').descriptions.length, 4);
-    assert.equal(cand('7').suggestion.action, 'link'); assert.equal(cand('7').suggestion.brand_id, bid); assert.equal(cand('7').suggestion.how, 'bağlı');
+    assert.ok(!cand('7'), 'markaya bağlı cari yeniden aday olarak gösterilmemeli'); assert.ok(bi.d.linked.some((x) => x.brand_id === bid && x.contacts.length));
     const imp = await c6('/parasut/brand-import', { items: [{ external_id: '1', action: 'new', name: 'Birinci Marka' }, { external_id: '99', action: 'new', name: 'Anadolu Sofrası' }, { external_id: '2', action: 'link', brand_id: bid }, { external_id: '3', action: 'skip' }] });
     assert.equal(imp.s, 200, JSON.stringify(imp.d)); assert.equal(imp.d.created, 2); assert.equal(imp.d.linked, 1); assert.equal(imp.d.invoices, 34);
     const b1 = imp.d.items.find((x) => x.external_id === '1').brand_id, b99 = imp.d.items.find((x) => x.external_id === '99').brand_id;
@@ -1221,6 +1221,30 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal((await c6('/brands/' + b1)).d.billing.invoices.length, 30);
     assert.equal(new DatabaseSync(PD + '/infy.db').prepare("SELECT brand_id FROM parasut_invoices WHERE external_id='inv5'").get().brand_id, b1);
     const bad2 = await c6('/parasut/brand-import', { items: [{ external_id: 'yok', action: 'new', name: 'X' }] }); assert.equal(bad2.s, 404);
+    // Aktarılmış cariler ve aynı şirketin (aynı VKN / aynı unvan) yeni carileri tekrar listelenmez, markaya kendiliğinden bağlanır; marka adı/logo korunur
+    {
+      const bi2 = (await c6('/parasut/brand-import')).d;
+      assert.ok(!bi2.candidates.some((c) => ['1', '99', '2'].includes(c.external_id)), 'aktarılan cariler yeniden gösterilmemeli');
+      assert.ok(bi2.linked.some((x) => x.brand_id === b1) && bi2.linked.some((x) => x.brand_id === b99));
+      const putB = async (path, body) => (await fetch('http://localhost:3992/api' + path, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie: ck }, body: JSON.stringify(body) })).status;
+      assert.equal(await putB('/brands/' + b99, { name: 'Swivel Coffee', sector: 'Kafe' }), 200);
+      const tdb5 = new DatabaseSync(PD + '/infy.db');
+      tdb5.prepare("INSERT INTO parasut_contacts(ws,external_id,name,tax_number,contact_type,raw) VALUES(1,'97','Anadolu Şube Hesabı','1234567890','company',?)").run(JSON.stringify({ attributes: { account_type: 'customer' } }));
+      tdb5.prepare("INSERT INTO parasut_contacts(ws,external_id,name,contact_type,raw) VALUES(1,'96','ANADOLU SOFRASI GIDA SAN. VE TİC. LTD. ŞTİ.','company',?)").run(JSON.stringify({ attributes: { account_type: 'customer' } }));
+      tdb5.prepare("INSERT INTO parasut_invoices(ws,external_id,invoice_no,description,issue_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name) VALUES(1,'d9','D9','Şube','2026-10-01','TRY',500,600,0,'97','Anadolu Şube')").run();
+      tdb5.close();
+      const bi3 = (await c6('/parasut/brand-import')).d;
+      assert.equal(bi3.auto_linked, 2, 'aynı VKN ve aynı unvanlı yeni cariler otomatik bağlanmalı');
+      assert.ok(!bi3.candidates.some((c) => ['96', '97'].includes(c.external_id)));
+      const db5 = new DatabaseSync(PD + '/infy.db');
+      assert.equal(db5.prepare("SELECT brand_id FROM parasut_contacts WHERE external_id='97'").get().brand_id, b99);
+      assert.equal(db5.prepare("SELECT brand_id FROM parasut_contacts WHERE external_id='96'").get().brand_id, b99);
+      assert.equal(db5.prepare("SELECT brand_id FROM parasut_invoices WHERE external_id='d9'").get().brand_id, b99);
+      db5.close();
+      const rf = await c6('/parasut/brand-refresh', {}); assert.equal(rf.s, 200, JSON.stringify(rf.d)); assert.ok(rf.d.brands >= 2);
+      const b99d = (await c6('/brands/' + b99)).d; assert.equal(b99d.name, 'Swivel Coffee', 'Paraşüt güncellemesi panelde verilen marka adını ezmemeli'); assert.equal(b99d.sector, 'Kafe');
+      const db6 = new DatabaseSync(PD + '/infy.db'); db6.exec("DELETE FROM parasut_invoices WHERE external_id='d9'; DELETE FROM parasut_contacts WHERE external_id IN ('96','97')"); db6.close();
+    }
     // Influencer listesi: Türkçe başlıklar, profil bağlantısı, 400K/oran/Barter, dosya içi tekrar, kara liste, tekrar aktarımda güncelleme
     const icsv = 'ŞEHİR;UYRUK;CİNSİYET;ALAN;TAKİPÇİ SAYISI;KULLANICI ADI;ORTALAMA İZLENMESİ;ETKİLEŞİM ORANI;BÜTÇESİ;RESMİYET DURUMU;AJANSI;MAİL ADRESİ\n'
       + 'İstanbul;Türk;Kadın;Lifestyle / Mekan;45000;https://www.instagram.com/Lezzet.Rota/?igshid=abc;400K;0,0199;3000;ARTI %20 KDV;YOK;a@b.test\n'

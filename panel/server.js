@@ -1442,16 +1442,21 @@ async function parasutFetchAll(url, headers, maxPages) {
 }
 R('POST', '/api/parasut/sync', async ({ u, ws, body }) => {
   need(u, 'finance.w');
+  return parasutSync(u, ws, !!body?.full);
+});
+// Paraşüt'ten cari + fatura eşitleme (Finans › Eşitle ve Markalar › Paraşüt’ten güncelle ortak kullanır)
+async function parasutSync(u, ws, fullFlag) {
   const { access, conn } = await getParasutAccessToken(ws);
   const cfg = parasutCfg();
   const headers = { Authorization: 'Bearer ' + access, Accept: 'application/json' };
-  const full = !!body?.full; // true: tüm geçmiş; false: son 25 cari ve fatura
+  const full = !!fullFlag; // true: tüm geçmiş; false: son 25 cari ve fatura
   const maxPages = full ? Math.min(Number(process.env.PARASUT_MAX_PAGES || 400), 400) : 1;
   try {
     const base = `${cfg.apiBase}/${encodeURIComponent(conn.company_id)}`;
     const cd = await parasutFetchAll(`${base}/contacts`, headers, maxPages);
     const idata = await parasutFetchAll(`${base}/sales_invoices?include=contact&sort=-issue_date`, headers, maxPages);
     const ts = now();
+    let autoLinked = 0;
     const incContacts = Object.fromEntries((idata.included || []).filter((x) => x.type === 'contacts').map((x) => [String(x.id), x.attributes?.name || '']));
     db.exec('BEGIN');
     try {
@@ -1481,6 +1486,8 @@ R('POST', '/api/parasut/sync', async ({ u, ws, body }) => {
         // Eşleşmiş faturanın yalnızca meta verisi güncellenir; ikinci gelir/fatura kaydı asla açılmaz
         run("UPDATE finance_entries SET synced_at=?, status=? WHERE external_source='parasut' AND external_id=?", ts, rem != null && rem <= 0 ? 'gerçekleşti' : 'bekliyor', String(inv.id));
       }
+      // Aynı VKN'li ya da aynı ticari unvanlı yeni cari, o şirketin paneldeki markasına kendiliğinden bağlanır
+      autoLinked = parasutAutoLink(ws);
       // Markaya aktarılmış carinin yeni faturaları da markaya bağlanır
       run(`UPDATE parasut_invoices SET brand_id=(SELECT pc.brand_id FROM parasut_contacts pc WHERE pc.ws=parasut_invoices.ws AND pc.external_id=parasut_invoices.contact_external_id)
            WHERE ws=? AND brand_id IS NULL AND campaign_id IS NULL AND contact_external_id IS NOT NULL`, ws);
@@ -1490,12 +1497,12 @@ R('POST', '/api/parasut/sync', async ({ u, ws, body }) => {
     const oldest = one('SELECT MIN(issue_date) d FROM parasut_invoices WHERE ws=?', ws)?.d || null;
     const truncated = full && (cd.pages < cd.total_pages || idata.pages < idata.total_pages);
     audit(u, ws, full ? 'paraşüt tüm geçmişi çek' : 'paraşüt eşitle', 'entegrasyon', null, { contacts: cd.data.length, invoices: idata.data.length, pages: cd.pages + idata.pages, truncated });
-    return { ok: true, full, synced_at: ts, contacts: cd.data.length, invoices: idata.data.length, oldest_invoice: oldest, truncated };
+    return { ok: true, full, synced_at: ts, contacts: cd.data.length, invoices: idata.data.length, oldest_invoice: oldest, truncated, auto_linked: autoLinked };
   } catch (e) {
     run('UPDATE parasut_connections SET last_error=?, updated_at=? WHERE ws=?', e.message, now(), ws);
     throw new HttpErr(502, e.message);
   }
-});
+}
 
 R('GET', '/api/parasut/data', ({ u, ws }) => {
   need(u, 'finance.r');
@@ -1593,6 +1600,38 @@ function brandFromDescriptions(descs, infNames) {
   const c = best[0];
   return (c === c.toLocaleUpperCase('tr') ? c.toLocaleLowerCase('tr').replace(/(^|[\s'’(-])(\p{L})/gu, (m, a, b) => a + b.toLocaleUpperCase('tr')) : c).slice(0, 120);
 }
+// Panelde markası olan şirketin (aynı VKN/TCKN ya da aynı ticari unvan) bağlanmamış carisi aynı markaya bağlanır; markasız faturaları da taşınır.
+// Marka adı, logo ve elle girilmiş bilgiler değişmez.
+function parasutAutoLink(ws) {
+  const linkedC = all('SELECT name, tax_number, brand_id FROM parasut_contacts WHERE ws=? AND brand_id IS NOT NULL', ws);
+  const brands = all("SELECT id, legal_name, tax_number FROM brands WHERE ws=?", ws);
+  const byTax = new Map(), byKey = new Map();
+  for (const b of brands) { const t = String(b.tax_number || '').replace(/\D/g, ''); if (t.length >= 10) byTax.set(t, b.id); const k = legalKey(b.legal_name || ''); if (k.length >= 3) byKey.set(k, b.id); }
+  for (const c of linkedC) { const t = String(c.tax_number || '').replace(/\D/g, ''); if (t.length >= 10) byTax.set(t, c.brand_id); const k = legalKey(c.name || ''); if (k.length >= 3) byKey.set(k, c.brand_id); }
+  let n = 0;
+  for (const c of all('SELECT external_id, name, tax_number FROM parasut_contacts WHERE ws=? AND brand_id IS NULL', ws)) {
+    const t = String(c.tax_number || '').replace(/\D/g, ''); const k = legalKey(c.name || '');
+    const bid = (t.length >= 10 && byTax.get(t)) || (k.length >= 3 && byKey.get(k)) || null;
+    if (!bid) continue;
+    run('UPDATE parasut_contacts SET brand_id=? WHERE ws=? AND external_id=?', bid, ws, c.external_id);
+    run('UPDATE parasut_invoices SET brand_id=? WHERE ws=? AND contact_external_id=? AND campaign_id IS NULL AND brand_id IS NULL', bid, ws, c.external_id);
+    n++;
+  }
+  return n;
+}
+// Paneldeki markaların Paraşüt özeti (bağlı cariler, fatura sayısı, son fatura)
+function parasutLinkedBrands(ws) {
+  const rows = all(`SELECT b.id brand_id, b.name brand_name, b.logo_url, pc.name contact_name,
+      (SELECT COUNT(*) FROM parasut_invoices pi WHERE pi.ws=pc.ws AND pi.contact_external_id=pc.external_id) n,
+      (SELECT MAX(issue_date) FROM parasut_invoices pi WHERE pi.ws=pc.ws AND pi.contact_external_id=pc.external_id) last
+    FROM parasut_contacts pc JOIN brands b ON b.id=pc.brand_id WHERE pc.ws=? ORDER BY b.name`, ws);
+  const m = new Map();
+  for (const r of rows) {
+    const x = m.get(r.brand_id) || { brand_id: r.brand_id, brand_name: r.brand_name, logo_url: r.logo_url, contacts: [], invoices: 0, last: null };
+    x.contacts.push(r.contact_name); x.invoices += r.n; if (r.last && (!x.last || r.last > x.last)) x.last = r.last; m.set(r.brand_id, x);
+  }
+  return [...m.values()].sort((a, b) => String(a.brand_name).localeCompare(String(b.brand_name), 'tr'));
+}
 const pAttr = (c) => J(c.raw, {})?.attributes || {};
 function parasutBrandCandidates(ws) {
   const contacts = all('SELECT external_id, name, email, tax_number, contact_type, brand_id, raw FROM parasut_contacts WHERE ws=? ORDER BY name', ws);
@@ -1628,10 +1667,24 @@ function parasutBrandCandidates(ws) {
     };
   }).filter(Boolean).sort((x, y) => (y.invoices - x.invoices) || String(x.name).localeCompare(String(y.name), 'tr'));
 }
+// Aktarılmış (markaya bağlı) cariler ve aynı şirketin diğer carileri yeniden aday olarak gösterilmez; yalnızca panelde karşılığı olmayan yeni cariler listelenir.
 R('GET', '/api/parasut/brand-import', ({ u, ws }) => {
   need(u, 'brand.w'); need(u, 'finance.r');
   const conn = one('SELECT company_name, last_sync_at FROM parasut_connections WHERE ws=?', ws);
-  return { connection: conn || null, candidates: parasutBrandCandidates(ws), brands: all('SELECT id, name FROM brands WHERE ws=? ORDER BY name', ws) };
+  const auto = parasutAutoLink(ws);
+  if (auto) audit(u, ws, 'paraşüt carisi otomatik bağla', 'marka', null, { count: auto });
+  return { connection: conn || null, linked: parasutLinkedBrands(ws), auto_linked: auto, candidates: parasutBrandCandidates(ws).filter((c) => !c.linked_brand_id), brands: all('SELECT id, name FROM brands WHERE ws=? ORDER BY name', ws) };
+});
+// Sonraki aktarımlar: Paraşüt'ten eşitle, yalnızca paneldeki markaların carilerini ve yeni faturalarını güncelle (yeni marka açmaz, ad/logo değişmez)
+R('POST', '/api/parasut/brand-refresh', async ({ u, ws, body }) => {
+  need(u, 'brand.w'); need(u, 'finance.r');
+  const before = new Map(parasutLinkedBrands(ws).map((b) => [b.brand_id, b.invoices]));
+  const r = await parasutSync(u, ws, !!body?.full);
+  const linked = parasutLinkedBrands(ws);
+  const changed = linked.map((b) => ({ brand_id: b.brand_id, brand_name: b.brand_name, new_invoices: b.invoices - (before.get(b.brand_id) || 0) })).filter((x) => x.new_invoices > 0);
+  const fresh = parasutBrandCandidates(ws).filter((c) => !c.linked_brand_id).length;
+  audit(u, ws, 'paraşüt markaları güncelle', 'marka', null, { brands: linked.length, new_invoices: changed.reduce((a, x) => a + x.new_invoices, 0), auto_linked: r.auto_linked });
+  return { ok: true, synced_at: r.synced_at, brands: linked.length, changed, auto_linked: r.auto_linked, new_contacts: fresh, truncated: r.truncated };
 });
 R('POST', '/api/parasut/brand-import', ({ u, ws, body }) => {
   need(u, 'brand.w'); need(u, 'finance.r');

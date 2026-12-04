@@ -480,9 +480,18 @@ async function parasutBrandImport() {
   const opts = (c) => `<option value="new" ${c.suggestion.action === 'new' ? 'selected' : ''}>Yeni marka oluştur</option><option value="skip">Atla</option>
     <optgroup label="Mevcut markaya bağla">${d.brands.map((b) => `<option value="b${b.id}" ${c.suggestion.brand_id === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</optgroup>`;
   const nNew = cs.filter((c) => c.suggestion.action === 'new').length, nLink = cs.length - nNew;
-  shell('brands', `<div class="row"><h1 class="grow">Paraşüt carilerini markalara aktar</h1><a class="btn" href="#/brands">Markalara dön</a></div>
+  const lk = d.linked || [];
+  const linkedHtml = lk.length ? `<div class="card"><div class="row" style="margin:0"><h2 class="grow" style="margin:0">Paneldeki markalar (${lk.length})</h2><button class="btn p" id="pbrBtn" onclick="A.pbRefresh()">↻ Paraşüt’ten güncelle</button></div>
+    <p class="muted">Bu markaların Paraşüt carileri aktarıldı. “Paraşüt’ten güncelle” yalnızca bu markaların carilerini ve yeni faturalarını çeker; yeni marka açmaz, panelde verdiğiniz marka adı ve logo değişmez. Aynı VKN’li ya da aynı unvanlı yeni bir cari açılırsa o şirketin markasına kendiliğinden bağlanır.${d.connection?.last_sync_at ? ` Son eşitleme: ${new Date(d.connection.last_sync_at).toLocaleString('tr-TR')}.` : ''}</p>
+    <div id="pbrMsg"></div>
+    <div class="scroll"><table><tr><th>Marka</th><th>Paraşüt carisi (ticari unvan)</th><th class="n">Fatura</th><th>Son fatura</th></tr>
+    ${lk.map((b) => `<tr><td>${brandLogo({ name: b.brand_name, logo_url: b.logo_url }, 28)} <a href="#/brand/${b.brand_id}"><b>${esc(b.brand_name)}</b></a></td><td class="muted">${b.contacts.map(esc).join('<br>')}</td><td class="n">${b.invoices}</td><td class="nw">${esc(b.last || '—')}</td></tr>`).join('')}</table></div></div>` : '';
+  const newPart = (inner) => lk.length ? `<details class="card" ${cs.length && !lk.length ? 'open' : ''}><summary><b>Panelde olmayan yeni cariler (${cs.length})</b> <span class="muted">— yalnızca yeni bir müşteriyi markaya dönüştürmek isterseniz açın</span></summary>${inner}</details>` : inner;
+  shell('brands', `<div class="row"><h1 class="grow">${lk.length ? 'Paraşüt markaları' : 'Paraşüt carilerini markalara aktar'}</h1><a class="btn" href="#/brands">Markalara dön</a></div>
   ${!d.connection ? '<div class="warn">Paraşüt bağlı değil. Ayarlar › Entegrasyonlar’dan bağlayıp Finans › “Tüm geçmişi çek” ile carileri çekin.</div>' : ''}
-  <p class="muted">${cs.length} müşteri carisi bulundu (${nNew} yeni marka, ${nLink} mevcut markayla eşleşti). Ticari unvan ile marka adı çoğu zaman farklıdır: öneri önce fatura açıklamasından, yoksa unvandan gelir. Açıklamaya tıklarsanız marka adı kutusuna yazılır; kısaltıp düzeltin.
+  ${d.auto_linked ? `<div class="ok">${d.auto_linked} cari, aynı VKN ya da unvanla paneldeki markasına bağlandı.</div>` : ''}
+  ${linkedHtml}
+  ${newPart(`<p class="muted">${cs.length} müşteri carisi bulundu (${nNew} yeni marka, ${nLink} mevcut markayla eşleşti). Ticari unvan ile marka adı çoğu zaman farklıdır: öneri önce fatura açıklamasından, yoksa unvandan gelir. Açıklamaya tıklarsanız marka adı kutusuna yazılır; kısaltıp düzeltin.
   Aynı markaya ait birden fazla cari (ör. iki ayrı şirket) aynı adı yazdığınızda tek markada birleşir. Bir şirketin birden fazla markası varsa faturaları sonra marka sayfasından tek tek başka markaya taşıyabilirsiniz.
   Carinin kampanyaya eşleşmemiş tüm faturaları markaya bağlanır ve marka sayfasında fatura geçmişi olarak görünür. Bu işlem finans kaydı (gelir) açmaz, kampanya brüt kârını değiştirmez. Sonradan Paraşüt’ten gelen yeni faturalar da aynı markaya otomatik bağlanır.
   ${d.connection?.last_sync_at ? `Son eşitleme: ${new Date(d.connection.last_sync_at).toLocaleString('tr-TR')}.` : ''}</p>
@@ -495,7 +504,7 @@ async function parasutBrandImport() {
       <input name="nm" value="${esc(c.suggestion.name || '')}" placeholder="Marka adı" ${c.suggestion.action === 'new' ? '' : 'hidden'} style="margin-top:4px;width:100%"></td>
     <td class="n">${c.invoices}</td><td class="n">${moneyList(c.totals, 'net')}</td><td class="n">${moneyList(c.totals, 'gross')}</td><td class="n">${c.totals.some((t) => t.remaining > 0) ? moneyList(c.totals.filter((t) => t.remaining > 0), 'remaining') : '—'}</td>
     <td class="nw">${c.first ? esc(c.first) + (c.last && c.last !== c.first ? '<br>' + esc(c.last) : '') : '—'}</td></tr>`).join('')}
-  </table></div></form>` : '<p class="muted">Aktarılacak cari yok. Önce Finans › “Tüm geçmişi çek” ile Paraşüt’ten carileri çekin.</p>'}`);
+  </table></div></form>` : `<p class="muted">${lk.length ? 'Panelde olmayan yeni cari yok; Paraşüt’teki tüm müşteriler panelde bir markaya bağlı.' : 'Aktarılacak cari yok. Önce Finans › “Tüm geçmişi çek” ile Paraşüt’ten carileri çekin.'}</p>`}`)}`);
   const f = $('#pbi'); if (!f) return;
   f.onsubmit = async (e) => {
     e.preventDefault();
@@ -515,6 +524,16 @@ async function parasutBrandImport() {
     } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Seçilenleri aktar'; } }
   };
 }
+A.pbRefresh = async () => {
+  const b = $('#pbrBtn'); b.disabled = true; b.textContent = 'Paraşüt’ten çekiliyor…';
+  try {
+    const r = await api('/parasut/brand-refresh', { body: {} });
+    const n = r.changed.reduce((a, x) => a + x.new_invoices, 0);
+    toast(n ? `${n} yeni fatura: ${r.changed.map((x) => `${x.brand_name} (${x.new_invoices})`).join(', ')}` : `${r.brands} marka güncel, yeni fatura yok`, 8000);
+    if (r.new_contacts) toast(`Paraşüt’te panelde olmayan ${r.new_contacts} yeni cari var (aşağıda)`, 6000);
+    route();
+  } catch { b.disabled = false; b.textContent = '↻ Paraşüt’ten güncelle'; }
+};
 A.pbiUse = (btn) => {
   const tr = btn.closest('tr'), sel = tr.querySelector('[name=act]'), nm = tr.querySelector('[name=nm]');
   sel.value = 'new'; A.pbiRow(sel);
@@ -605,7 +624,7 @@ A.brandLogoUrl = async (id) => {
 };
 async function brand(id) {
   const [b, digests, bInteg] = await Promise.all([api('/brands/' + id), api(`/brands/${id}/digests`), api('/integrations')]); window._digest = digests[0];
-  shell('brands', `<div class="row"><div class="brandhead">${can('brand.w') ? `<label class="logobox lg" title="${b.logo_url ? 'Logoyu değiştir' : 'Logo yükle'}">${brandLogo(b, 72)}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onchange="A.brandLogo(${b.id},this)" hidden><span class="logoedit">${b.logo_url ? 'Değiştir' : 'Logo yükle'}</span></label>` : brandLogo(b, 72)}</div><h1 class="grow">${esc(b.name)} <span class="pill">${esc(b.sector)}</span>${can('brand.w') ? ` <button class="btn s" onclick="A.brandLogoUrl(${b.id})">Bağlantıdan logo</button>` : ''}${b.logo_url && can('brand.w') ? ` <button class="btn s" onclick="A.brandLogo(${b.id},null)">Logoyu kaldır</button>` : ''}</h1>${can('quote.w') ? `<a class="btn p" href="#/assistant/${b.id}">Mailden teklif hazırla</a>` : ''}</div>
+  shell('brands', `<div class="row"><div class="brandhead">${can('brand.w') ? `<label class="logobox lg" title="${b.logo_url ? 'Logoyu değiştir' : 'Logo yükle'}">${brandLogo(b, 72)}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onchange="A.brandLogo(${b.id},this)" hidden><span class="logoedit">${b.logo_url ? 'Değiştir' : 'Logo yükle'}</span></label>` : brandLogo(b, 72)}</div><h1 class="grow">${esc(b.name)} <span class="pill">${esc(b.sector)}</span>${can('brand.w') ? ` <button class="btn s" onclick="A.brandLogoUrl(${b.id})">Bağlantıdan logo</button>` : ''}${b.logo_url && can('brand.w') ? ` <button class="btn s" onclick="A.brandLogo(${b.id},null)">Logoyu kaldır</button>` : ''}</h1>${can('brand.w') ? `<button class="btn" onclick="A.brandEdit(${b.id})">✎ Markayı düzenle</button>` : ''}${can('quote.w') ? `<a class="btn p" href="#/assistant/${b.id}">Mailden teklif hazırla</a>` : ''}</div><div id="bedit"></div>
   <div class="cards"><div class="card"><h3>İletişim</h3>${b.contacts.map((c) => `<div>${esc(c.name)} ${esc(c.title || '')}<br><a href="mailto:${esc(c.email)}">${esc(c.email)}</a> · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>`).join('') || '<div class="muted">Kişi yok</div>'}</div>
   <div class="card"><h3>Satış</h3>Tahmini bütçe: <b>${money(b.est_budget, b.currency)}</b><br>Sonraki adım: ${esc(b.next_step)}<br>Takip: ${esc(b.follow_up || '-')}</div>
   <div class="card"><h3>Fırsatlar</h3>${b.opportunities.map((o) => `<div>${esc(o.title)} <span class="pill">${esc(o.stage)}</span></div>`).join('')}${can('brand.w') ? `<button class="btn s" onclick="A.opp(${b.id})">+ Fırsat</button>` : ''}</div></div>
@@ -630,6 +649,32 @@ function brandBillingHtml(b) {
   </table></div></details>`;
 }
 A.invBrand = async (ext, bid) => { await api('/parasut/invoices/' + encodeURIComponent(ext) + '/brand', { method: 'PUT', body: { brand_id: +bid } }); toast('Fatura diğer markaya taşındı'); route(); };
+// Marka profilini düzenle: ad, sektör, logo, satış ve fatura bilgileri (Paraşüt'ten gelen markalar dahil; sonraki Paraşüt güncellemesi bunları ezmez)
+A.brandEdit = async (id) => {
+  const host = $('#bedit'); if (!host) return;
+  if (host.innerHTML) { host.innerHTML = ''; return; }
+  const b = await api('/brands/' + id);
+  const fin = can('finance.r') || can('finance.w');
+  host.innerHTML = `<form class="card form" id="bef">
+    <div class="row" style="grid-column:1/-1;margin:0;align-items:center;gap:12px"><span id="beLogo">${brandLogo(b, 56)}</span>
+      <label class="btn s" style="cursor:pointer">Logo yükle<input type="file" id="beFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden></label>
+      <button type="button" class="btn s" id="beUrl">Bağlantıdan logo</button>${b.logo_url ? '<button type="button" class="btn s" id="beDel">Logoyu kaldır</button>' : ''}<input type="hidden" name="logo_url" value="${esc(b.logo_url || '')}"><span class="muted" id="beMsg"></span></div>
+    <label>Marka adı<input name="name" value="${esc(b.name || '')}" required maxlength="120"></label>
+    <label>Sektör<input name="sector" value="${esc(b.sector || '')}" placeholder="ör. Kafe, Restoran"></label>
+    <label>Para birimi<select name="currency">${['TRY', 'USD', 'EUR', 'GBP'].map((c) => `<option ${b.currency === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+    <label>Tahmini bütçe<input name="est_budget" type="number" step="any" value="${b.est_budget ?? ''}"></label>
+    <label>Sonraki adım<input name="next_step" value="${esc(b.next_step || '')}"></label>
+    <label>Takip tarihi<input name="follow_up" type="date" value="${esc(b.follow_up || '')}"></label>
+    ${fin ? `<label>Ticari unvan<input name="legal_name" value="${esc(b.legal_name || '')}"></label><label>VKN / TCKN<input name="tax_number" value="${esc(b.tax_number || '')}" inputmode="numeric"></label><label>Vergi dairesi<input name="tax_office" value="${esc(b.tax_office || '')}"></label><label style="grid-column:1/-1">Fatura adresi<input name="billing_address" value="${esc(b.billing_address || '')}"></label>` : ''}
+    <div class="row" style="grid-column:1/-1;margin:0"><button class="btn p">Kaydet</button><button type="button" class="btn" onclick="$('#bedit').innerHTML=''">Vazgeç</button></div></form>`;
+  const f = $('#bef'), lg = f.querySelector('[name=logo_url]');
+  const show = (u) => { lg.value = u; $('#beLogo').innerHTML = brandLogo({ name: f.querySelector('[name=name]').value, logo_url: u }, 56); };
+  $('#beFile').onchange = async (e) => { const x = e.target.files[0]; if (!x || !checkLogoFile(x)) return; $('#beMsg').textContent = 'Yükleniyor…'; show(await uploadImageFile(x)); $('#beMsg').textContent = 'Kaydet’e basın'; };
+  $('#beUrl').onclick = async () => { const v = prompt('Logo görselinin ya da markanın web sitesinin bağlantısını yapıştırın'); if (!v || !v.trim()) return; $('#beMsg').textContent = 'İndiriliyor…'; try { show(await fetchImageUrl(v.trim())); $('#beMsg').textContent = 'Kaydet’e basın'; } catch { $('#beMsg').textContent = ''; } };
+  if ($('#beDel')) $('#beDel').onclick = () => { show(''); $('#beMsg').textContent = 'Logo kaldırılacak — Kaydet’e basın'; };
+  f.onsubmit = async (e) => { e.preventDefault(); const body = formData(f); if (!String(body.name || '').trim()) return toast('Marka adı boş olamaz'); await api('/brands/' + id, { method: 'PUT', body }); toast('Marka güncellendi'); route(); };
+  f.querySelector('[name=name]').focus();
+};
 A.brandBillEdit = async (id) => {
   const b = await api('/brands/' + id);
   const host = $('#bbedit'); if (!host) return;

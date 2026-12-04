@@ -446,3 +446,4 @@ img.avprev{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px 
 .av0{display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;color:#db0175}
 .igref{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
 .igref .grow{flex:1;min-width:200px}
+.ok{background:#ecfdf3;border:1px solid #b7ebc9;border-left:3px solid #12b76a;padding:10px 14px;border-radius:10px;margin:10px 0;color:#05603a}
