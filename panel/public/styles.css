@@ -440,3 +440,7 @@ input.bsel,input.bsall{width:18px;height:18px;accent-color:var(--p);cursor:point
 img.avprev{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px solid var(--line)}
 .lpurl input{min-width:0}
 @media (max-width:900px){input.bsel,input.bsall{width:22px;height:22px}.bsbar{top:60px}}
+
+/* Liste avatarı */
+.av{float:left;width:34px;height:34px;border-radius:50%;object-fit:cover;margin:0 10px 0 0;border:1px solid var(--line);background:#fde8f3}
+.av0{display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;color:#db0175}
