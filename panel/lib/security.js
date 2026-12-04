@@ -44,7 +44,7 @@ export async function safeFetchImage(raw, { maxBytes = 25 * 1024 * 1024, timeout
 }
 
 // Bir web sayfasının temsil görselini bul (og:image, twitter:image, apple-touch-icon, ikon). Yalnızca herkese açık https, yönlendirmeler denetlenir.
-export async function findPageImage(raw, { timeoutMs = 12_000, maxBytes = 2 * 1024 * 1024 } = {}) {
+export async function findPageImage(raw, { timeoutMs = 12_000, maxBytes = 2 * 1024 * 1024, metaOnly = false } = {}) {
   let url = raw;
   for (let hop = 0; hop < 4; hop++) {
     const u = await assertPublicHttps(url);
@@ -61,7 +61,7 @@ export async function findPageImage(raw, { timeoutMs = 12_000, maxBytes = 2 * 10
       const c = attr(m[0], 'content');
       if (c && ['og:image', 'og:image:secure_url', 'og:image:url', 'twitter:image', 'twitter:image:src', 'image'].includes(key)) cands.push({ u: c, w: key.startsWith('og') ? 3 : 2 });
     }
-    for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
+    if (!metaOnly) for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
       const rel = (attr(m[0], 'rel') || '').toLowerCase(), href = attr(m[0], 'href'); if (!href) continue;
       if (/apple-touch-icon/.test(rel)) cands.push({ u: href, w: 1.5 });
       else if (/\bicon\b/.test(rel) && !/\.ico(\?|$)/i.test(href)) cands.push({ u: href, w: 1 + (+(/(\d+)x\d+/.exec(attr(m[0], 'sizes') || '')?.[1] || 0) / 1000) });

@@ -3255,10 +3255,24 @@ async function localizeImage(raw) {
   if (!s0 || /^\/uploads\/[\w.-]+$/.test(s0)) return s0 || null;
   const url = /^https?:\/\//i.test(s0) ? s0.replace(/^http:/i, 'https:') : 'https://' + s0.replace(/^\/+/, '');
   let img;
-  try { img = await safeFetchImage(url, { maxBytes: 10e6, timeoutMs: 12_000 }); }
-  catch (e) {
-    if (!/Görsel değil/.test(e.message)) throw e;
-    img = await safeFetchImage(await findPageImage(url), { maxBytes: 10e6, timeoutMs: 12_000 });
+  // Instagram profil sayfası giriş ekranı döndürür (ikonu profil fotoğrafı sanmayalım): Meta bağlantısı varsa Business Discovery'den alınır
+  const ig = /^https:\/\/(www\.)?instagram\.com\/([\w.]+)\/?(\?.*)?$/i.exec(url);
+  if (ig && !['p', 'reel', 'reels', 'stories', 'explore'].includes(ig[2].toLowerCase())) {
+    const tok = process.env.META_ACCESS_TOKEN, igu = process.env.META_IG_USER_ID;
+    if (!tok || !igu) throw new Error('Instagram profil fotoğrafını giriş yapmadan vermiyor. Meta bağlantısı kurulunca otomatik alınır; şimdilik fotoğrafın kendi bağlantısını yapıştırın ya da dosyayı yükleyin');
+    const base = (process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, ''), ver = process.env.META_API_VERSION || 'v26.0';
+    const r = await fetch(`${base}/${ver}/${igu}?fields=${encodeURIComponent(`business_discovery.username(${ig[2]}){profile_picture_url}`)}&access_token=${encodeURIComponent(tok)}`, { signal: AbortSignal.timeout(12_000) });
+    const j = await r.json().catch(() => ({}));
+    const pic = j?.business_discovery?.profile_picture_url;
+    if (!pic) throw new Error('Instagram bu hesabın fotoğrafını vermedi (kişisel hesap olabilir); fotoğrafı yükleyin');
+    img = await safeFetchImage(pic, { maxBytes: 10e6, timeoutMs: 12_000 });
+  } else {
+    try { img = await safeFetchImage(url, { maxBytes: 10e6, timeoutMs: 12_000 }); }
+    catch (e) {
+      if (!/Görsel değil/.test(e.message)) throw e;
+      const social = /(^|\.)(tiktok|youtube|facebook|x|twitter|instagram)\.com$/i.test(new URL(url).hostname);
+      img = await safeFetchImage(await findPageImage(url, { metaOnly: social }), { maxBytes: 10e6, timeoutMs: 12_000 });
+    }
   }
   const ext = IMG_EXT[img.type];
   if (!ext) throw new Error('Desteklenmeyen görsel türü (PNG, JPG, WEBP, SVG)');

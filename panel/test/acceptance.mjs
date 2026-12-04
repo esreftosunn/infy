@@ -1247,6 +1247,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const blg = await put6b('/brands/' + b1, { logo_url: 'https://127.0.0.1/logo.png' }); assert.equal(blg.s, 200); assert.match(blg.d.warning, /indirilemedi/); assert.equal(blg.d.logo_url, 'https://127.0.0.1/logo.png');
     const bmf = await c6('/media/fetch', { url: 'https://localhost/x.png' }); assert.equal(bmf.s, 422); assert.match(bmf.d.error, /görsel alınamadı/);
     assert.equal((await put6b('/brands/' + b1, { logo_url: '' })).s, 200);
+    const igf = await c6('/media/fetch', { url: 'https://www.instagram.com/hilalbgc/' }); assert.equal(igf.s, 422); assert.match(igf.d.error, /giriş yapmadan/, 'Instagram giriş ekranının ikonu profil fotoğrafı sanılmamalı');
     // Aynı şirketin başka markası: tek faturayı taşı; yeniden aktarma ve eşitleme bunu ezmez; kampanyalı fatura taşınmaz
     const put6 = async (path, body) => { const r = await fetch('http://localhost:3992/api' + path, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie: ck }, body: JSON.stringify(body) }); return { s: r.status, d: await r.json().catch(() => ({})) }; };
     assert.equal((await put6('/parasut/invoices/d4/brand', { brand_id: b1 })).s, 200);
