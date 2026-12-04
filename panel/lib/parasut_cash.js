@@ -24,17 +24,40 @@ export function registerParasutCash(ctx) {
   const { R, all, one, run, now, today, r2, num, need, can, audit, HttpErr, getParasutAccessToken, parasutCfg, parasutFetchAll } = ctx;
   const GAP = Number(process.env.PARASUT_GAP_MS ?? 1100);
 
-  // Hareketin hesaba göre yönü: hesap borçlandıysa (debit) para girmiştir, alacaklandıysa (credit) çıkmıştır.
-  function txAmount(t, accId) {
+  // Hareketin hesaba göre yönü. Paraşüt: debit_amount = hesaba giriş, credit_amount = hesaptan çıkış (canlı veride bakiyeyle doğrulandı).
+  // İki taraflı hareketlerde (virman, cari tahsilat/ödeme) ikisi de dolu gelir: önce include edilen debit_account/credit_account kimliği,
+  // yoksa virmanda auto_description "Kaynak > Hedef", cari hareketinde contact_credit = tahsilat (giriş), contact_debit = ödeme (çıkış).
+  function txAmount(t, accId, accName) {
     const a = t.attributes || {}; const rel = t.relationships || {};
     const debId = rel.debit_account?.data?.id, credId = rel.credit_account?.data?.id;
-    const deb = num(a.debit_amount), cred = num(a.credit_amount);
-    if (debId && String(debId) === String(accId)) return { amount: Math.abs(deb ?? cred ?? num(a.amount) ?? 0), currency: a.debit_currency || a.currency };
-    if (credId && String(credId) === String(accId)) return { amount: -Math.abs(cred ?? deb ?? num(a.amount) ?? 0), currency: a.credit_currency || a.currency };
-    const tt = String(a.transaction_type || '');
-    const v = Math.abs(deb || cred || num(a.amount) || num(a.amount_in_trl) || 0);
-    const out = /payment|credit|fee|tax|salary/.test(tt) && !/debit|collection/.test(tt);
-    return { amount: out ? -v : v, currency: a.debit_currency || a.credit_currency || a.currency };
+    const deb = num(a.debit_amount) || 0, cred = num(a.credit_amount) || 0;
+    const dc = a.debit_currency, cc = a.credit_currency;
+    if (debId && String(debId) === String(accId)) return { amount: Math.abs(deb || cred), currency: dc || cc };
+    if (credId && String(credId) === String(accId)) return { amount: -Math.abs(cred || deb), currency: cc || dc };
+    if (deb && !cred) return { amount: Math.abs(deb), currency: dc || cc };
+    if (cred && !deb) return { amount: -Math.abs(cred), currency: cc || dc };
+    const v = Math.abs(deb || cred || num(a.amount_in_trl) || 0); const tt = String(a.transaction_type || '');
+    if (tt === 'money_transfer') { const [l, r] = String(a.auto_description || a.description || '').split(' > ').map((x) => (x || '').trim()); if (r && r === accName) return { amount: v, currency: dc || cc }; if (l && l === accName) return { amount: -v, currency: cc || dc }; }
+    if (/^contact_debit|payment|fee|tax|salary/.test(tt)) return { amount: -v, currency: cc || dc };
+    return { amount: v, currency: dc || cc };
+  }
+  // Hareket sayfaları: hızlı eşitlemede ilk sayfa + son 2 sayfa (sıralama yönünden bağımsız en yeni kayıtlar), tam eşitlemede hepsi.
+  async function fetchTx(base, accId, headers, full) {
+    const pageOf = async (url, n) => {
+      for (let tries = 0; ; tries++) {
+        const r = await fetch(`${url}${url.includes('?') ? '&' : '?'}page[size]=25&page[number]=${n}`, { headers });
+        if (r.status === 429 && tries < 4) { await new Promise((ok) => setTimeout(ok, (Number(r.headers.get('retry-after')) || 10) * 1000)); continue; }
+        const d = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(`Paraşüt hareketleri alınamadı (${r.status})${d?.errors?.[0]?.title ? ' — ' + d.errors[0].title : ''}`); e.status = r.status; throw e; }
+        return d;
+      }
+    };
+    let url = `${base}/accounts/${encodeURIComponent(accId)}/transactions?include=debit_account,credit_account`, first;
+    try { first = await pageOf(url, 1); } catch (e) { if (e.status !== 400) throw e; url = `${base}/accounts/${encodeURIComponent(accId)}/transactions`; first = await pageOf(url, 1); }
+    const total = Math.min(Number(first.meta?.total_pages) || 1, 200);
+    const pages = full ? Array.from({ length: total - 1 }, (_, i) => i + 2) : [...new Set([total - 1, total].filter((n) => n > 1))];
+    const data = [...(first.data || [])];
+    for (const n of pages) { if (GAP) await new Promise((ok) => setTimeout(ok, GAP)); const d = await pageOf(url, n); data.push(...(d.data || [])); }
+    return data;
   }
 
   async function cashSync(u, ws, full) {
@@ -51,14 +74,13 @@ export function registerParasutCash(ctx) {
     }
     for (const acc of ad.data.filter((x) => !x.attributes?.archived)) {
       if (GAP) await new Promise((ok) => setTimeout(ok, GAP));
-      let td;
-      try { td = await parasutFetchAll(`${base}/accounts/${encodeURIComponent(acc.id)}/transactions?sort=-date`, headers, full ? 200 : 2); }
-      catch { try { td = await parasutFetchAll(`${base}/accounts/${encodeURIComponent(acc.id)}/transactions`, headers, full ? 200 : 20); } catch (e) { errors.push(`${acc.attributes?.name || acc.id}: ${e.message}`); continue; } }
-      for (const t of td.data) {
-        const a = t.attributes || {}; const { amount, currency } = txAmount(t, acc.id); txSeen++;
+      let txs;
+      try { txs = await fetchTx(base, acc.id, headers, full); } catch (e) { errors.push(`${acc.attributes?.name || acc.id}: ${e.message}`); continue; }
+      for (const t of txs) {
+        const a = t.attributes || {}; const { amount, currency } = txAmount(t, acc.id, acc.attributes?.name); txSeen++;
         run(`INSERT INTO parasut_transactions(ws,external_id,account_ext_id,date,amount,currency,description,tx_type,raw,synced_at) VALUES(?,?,?,?,?,?,?,?,?,?)
              ON CONFLICT(ws,external_id,account_ext_id) DO UPDATE SET date=excluded.date, amount=excluded.amount, currency=excluded.currency, description=excluded.description, tx_type=excluded.tx_type, raw=excluded.raw, synced_at=excluded.synced_at`,
-          ws, String(t.id), String(acc.id), String(a.date || a.created_at || '').slice(0, 10) || null, r2(amount), (currency || acc.attributes?.currency || 'TRL'), String(a.description || '').slice(0, 500), a.transaction_type || null, JSON.stringify({ attributes: a, relationships: t.relationships || {} }), ts);
+          ws, String(t.id), String(acc.id), String(a.date || a.created_at || '').slice(0, 10) || null, r2(amount), (currency || acc.attributes?.currency || 'TRL'), String(a.description || a.auto_description || '').slice(0, 500), a.transaction_type || null, JSON.stringify({ attributes: a, relationships: t.relationships || {} }), ts);
       }
     }
     run("UPDATE parasut_connections SET last_error=NULL WHERE ws=?", ws);
