@@ -162,6 +162,11 @@ export function registerParasutCash(ctx) {
     return { ok: true, label, ...extra };
   });
 
+  // Tanı: Paraşüt'ün ham hareket verisi (yön/tutar alanlarını doğrulamak için; gizli anahtar içermez)
+  R('GET', '/api/cash/transactions/:id/raw', ({ u, ws, p }) => {
+    need(u, 'integration.w'); const t = one('SELECT raw, account_ext_id FROM parasut_transactions WHERE id=? AND ws=?', +p.id, ws); if (!t) throw new HttpErr(404, 'Hareket bulunamadı');
+    return { account_ext_id: t.account_ext_id, ...JSON.parse(t.raw || '{}') };
+  });
   R('POST', '/api/cash/transactions/:id/ignore', ({ u, ws, p, body }) => {
     need(u, 'finance.w'); const t = one('SELECT * FROM parasut_transactions WHERE id=? AND ws=?', +p.id, ws); if (!t) throw new HttpErr(404, 'Hareket bulunamadı');
     if (t.match_status === 'eslesti') throw new HttpErr(409, 'Eşleşmiş hareket yok sayılamaz; önce eşleşmeyi kaldırın');
