@@ -106,7 +106,13 @@ export function registerLedger(ctx) {
     for (const i of all('SELECT i.id, i.name, a.handle FROM influencers i LEFT JOIN accounts a ON a.influencer_id=i.id WHERE i.ws=?', ws)) for (const k of [normKey(i.handle), normKey(i.name)]) if (k && k.length >= 4 && !m.has(k)) m.set(k, i.id);
     return m;
   }
-  const infOfItem = (idx, item) => { const head = normKey(String(item || '').split(/\s+-\s+|\s-\s|-\s/)[0]); return (head && idx.get(head)) || null; };
+  // Birebir yoksa tek bir hesabın baş kısmı olarak ara: "Jonturk" → jonturkfs (≥5 harf, tek aday)
+  const infOfItem = (idx, item) => {
+    const head = normKey(String(item || '').split(/\s+-\s+|\s-\s|-\s/)[0]); if (!head) return null;
+    if (idx.get(head)) return idx.get(head); if (head.length < 5) return null;
+    const ids = new Set(); for (const [k, id] of idx) if (k.startsWith(head) || (k.length >= 5 && head.startsWith(k))) ids.add(id);
+    return ids.size === 1 ? [...ids][0] : null;
+  };
   function resolveInfluencers(ws, rows) {
     const todo = rows.filter((r) => !r.influencer_id && r.side === 'gider' && (r.kind === 'İM' || /\s-\s/.test(r.item || ''))); if (!todo.length) return;
     const idx = infIndex(ws);
