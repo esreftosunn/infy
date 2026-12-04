@@ -1208,6 +1208,31 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal((await c6('/brands/' + b1)).d.billing.invoices.length, 30);
     assert.equal(new DatabaseSync(PD + '/infy.db').prepare("SELECT brand_id FROM parasut_invoices WHERE external_id='inv5'").get().brand_id, b1);
     const bad2 = await c6('/parasut/brand-import', { items: [{ external_id: 'yok', action: 'new', name: 'X' }] }); assert.equal(bad2.s, 404);
+    // Influencer listesi: Türkçe başlıklar, profil bağlantısı, 400K/oran/Barter, dosya içi tekrar, kara liste, tekrar aktarımda güncelleme
+    const icsv = 'ŞEHİR;UYRUK;CİNSİYET;ALAN;TAKİPÇİ SAYISI;KULLANICI ADI;ORTALAMA İZLENMESİ;ETKİLEŞİM ORANI;BÜTÇESİ;RESMİYET DURUMU;AJANSI;MAİL ADRESİ\n'
+      + 'İstanbul;Türk;Kadın;Lifestyle / Mekan;45000;https://www.instagram.com/Lezzet.Rota/?igshid=abc;400K;0,0199;3000;ARTI %20 KDV;YOK;a@b.test\n'
+      + 'Ankara;Türk;Erkek;Mekan;1200;@kahveci_ali/;1,5K;;Barter;-;VAR;\n'
+      + 'İstanbul;Türk;Kadın;Mekan;999;lezzet.rota;;;;;;\n'
+      + 'İzmir;Türk;Çift;Seyahat;20000;https://www.tiktok.com/@gezenler;;;;;;\n';
+    const ip = (await c6('/import/parse', { filename: 'liste.csv', data: Buffer.from(icsv).toString('base64') })).d;
+    assert.equal(ip.guess.handle, 5); assert.equal(ip.guess.avg_views, 6); assert.equal(ip.guess.er, 7); assert.equal(ip.guess.list_budget, 8); assert.equal(ip.guess.categories, 3);
+    const ipv = (await c6('/import/preview', { rows: ip.rows, map: ip.guess })).d;
+    assert.deepEqual(ipv.map((x) => x.action), ['yeni', 'yeni', 'mükerrer', 'yeni']);
+    assert.deepEqual(ipv.map((x) => x.url), ['https://www.instagram.com/lezzet.rota/', 'https://www.instagram.com/kahveci_ali/', 'https://www.instagram.com/lezzet.rota/', 'https://www.tiktok.com/@gezenler']);
+    const icm = (await c6('/import/commit', { rows: ip.rows, map: ip.guess, blacklist: [{ handle: 'kahveci_ali', reason: 'BOT' }, { handle: 'https://www.instagram.com/botcu/', reason: 'BOT' }] })).d;
+    assert.equal(icm.yeni, 3); assert.equal(icm.mükerrer, 1); assert.equal(icm.kara_liste, 2);
+    const pool = (await c6('/influencers')).d; const lz = pool.find((i) => i.accounts.some((a) => a.handle === 'lezzet.rota'));
+    assert.equal(lz.accounts[0].followers, 45000); assert.equal(lz.accounts[0].avg_views, 400000); assert.equal(lz.accounts[0].er, 1.99);
+    assert.equal(lz.gender, 'Kadın'); assert.equal(lz.categories, 'Lifestyle, Mekan'); assert.equal(lz.agency, 'yok'); assert.equal(lz.tax_status, 'ARTI %20 KDV'); assert.equal(lz.list_budget, 3000);
+    const ka = pool.find((i) => i.accounts.some((a) => a.handle === 'kahveci_ali')); assert.equal(ka.barter, 1); assert.equal(ka.accounts[0].avg_views, 1500); assert.equal(ka.blacklisted, 1); assert.equal(ka.agency, 'var');
+    assert.equal(pool.find((i) => i.accounts.some((a) => a.handle === 'botcu')).blacklisted, 1);
+    assert.equal(pool.find((i) => i.accounts.some((a) => a.platform === 'tiktok')).accounts[0].handle, 'gezenler');
+    assert.equal((await c6('/influencers?bl=gizle')).d.filter((i) => i.blacklisted).length, 0);
+    const icsv2 = icsv.replace(';45000;', ';52000;');
+    const ip2 = (await c6('/import/parse', { filename: 'liste.csv', data: Buffer.from(icsv2).toString('base64') })).d;
+    const ipv2 = (await c6('/import/preview', { rows: ip2.rows, map: ip2.guess })).d; assert.equal(ipv2[0].action, 'güncelle'); assert.equal(ipv2[1].action, 'mükerrer');
+    assert.equal((await c6('/import/commit', { rows: ip2.rows, map: ip2.guess })).d.güncelle, 1);
+    assert.equal((await c6('/influencers')).d.find((i) => i.id === lz.id).accounts[0].followers, 52000);
     // Aynı şirketin başka markası: tek faturayı taşı; yeniden aktarma ve eşitleme bunu ezmez; kampanyalı fatura taşınmaz
     const put6 = async (path, body) => { const r = await fetch('http://localhost:3992/api' + path, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie: ck }, body: JSON.stringify(body) }); return { s: r.status, d: await r.json().catch(() => ({})) }; };
     assert.equal((await put6('/parasut/invoices/d4/brand', { brand_id: b1 })).s, 200);
@@ -1217,7 +1242,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal((await c6('/brands/' + b1)).d.billing.invoices.length, 31, 'elle taşınan fatura korunmalı');
     assert.equal((await put6('/parasut/invoices/new1/brand', { brand_id: b1 })).s, 409);
   } finally { ps.kill(); pmock.close(); }
-  ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma');
+  ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma; influencer listesi (bağlantılı kullanıcı adı, 400K/oran/Barter, kara liste, tekrar aktarımda güncelleme)');
 }
 // 25. Web sitesi başvuruları → panel: CORS, bot tuzağı, bildirim, markaya/havuza ekleme, eski site kayıtlarını aktarma
 {

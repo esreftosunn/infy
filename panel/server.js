@@ -55,6 +55,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!icols.has('photo_url')) db.exec('ALTER TABLE influencers ADD COLUMN photo_url TEXT');
   if (!icols.has('demographics')) db.exec('ALTER TABLE influencers ADD COLUMN demographics TEXT');
   if (!cols('accounts').has('avg_views')) db.exec('ALTER TABLE accounts ADD COLUMN avg_views INTEGER');
+  { const ic = cols('influencers'); for (const [c, t] of [['gender', 'TEXT'], ['nationality', 'TEXT'], ['agency', 'TEXT'], ['tax_status', 'TEXT'], ['list_budget', 'REAL'], ['barter', 'INTEGER DEFAULT 0'], ['blacklisted', 'INTEGER DEFAULT 0'], ['blacklist_reason', 'TEXT']]) if (!ic.has(c)) db.exec(`ALTER TABLE influencers ADD COLUMN ${c} ${t}`); }
   if (!cols('deliverables').has('delivered_at')) db.exec('ALTER TABLE deliverables ADD COLUMN delivered_at TEXT');
   if (!cols('proposals').has('quote_id')) db.exec('ALTER TABLE proposals ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE SET NULL');
   if (!cols('canva_designs').has('quote_id')) db.exec('ALTER TABLE canva_designs ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE CASCADE');
@@ -269,10 +270,39 @@ function unzip(buf) {
   return files;
 }
 const xmlText = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
-function parseXlsx(buf) {
+// Tüm sayfalar: [{ name, rows }]; bağlantılı hücrelerin hedefleri "<başlık> (bağlantı)" adlı ek sütuna yazılır
+function parseXlsxSheets(buf) {
   const f = unzip(buf);
+  const wb = f['xl/workbook.xml']?.toString('utf8') || '';
+  const wbRels = f['xl/_rels/workbook.xml.rels']?.toString('utf8') || '';
+  const relT = (xml) => Object.fromEntries([...xml.matchAll(/<Relationship\b([^>]*)\/?>/g)].map((m) => [/Id="([^"]+)"/.exec(m[1])?.[1], xmlText(/Target="([^"]*)"/.exec(m[1])?.[1] || '')]));
+  const wr = relT(wbRels);
+  const sheets = [...wb.matchAll(/<sheet\b([^>]*)\/?>/g)].map((m) => ({ name: xmlText(/name="([^"]*)"/.exec(m[1])?.[1] || ''), target: wr[/r:id="([^"]+)"/.exec(m[1])?.[1]] }))
+    .map((x) => ({ ...x, file: x.target ? 'xl/' + x.target.replace(/^\/?xl\//, '').replace(/^\//, '') : null })).filter((x) => x.file && f[x.file]);
+  if (!sheets.length) return [{ name: 'Sayfa1', rows: parseXlsx(buf) }];
+  return sheets.map((sh) => {
+    const rows = parseXlsx(buf, sh.file, f);
+    const xml = f[sh.file].toString('utf8');
+    const relFile = sh.file.replace(/worksheets\/(sheet[^/]+)$/, 'worksheets/_rels/$1.rels');
+    const sr = f[relFile] ? relT(f[relFile].toString('utf8')) : {};
+    const links = {};
+    for (const m of xml.matchAll(/<hyperlink\b([^>]*)\/?>/g)) {
+      const ref = /ref="([A-Z]+)(\d+)/.exec(m[1]); const id = /r:id="([^"]+)"/.exec(m[1])?.[1];
+      if (ref && id && sr[id]) (links[ref[1]] ||= {})[+ref[2]] = sr[id];
+    }
+    for (const [colL, byRow] of Object.entries(links)) {
+      const col = [...colL].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+      if (!rows[0]) continue;
+      const at = rows[0].length; rows[0][at] = `${String(rows[0][col] || 'Sütun ' + colL).trim()} (bağlantı)`;
+      for (let r = 1; r < rows.length; r++) rows[r][at] = byRow[r + 1] || '';
+    }
+    return { name: sh.name, rows: rows.map((r) => Array.from(r, (x) => x ?? '')) };
+  });
+}
+function parseXlsx(buf, sheetFile = null, files = null) {
+  const f = files || unzip(buf);
   const ss = f['xl/sharedStrings.xml'] ? [...f['xl/sharedStrings.xml'].toString('utf8').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => xmlText([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((x) => x[1]).join(''))) : [];
-  const sheetName = Object.keys(f).filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort()[0];
+  const sheetName = sheetFile || Object.keys(f).filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort()[0];
   const xml = f[sheetName].toString('utf8'); const rows = [];
   for (const rm of xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
     const row = [];
@@ -298,7 +328,33 @@ function parseCsv(text) {
   if (cur || row.length) { row.push(cur); rows.push(row); }
   return rows.filter((r) => r.some((c) => String(c).trim()));
 }
-const IMPORT_FIELDS = ['name', 'platform', 'handle', 'url', 'followers', 'city', 'language', 'categories', 'manager', 'contact_email', 'contact_phone', 'reels_buy', 'reels_sell', 'story_buy', 'story_sell', 'tiktok_buy', 'tiktok_sell', 'youtube_buy', 'youtube_sell', 'currency', 'metric_source'];
+const IMPORT_FIELDS = ['name', 'platform', 'handle', 'url', 'followers', 'avg_views', 'er', 'city', 'language', 'nationality', 'gender', 'categories', 'manager', 'agency', 'contact_email', 'contact_phone', 'list_budget', 'tax_status', 'reels_buy', 'reels_sell', 'story_buy', 'story_sell', 'tiktok_buy', 'tiktok_sell', 'youtube_buy', 'youtube_sell', 'currency', 'metric_source'];
+// "400K", "1,5M", "12.000", 45000 → sayı
+const numK = (v) => {
+  if (v === '' || v == null) return null;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  const m = /^\s*([\d.,]+)\s*([kKmM]|bin|milyon)?\s*$/i.exec(String(v).replace(/\+/g, ''));
+  if (!m) return num(v);
+  const mult = /^k|bin/i.test(m[2] || '') ? 1e3 : /^m/i.test(m[2] || '') ? 1e6 : 1;
+  const base = mult > 1 ? Number(m[1].replace(',', '.')) : num(m[1]);
+  return base == null || !Number.isFinite(base) ? null : Math.round(base * mult);
+};
+// Etkileşim oranı yüzde olarak saklanır: Excel'deki 0,0199 → 1,99
+const erPct = (v) => { const n = num(v); if (n == null) return null; return Math.round((n > 0 && n <= 1 ? n * 100 : n) * 100) / 100; };
+// Kullanıcı adı / profil bağlantısı → { platform, handle, url } (kanonik profil adresi)
+function normAccount(platform, handle, url) {
+  let p = trNorm(platform || ''), h = String(handle || '').trim(), u = String(url || '').trim();
+  const fromUrl = (x) => { try { const o = new URL(/^https?:/i.test(x) ? x : 'https://' + x); const host = o.hostname.replace(/^www\.|^m\./, ''); const seg = o.pathname.split('/').filter(Boolean); const plat = /tiktok/.test(host) ? 'tiktok' : /youtu/.test(host) ? 'youtube' : /instagram|instagr\.am/.test(host) ? 'instagram' : null; if (!plat) return null; let hh = plat === 'youtube' ? (seg[0] === 'c' || seg[0] === 'channel' || seg[0] === 'user' ? seg[1] : seg[0]) : seg[0]; return { plat, h: hh || '' }; } catch { return null; } };
+  if (/[/.]/.test(h) && /instagram|tiktok|youtu/i.test(h)) { const r = fromUrl(h); if (r) { if (!u) u = h; h = r.h; if (!p) p = r.plat; } }
+  const ru = u ? fromUrl(u) : null;
+  if (ru) { if (!p || p === 'instagram') p = ru.plat; if (!h) h = ru.h; }
+  h = h.replace(/^@+/, '').replace(/[/?#].*$/, '').replace(/\/+$/, '').trim();
+  if (!p) p = 'instagram';
+  if (p === 'instagram') h = h.toLowerCase();
+  const canon = !h ? '' : p === 'tiktok' ? `https://www.tiktok.com/@${h}` : p === 'youtube' ? `https://www.youtube.com/@${h}` : p === 'instagram' ? `https://www.instagram.com/${h}/` : (u && /^https?:\/\//i.test(u) ? u : '');
+  return { platform: p, handle: h, url: canon || u };
+}
+const yesNo = (v) => { const t = trNorm(v); return !t || t === '-' ? '' : /^(yok|hayir|no|0)$/.test(t) ? 'yok' : /^(var|evet|yes|1)$/.test(t) ? 'var' : String(v).trim(); };
 const num = (v) => {
   if (v === '' || v == null) return null;
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
@@ -309,19 +365,28 @@ const num = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 function guessMap(headers) {
-  const syn = { name: ['ad', 'isim', 'ad soyad', 'name'], platform: ['platform'], handle: ['kullanıcı adı', 'kullanici adi', 'handle', 'username', 'hesap'], url: ['link', 'profil', 'url'], followers: ['takipçi', 'takipci', 'followers'], city: ['şehir', 'sehir', 'city'], language: ['dil', 'language'], categories: ['kategori', 'kategoriler', 'category'], manager: ['menajer', 'manager'], contact_email: ['e-posta', 'eposta', 'mail', 'email'], contact_phone: ['telefon', 'phone'], reels_buy: ['reels alış', 'reels alis'], reels_sell: ['reels satış', 'reels satis'], story_buy: ['story alış', 'story alis'], story_sell: ['story satış', 'story satis'], tiktok_buy: ['tiktok alış', 'tiktok alis'], tiktok_sell: ['tiktok satış', 'tiktok satis'], currency: ['para birimi', 'currency'], metric_source: ['kaynak', 'source'] };
-  const m = {}; headers.forEach((h, i) => { const n = trNorm(h); for (const [f, ss] of Object.entries(syn)) if (!(f in m) && ss.some((s) => trNorm(s) === n)) m[f] = i; }); return m;
+  const syn = { name: ['ad', 'isim', 'ad soyad', 'name'], platform: ['platform'], handle: ['kullanıcı adı', 'kullanici adi', 'handle', 'username', 'hesap'], url: ['link', 'profil', 'url', 'profil linki', 'kullanıcı adı (bağlantı)', 'hesap (bağlantı)'], followers: ['takipçi', 'takipci', 'followers', 'takipçi sayısı'], avg_views: ['ortalama izlenmesi', 'ortalama izlenme', 'ort. izlenme', 'izlenme', 'avg views'], er: ['etkileşim oranı', 'etkilesim orani', 'etkileşim', 'er', 'engagement'], city: ['şehir', 'sehir', 'city'], language: ['dil', 'language'], nationality: ['uyruk', 'uyruğu'], gender: ['cinsiyet', 'gender'], categories: ['kategori', 'kategoriler', 'category', 'alan', 'alanı'], manager: ['menajer', 'manager'], agency: ['ajansı', 'ajans', 'agency'], contact_email: ['e-posta', 'eposta', 'mail', 'email', 'mail adresi', 'e-posta adresi'], list_budget: ['bütçesi', 'bütçe', 'ücret', 'ücreti', 'budget'], tax_status: ['resmiyet durumu', 'resmiyet', 'fatura durumu'], contact_phone: ['telefon', 'phone'], reels_buy: ['reels alış', 'reels alis'], reels_sell: ['reels satış', 'reels satis'], story_buy: ['story alış', 'story alis'], story_sell: ['story satış', 'story satis'], tiktok_buy: ['tiktok alış', 'tiktok alis'], tiktok_sell: ['tiktok satış', 'tiktok satis'], currency: ['para birimi', 'currency'], metric_source: ['kaynak', 'source'] };
+  const m = {}; headers.forEach((h, i) => { const n = trNorm(h); for (const [f, ss] of Object.entries(syn)) if (!(f in m) && ss.some((s) => trNorm(s) === n)) m[f] = i; });
+  if (!('url' in m)) { const i = headers.findIndex((h) => /\(bağlantı\)$/.test(String(h))); if (i >= 0) m.url = i; }
+  return m;
 }
 function mapRows(rows, map) {
-  return rows.map((r) => { const o = {}; for (const [f, i] of Object.entries(map)) if (i !== '' && i != null) o[f] = String(r[+i] ?? '').trim(); o.platform = trNorm(o.platform || 'instagram'); o.handle = (o.handle || '').replace(/^@/, ''); return o; }).filter((o) => o.name || o.handle);
+  return rows.map((r) => { const o = {}; for (const [f, i] of Object.entries(map)) if (i !== '' && i != null) o[f] = String(r[+i] ?? '').trim(); Object.assign(o, normAccount(o.platform, o.handle, o.url)); return o; }).filter((o) => o.name || o.handle);
 }
 function previewImport(ws, mapped) {
   const seenFile = new Map();
   return mapped.map((o, idx) => {
-    const acc = o.handle ? one('SELECT a.influencer_id id FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=? AND a.platform=? AND lower(a.handle)=lower(?)', ws, o.platform, o.handle) : null;
-    if (acc) return { ...o, action: 'mükerrer', target: acc.id, reason: 'Aynı platform hesabı zaten kayıtlı' };
-    const byName = all('SELECT id,name FROM influencers WHERE ws=?', ws).find((i) => trNorm(i.name) === trNorm(o.name));
+    const hk = o.handle ? o.platform + ':' + o.handle.toLowerCase() : null;
+    if (hk && seenFile.has('h:' + hk)) return { ...o, action: 'mükerrer', reason: 'Dosyada aynı hesap tekrar ediyor' };
+    if (hk) seenFile.set('h:' + hk, idx);
+    const acc = o.handle ? one('SELECT a.id acc_id, a.influencer_id id, a.followers, a.avg_views, a.er FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=? AND a.platform=? AND lower(a.handle)=lower(?)', ws, o.platform, o.handle) : null;
+    if (acc) {
+      const diff = [['followers', numK(o.followers)], ['avg_views', numK(o.avg_views)], ['er', erPct(o.er)]].filter(([k, v]) => v != null && v !== acc[k]).map(([k]) => ({ followers: 'takipçi', avg_views: 'izlenme', er: 'etkileşim' }[k]));
+      return diff.length ? { ...o, action: 'güncelle', target: acc.id, acc_id: acc.acc_id, reason: 'Kayıtlı hesap — ' + diff.join(', ') + ' güncellenecek' } : { ...o, action: 'mükerrer', target: acc.id, reason: 'Aynı platform hesabı zaten kayıtlı' };
+    }
+    const byName = o.name ? all('SELECT id,name FROM influencers WHERE ws=?', ws).find((i) => trNorm(i.name) === trNorm(o.name)) : null;
     if (byName) return { ...o, action: 'birleştir', target: byName.id, reason: 'Aynı isimli kart var — yeni platform hesabı karta eklenecek' };
+    if (!o.name) { seenFile.set('h:' + hk, idx); return { ...o, action: 'yeni' }; }
     const k = trNorm(o.name);
     if (seenFile.has(k)) return { ...o, action: 'birleştir', fileRef: seenFile.get(k), reason: 'Dosyada aynı kişinin başka hesabı — tek kartta tutulacak' };
     seenFile.set(k, idx); return { ...o, action: 'yeni' };
@@ -669,6 +734,7 @@ R('POST', '/api/opportunities', ({ u, ws, body }) => {
 
 // Influencerlar
 function infFull(u, i) {
+  if (!can(u, 'inf.cost')) { i = { ...i }; delete i.list_budget; delete i.barter; }
   return { ...i, accounts: all('SELECT * FROM accounts WHERE influencer_id=?', i.id), prices: stripCost(u, all('SELECT * FROM prices WHERE influencer_id=? ORDER BY created_at DESC', i.id)) };
 }
 R('GET', '/api/influencers', ({ u, ws, query }) => {
@@ -680,6 +746,9 @@ R('GET', '/api/influencers', ({ u, ws, query }) => {
   if (query.platform) rows = rows.filter((i) => i.accounts.some((a) => a.platform === query.platform));
   if (query.min) rows = rows.filter((i) => i.accounts.some((a) => (a.followers || 0) >= +query.min));
   if (query.max) rows = rows.filter((i) => i.accounts.some((a) => a.followers != null && a.followers <= +query.max));
+  if (query.gender) rows = rows.filter((i) => trNorm(i.gender) === trNorm(query.gender));
+  if (query.agency) rows = rows.filter((i) => (i.agency || '') === (query.agency === 'yok' ? 'yok' : i.agency && i.agency !== 'yok' ? i.agency : '__'));
+  if (query.bl === 'gizle') rows = rows.filter((i) => !i.blacklisted); else if (query.bl === 'sadece') rows = rows.filter((i) => i.blacklisted);
   return rows;
 });
 R('GET', '/api/influencers/:id', ({ u, ws, p }) => infFull(u, owned('influencers', p.id, ws)));
@@ -688,8 +757,8 @@ R('POST', '/api/influencers', ({ u, ws, body }) => {
   const demo = body.demographics ? (typeof body.demographics === 'string' ? body.demographics : JSON.stringify(body.demographics)) : null;
   const id = run('INSERT INTO influencers(ws,name,city,language,categories,manager,contact_email,contact_phone,portfolio,availability,notes,audience,photo_url,demographics,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     ws, body.name, body.city || '', body.language || 'Türkçe', body.categories || '', body.manager || '', body.contact_email || '', body.contact_phone || '', body.portfolio || '', body.availability || '', body.notes || '', body.audience || '', body.photo_url || null, demo, now()).lastInsertRowid;
-  if (body.handle) run('INSERT INTO accounts(influencer_id,platform,handle,url,followers,avg_views,er,metric_source,metric_updated) VALUES(?,?,?,?,?,?,?,?,?)',
-    id, body.platform || 'instagram', body.handle, body.url || '', num(body.followers), num(body.avg_views), num(body.er), body.followers ? body.metric_source || 'Manuel' : null, body.followers ? today() : null);
+  if (body.handle) { const a = normAccount(body.platform || 'instagram', body.handle, body.url); run('INSERT INTO accounts(influencer_id,platform,handle,url,followers,avg_views,er,metric_source,metric_updated) VALUES(?,?,?,?,?,?,?,?,?)',
+    id, a.platform, a.handle, a.url, numK(body.followers), numK(body.avg_views), num(body.er), body.followers ? body.metric_source || 'Manuel' : null, body.followers ? today() : null); }
   audit(u, ws, 'oluştur', 'influencer', id); return { id };
 });
 R('PUT', '/api/influencers/:id', ({ u, ws, p, body }) => {
@@ -698,21 +767,27 @@ R('PUT', '/api/influencers/:id', ({ u, ws, p, body }) => {
   const photo = body.photo_url !== undefined ? (body.photo_url || null) : cur.photo_url;
   run('UPDATE influencers SET name=?,city=?,language=?,categories=?,manager=?,contact_email=?,contact_phone=?,portfolio=?,availability=?,notes=?,audience=?,audience_source=?,audience_updated=?,photo_url=?,demographics=? WHERE id=?',
     body.name ?? cur.name, body.city ?? cur.city, body.language ?? cur.language, body.categories ?? cur.categories, body.manager ?? cur.manager, body.contact_email ?? cur.contact_email, body.contact_phone ?? cur.contact_phone, body.portfolio ?? cur.portfolio, body.availability ?? cur.availability, body.notes ?? cur.notes, body.audience ?? cur.audience, body.audience_source !== undefined ? (body.audience_source || null) : cur.audience_source, body.audience ? today() : cur.audience_updated, photo, demo, p.id);
+  { const g = (k, n = 200) => body[k] !== undefined ? String(body[k] ?? '').trim().slice(0, n) : cur[k];
+    run('UPDATE influencers SET gender=?, nationality=?, agency=?, tax_status=?, blacklisted=?, blacklist_reason=? WHERE id=?', g('gender', 30), g('nationality', 60), g('agency', 120), g('tax_status', 120),
+      body.blacklisted !== undefined ? (body.blacklisted && body.blacklisted !== '0' ? 1 : 0) : cur.blacklisted || 0, g('blacklist_reason', 300), cur.id);
+    if (can(u, 'inf.cost') && (body.list_budget !== undefined || body.barter !== undefined)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', body.list_budget !== undefined ? num(body.list_budget) : cur.list_budget, body.barter !== undefined ? (body.barter && body.barter !== '0' ? 1 : 0) : cur.barter || 0, cur.id); }
   audit(u, ws, 'güncelle', 'influencer', +p.id, { fields: Object.keys(body).filter((k) => k !== 'notes' && String(body[k] ?? '') !== String(cur[k] ?? '')) });
   return { ok: true };
 });
 R('POST', '/api/influencers/:id/accounts', ({ u, ws, p, body }) => {
   need(u, 'inf.w'); owned('influencers', p.id, ws);
+  const a = normAccount(body.platform, body.handle, body.url); if (!a.handle) throw new HttpErr(400, 'Kullanıcı adı ya da profil bağlantısı gerekli');
   run('INSERT INTO accounts(influencer_id,platform,handle,url,followers,avg_views,er,metric_source,metric_updated) VALUES(?,?,?,?,?,?,?,?,?)',
-    p.id, body.platform, body.handle, body.url || '', num(body.followers), num(body.avg_views), num(body.er), body.metric_source || null, body.followers != null && body.followers !== '' ? today() : null);
+    p.id, a.platform, a.handle, a.url, numK(body.followers), numK(body.avg_views), num(body.er), body.metric_source || null, body.followers != null && body.followers !== '' ? today() : null);
   return { ok: true };
 });
 R('PUT', '/api/accounts/:id', ({ u, ws, p, body }) => {
   need(u, 'inf.w');
   const a = one('SELECT a.* FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE a.id=? AND i.ws=?', p.id, ws);
   if (!a) throw new HttpErr(404, 'Hesap bulunamadı');
+  const na = normAccount(body.platform ?? a.platform, body.handle ?? a.handle, body.url ?? a.url);
   run('UPDATE accounts SET platform=?,handle=?,url=?,followers=?,avg_views=?,er=?,metric_source=?,metric_updated=? WHERE id=?',
-    body.platform ?? a.platform, body.handle ?? a.handle, body.url ?? a.url,
+    na.platform, na.handle, na.url,
     body.followers !== undefined ? num(body.followers) : a.followers,
     body.avg_views !== undefined ? num(body.avg_views) : a.avg_views,
     body.er !== undefined ? num(body.er) : a.er,
@@ -730,24 +805,60 @@ R('POST', '/api/influencers/:id/prices', ({ u, ws, p, body }) => {
 // İçe aktarma
 R('POST', '/api/import/parse', ({ u, body }) => {
   need(u, 'inf.w'); const buf = Buffer.from(body.data, 'base64');
-  const rows = /\.xlsx$/i.test(body.filename) ? parseXlsx(buf) : parseCsv(buf.toString('utf8').replace(/^\uFEFF/, ''));
+  let rows, blacklist = [];
+  if (/\.xlsx$/i.test(body.filename)) {
+    const sheets = parseXlsxSheets(buf);
+    const isBl = (n) => /kara ?liste|blacklist|engell/.test(trNorm(n));
+    const main = sheets.find((x) => !isBl(x.name) && x.rows.length > 1) || sheets[0];
+    rows = main.rows;
+    for (const sh of sheets.filter((x) => isBl(x.name) && x.rows.length > 1)) {
+      const h = sh.rows[0].map(trNorm);
+      const hi = h.findIndex((x) => /kullanici|hesap|handle|username/.test(x)), ri = h.findIndex((x) => /sebe|neden|aciklama|not/.test(x)), li = h.findIndex((x) => /\(baglanti\)$/.test(x));
+      for (const r of sh.rows.slice(1)) { const a = normAccount('', r[hi >= 0 ? hi : 0], li >= 0 ? r[li] : ''); if (a.handle) blacklist.push({ ...a, reason: String(r[ri] ?? '').trim() }); }
+    }
+  } else rows = parseCsv(buf.toString('utf8').replace(/^\uFEFF/, ''));
+  rows = rows.filter((r) => r.some((c) => String(c ?? '').trim()));
   if (!rows.length) throw new HttpErr(400, 'Dosya boş');
-  return { headers: rows[0], rows: rows.slice(1), guess: guessMap(rows[0]), fields: IMPORT_FIELDS };
+  return { headers: rows[0].map((h) => String(h ?? '').trim()), rows: rows.slice(1), guess: guessMap(rows[0]), fields: IMPORT_FIELDS, blacklist };
 });
 R('POST', '/api/import/preview', ({ u, ws, body }) => { need(u, 'inf.w'); return previewImport(ws, mapRows(body.rows, body.map)); });
 R('POST', '/api/import/commit', ({ u, ws, body }) => {
   need(u, 'inf.w'); const prev = previewImport(ws, mapRows(body.rows, body.map));
-  const created = {}; let n = { yeni: 0, birleştir: 0, mükerrer: 0 };
+  const created = {}; let n = { yeni: 0, birleştir: 0, güncelle: 0, mükerrer: 0, kara_liste: 0 };
+  const costOk = can(u, 'inf.cost');
+  const budget = (o) => { const t = trNorm(o.list_budget); return { barter: /barter|takas/.test(t) ? 1 : 0, amt: /barter|takas/.test(t) ? null : num(o.list_budget) }; };
+  const cats = (o) => String(o.categories || '').split(/\s*[/,;|]\s*/).filter(Boolean).join(', ');
   db.exec('BEGIN');
   try {
     prev.forEach((o, idx) => {
       n[o.action]++; if (o.action === 'mükerrer') return;
+      const fol = numK(o.followers), av = numK(o.avg_views), er = erPct(o.er), bd = budget(o), src = o.metric_source || 'Excel içe aktarım';
+      if (o.action === 'güncelle') {
+        run('UPDATE accounts SET followers=COALESCE(?,followers), avg_views=COALESCE(?,avg_views), er=COALESCE(?,er), url=COALESCE(NULLIF(url,\'\'),?), metric_source=?, metric_updated=? WHERE id=?', fol, av, er, o.url || '', src, today(), o.acc_id);
+        run(`UPDATE influencers SET city=COALESCE(NULLIF(city,''),?), categories=COALESCE(NULLIF(categories,''),?), gender=COALESCE(NULLIF(gender,''),?), nationality=COALESCE(NULLIF(nationality,''),?), agency=COALESCE(NULLIF(agency,''),?), tax_status=COALESCE(NULLIF(tax_status,''),?), contact_email=COALESCE(NULLIF(contact_email,''),?) WHERE id=?`,
+          o.city || '', cats(o), o.gender || '', o.nationality || '', yesNo(o.agency), o.tax_status && o.tax_status !== '-' ? o.tax_status : '', o.contact_email || '', o.target);
+        if (costOk && (bd.amt != null || bd.barter)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', bd.amt, bd.barter, o.target);
+        return;
+      }
       let id = o.target ?? created[o.fileRef];
-      if (o.action === 'yeni') { id = run('INSERT INTO influencers(ws,name,city,language,categories,manager,contact_email,contact_phone,created_at) VALUES(?,?,?,?,?,?,?,?,?)', ws, o.name || o.handle, o.city || '', o.language || 'Türkçe', o.categories || '', o.manager || '', o.contact_email || '', o.contact_phone || '', now()).lastInsertRowid; created[idx] = id; }
-      if (o.handle) run('INSERT INTO accounts(influencer_id,platform,handle,url,followers,metric_source,metric_updated) VALUES(?,?,?,?,?,?,?)', id, o.platform, o.handle, o.url || '', num(o.followers), num(o.followers) != null ? o.metric_source || 'Excel içe aktarım' : null, num(o.followers) != null ? today() : null);
+      if (o.action === 'yeni') {
+        id = run('INSERT INTO influencers(ws,name,city,language,categories,manager,contact_email,contact_phone,gender,nationality,agency,tax_status,list_budget,barter,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          ws, o.name || o.handle, o.city || '', o.language || 'Türkçe', cats(o), o.manager || '', o.contact_email || '', o.contact_phone || '', o.gender || '', String(o.nationality || '').trim(), yesNo(o.agency), o.tax_status && o.tax_status !== '-' ? o.tax_status : '', costOk ? bd.amt : null, costOk ? bd.barter : 0, now()).lastInsertRowid;
+        created[idx] = id;
+      }
+      if (o.handle) run('INSERT INTO accounts(influencer_id,platform,handle,url,followers,avg_views,er,metric_source,metric_updated) VALUES(?,?,?,?,?,?,?,?,?)', id, o.platform, o.handle, o.url || '', fol, av, er, fol != null || av != null ? src : null, fol != null || av != null ? today() : null);
       for (const t of ['reels', 'story', 'tiktok', 'youtube']) if (num(o[t + '_sell']) != null || num(o[t + '_buy']) != null)
         run('INSERT INTO prices(influencer_id,item_type,buy_price,sell_price,currency,valid_until,created_at) VALUES(?,?,?,?,?,?,?)', id, t, can(u, 'inf.cost') ? num(o[t + '_buy']) : null, num(o[t + '_sell']), o.currency || 'TRY', addDays(90), now());
     });
+    // Kara liste: kayıtlı hesabı işaretle, yoksa işaretli kart aç (ileride başvuru/aktarımda uyarı verir)
+    for (const b of (Array.isArray(body.blacklist) ? body.blacklist : []).slice(0, 2000)) {
+      const a = normAccount(b.platform, b.handle, b.url); if (!a.handle) continue;
+      const hit = one('SELECT a.influencer_id id FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=? AND a.platform=? AND lower(a.handle)=lower(?)', ws, a.platform, a.handle);
+      const reason = String(b.reason || 'Kara liste').slice(0, 300);
+      if (hit) run('UPDATE influencers SET blacklisted=1, blacklist_reason=? WHERE id=?', reason, hit.id);
+      else { const id = run('INSERT INTO influencers(ws,name,language,blacklisted,blacklist_reason,created_at) VALUES(?,?,?,?,?,?)', ws, a.handle, 'Türkçe', 1, reason, now()).lastInsertRowid; run('INSERT INTO accounts(influencer_id,platform,handle,url) VALUES(?,?,?,?)', id, a.platform, a.handle, a.url); }
+      n.kara_liste++;
+    }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   audit(u, ws, 'içe aktar', 'influencer', null, n); return n;
@@ -1731,6 +1842,10 @@ R('GET', '/api/applications', ({ u, ws, query }) => {
   const st = ['yeni', 'incelendi', 'eklendi', 'reddedildi'].includes(query.status) ? query.status : null;
   const rows = all(`SELECT a.*, us.name reviewer FROM applications a LEFT JOIN users us ON us.id=a.reviewed_by WHERE a.ws=? AND a.kind=? ${st ? 'AND a.status=?' : ''} ORDER BY a.created_at DESC, a.id DESC LIMIT 1000`, ...(st ? [ws, kind, st] : [ws, kind]));
   const counts = Object.fromEntries(all('SELECT status, COUNT(*) n FROM applications WHERE ws=? AND kind=? GROUP BY status', ws, kind).map((r) => [r.status, r.n]));
+  if (kind === 'influencer') { // kara listedeki ya da havuzda zaten olan hesapları işaretle
+    const known = new Map(all('SELECT a.platform, lower(a.handle) h, i.id, i.blacklisted, i.blacklist_reason FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=?', ws).map((r) => [r.platform + ':' + r.h, r]));
+    for (const r of rows) { const soc = parseSocial(r.social); const k = soc && known.get(soc.platform + ':' + String(soc.handle).toLowerCase()); if (k) { r.pool_id = k.id; if (k.blacklisted) r.blacklist_reason = k.blacklist_reason || 'Kara liste'; } }
+  }
   return { rows, counts };
 });
 R('GET', '/api/applications/counts', ({ u, ws }) => {
