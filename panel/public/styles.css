@@ -418,3 +418,13 @@ a.hl{color:var(--pd);text-decoration:none;font-weight:600}
 a.hl:hover,a.hl:focus-visible{text-decoration:underline}
 .pill:has(a.hl){gap:5px}
 .pill a.hl{color:var(--pd)}
+
+/* Havuz: takipçi hücresi (tıklayınca düzenlenir) */
+.fol{line-height:1.3}
+input.fedit{width:110px;border:1px solid transparent;background:transparent;text-align:right;font:inherit;font-variant-numeric:tabular-nums;padding:4px 6px;border-radius:8px;color:var(--ink);cursor:text}
+input.fedit:hover{border-color:var(--line-strong);background:#fff}
+input.fedit:focus{border-color:var(--p);background:#fff;outline:none;box-shadow:0 0 0 3px rgba(216,0,111,.12)}
+input.fedit.saved{background:#e2f3e7}
+a.iglink{color:var(--m);text-decoration:none;font-size:12px;padding:0 2px}
+a.iglink:hover,a.iglink:focus-visible{color:var(--p)}
+@media (max-width:900px){input.fedit{font-size:16px;width:120px}}

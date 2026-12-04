@@ -788,8 +788,8 @@ R('PUT', '/api/accounts/:id', ({ u, ws, p, body }) => {
   const na = normAccount(body.platform ?? a.platform, body.handle ?? a.handle, body.url ?? a.url);
   run('UPDATE accounts SET platform=?,handle=?,url=?,followers=?,avg_views=?,er=?,metric_source=?,metric_updated=? WHERE id=?',
     na.platform, na.handle, na.url,
-    body.followers !== undefined ? num(body.followers) : a.followers,
-    body.avg_views !== undefined ? num(body.avg_views) : a.avg_views,
+    body.followers !== undefined ? numK(body.followers) : a.followers,
+    body.avg_views !== undefined ? numK(body.avg_views) : a.avg_views,
     body.er !== undefined ? num(body.er) : a.er,
     body.metric_source !== undefined ? (body.metric_source || null) : a.metric_source,
     today(), a.id);
