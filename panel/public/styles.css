@@ -416,4 +416,5 @@ table.rnt input,table.rnt select{width:100%;box-sizing:border-box}
 /* Profil bağlantısı (kullanıcı adları) */
 a.hl{color:var(--pd);text-decoration:none;font-weight:600}
 a.hl:hover,a.hl:focus-visible{text-decoration:underline}
-.pill a.hl{color:inherit}
+.pill:has(a.hl){gap:5px}
+.pill a.hl{color:var(--pd)}
