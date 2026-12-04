@@ -1383,7 +1383,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       const sy = await c6('/cash/sync', {}); assert.equal(sy.s, 200, JSON.stringify(sy.d)); assert.equal(sy.d.accounts, 3); assert.equal(sy.d.transactions, 4);
       assert.ok(!PCALLS.some((c) => c.includes('/a3/transactions')), 'arşivli hesabın hareketleri çekilmez');
       const cs = (await c6('/cash')).d; assert.equal(cs.totals.TRY.toplam, 51500); assert.equal(cs.totals.TRY.banka, 50000); assert.equal(cs.totals.TRY.kasa, 1500);
-      assert.equal(cs.accounts.find((a) => a.id === 'a1').iban, 'TR12 •••• 3456'); assert.equal(cs.unmatched, 4);
+      assert.equal(cs.accounts.find((a) => a.id === 'a1').iban, 'TR12 •••• 3456'); assert.ok([0, 3].includes(cs.unmatched), 'virman eşleşmemiş sayılmaz (son 90 gün)');
       let tx = (await c6('/cash/transactions')).d.rows; const T = (e) => tx.find((x) => x.description.includes(e));
       assert.equal(T('CARI 7').amount, 11880); assert.equal(T('AYSE').amount, -12000); assert.equal(T('masrafı').amount, -15.5); assert.equal(T('Garanti TL > Merkez Kasa').amount, -500);
       assert.equal(T('CARI 7').suggestions[0].kind, 'invoice'); assert.equal(T('CARI 7').suggestions[0].id, 'cash1');

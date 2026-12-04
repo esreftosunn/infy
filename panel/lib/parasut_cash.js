@@ -5,7 +5,7 @@
 import { payBreakdown } from './payment_methods.js';
 import { normKey } from './influencer_files.js';
 
-const TX_TR = { collection: 'Tahsilat', payment: 'Ödeme', transfer: 'Virman', account_debit: 'Para girişi', account_credit: 'Para çıkışı', account_opening: 'Açılış bakiyesi', bank_fee: 'Banka masrafı', tax: 'Vergi', salary: 'Maaş', cheque: 'Çek', bond: 'Senet' };
+const TX_TR = { contact_credit: 'Cari tahsilatı', contact_debit: 'Cari ödemesi', money_transfer: 'Virman', initial_account_balance: 'Açılış bakiyesi', balance_adjustment: 'Bakiye düzeltme', collection: 'Tahsilat', payment: 'Ödeme', transfer: 'Virman', account_debit: 'Para girişi', account_credit: 'Para çıkışı', account_opening: 'Açılış bakiyesi', bank_fee: 'Banka masrafı', tax: 'Vergi', salary: 'Maaş', cheque: 'Çek', bond: 'Senet' };
 const ACC_TR = { cash: 'Kasa', bank: 'Banka', sys: 'Sistem' };
 
 // Açıklamadaki kelimelerle bir adın/kullanıcı adının örtüşmesi (≥4 harfli parça)
@@ -18,6 +18,9 @@ function nameHit(desc, names) {
   }
   return best;
 }
+// Eşleştirme gerektirmeyen hareketler: hesaplar arası virman, açılış bakiyesi, bakiye düzeltmesi, sıfır tutar
+const NO_MATCH = new Set(['money_transfer', 'initial_account_balance', 'balance_adjustment']);
+const needsMatch = (t) => !NO_MATCH.has(t.tx_type) && Math.abs(t.amount || 0) >= 0.01;
 const near = (a, b) => a != null && b != null && Math.abs(Math.abs(a) - Math.abs(b)) <= 1;
 
 export function registerParasutCash(ctx) {
@@ -97,7 +100,7 @@ export function registerParasutCash(ctx) {
     const pays = can(u, 'inf.cost') ? all(`SELECT p.*, i.name influencer, c.name campaign, b.name brand FROM influencer_payables p JOIN campaigns c ON c.id=p.campaign_id JOIN brands b ON b.id=c.brand_id LEFT JOIN influencers i ON i.id=p.influencer_id WHERE p.ws=? AND p.status='bekliyor'`, ws) : [];
     const handles = {}; for (const a of all('SELECT influencer_id, handle FROM accounts')) (handles[a.influencer_id] ??= []).push(a.handle);
     return rows.map((t) => {
-      if (t.match_status) return t;
+      if (t.match_status || !t.needs_match) return t;
       const c = [];
       if (t.amount > 0) for (const v of invs) {
         if (usedInv.has(v.external_id) || cur(v.currency) !== cur(t.currency)) continue;
@@ -120,7 +123,7 @@ export function registerParasutCash(ctx) {
     });
   }
 
-  const txOut = (t) => ({ id: t.id, account_ext_id: t.account_ext_id, account: t.account, account_type: t.account_type, date: t.date, amount: t.amount, currency: cur(t.currency), description: t.description, tx_type: t.tx_type, tx_type_tr: TX_TR[t.tx_type] || t.tx_type, match_kind: t.match_kind, match_id: t.match_id, match_status: t.match_status, match_label: t.match_label, matched_at: t.matched_at });
+  const txOut = (t) => ({ needs_match: needsMatch(t), id: t.id, account_ext_id: t.account_ext_id, account: t.account, account_type: t.account_type, date: t.date, amount: t.amount, currency: cur(t.currency), description: t.description, tx_type: t.tx_type, tx_type_tr: TX_TR[t.tx_type] || t.tx_type, match_kind: t.match_kind, match_id: t.match_id, match_status: t.match_status, match_label: t.match_label, matched_at: t.matched_at });
 
   R('GET', '/api/cash', ({ u, ws }) => {
     need(u, 'finance.r');
@@ -128,7 +131,8 @@ export function registerParasutCash(ctx) {
     const accounts = all('SELECT external_id id, name, account_type, currency, balance, bank_name, iban, archived, synced_at FROM parasut_accounts WHERE ws=? ORDER BY archived, account_type DESC, name', ws)
       .map((a) => ({ ...a, currency: cur(a.currency), type_tr: ACC_TR[a.account_type] || a.account_type, iban: a.iban ? String(a.iban).replace(/\s/g, '').replace(/^(.{4}).*(.{4})$/, '$1 •••• $2') : null }));
     const totals = {}; for (const a of accounts.filter((x) => !x.archived)) { const k = a.currency; totals[k] ??= { kasa: 0, banka: 0, toplam: 0 }; const v = a.balance || 0; if (a.account_type === 'cash') totals[k].kasa = r2(totals[k].kasa + v); else totals[k].banka = r2(totals[k].banka + v); totals[k].toplam = r2(totals[k].toplam + v); }
-    const counts = one("SELECT COUNT(*) n, SUM(CASE WHEN match_status IS NULL THEN 1 ELSE 0 END) open, MAX(synced_at) last FROM parasut_transactions WHERE ws=?", ws);
+    const since = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+    const counts = one(`SELECT COUNT(*) n, SUM(CASE WHEN match_status IS NULL AND date>=? AND ABS(amount)>=0.01 AND COALESCE(tx_type,'') NOT IN ('money_transfer','initial_account_balance','balance_adjustment') THEN 1 ELSE 0 END) open, MAX(synced_at) last FROM parasut_transactions WHERE ws=?`, since, ws);
     return { connected: !!conn, company: conn?.company_name || null, accounts, totals, transactions: counts.n || 0, unmatched: counts.open || 0, last_sync: accounts[0]?.synced_at || counts.last || null };
   });
 
@@ -137,13 +141,13 @@ export function registerParasutCash(ctx) {
   R('GET', '/api/cash/transactions', ({ u, ws, query }) => {
     need(u, 'finance.r');
     let rows = all(`SELECT t.*, a.name account, a.account_type FROM parasut_transactions t LEFT JOIN parasut_accounts a ON a.ws=t.ws AND a.external_id=t.account_ext_id WHERE t.ws=?
-                    ${query.account ? 'AND t.account_ext_id=?' : ''} ORDER BY t.date DESC, t.id DESC LIMIT ?`, ...[ws, ...(query.account ? [String(query.account)] : []), Math.min(+query.limit || 400, 2000)]);
+                    ${query.account ? 'AND t.account_ext_id=?' : ''} ${query.since ? 'AND t.date>=?' : ''} ORDER BY t.date DESC, t.id DESC LIMIT ?`, ...[ws, ...(query.account ? [String(query.account)] : []), ...(query.since ? [String(query.since)] : []), Math.min(+query.limit || 1500, 5000)]);
     if (query.dir === 'in') rows = rows.filter((t) => t.amount > 0); else if (query.dir === 'out') rows = rows.filter((t) => t.amount < 0);
     if (query.q) { const q = normKey(query.q); rows = rows.filter((t) => normKey(t.description).includes(q)); }
     let out = suggestions(u, ws, rows.map((t) => ({ ...txOut(t) })));
     const st = query.status || '';
     if (st === 'oneri') out = out.filter((t) => !t.match_status && t.suggestions?.length);
-    else if (st === 'acik') out = out.filter((t) => !t.match_status);
+    else if (st === 'acik') out = out.filter((t) => !t.match_status && t.needs_match);
     else if (st === 'eslesti') out = out.filter((t) => t.match_status === 'eslesti');
     else if (st === 'yok') out = out.filter((t) => t.match_status === 'yok');
     // Influencer ödemesi bilgisi alış niteliğindedir: inf.cost olmayan role eşleşme etiketi gizlenir
