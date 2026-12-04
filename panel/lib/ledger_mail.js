@@ -142,7 +142,7 @@ export function registerLedgerMail(ctx) {
     const g = gmailInfo(u); const mode = body.mode === 'eml' ? 'eml' : 'gmail';
     const from = g.email || one('SELECT email FROM users WHERE id=?', u.id)?.email || 'panel@infy.com.tr';
     const sig = await signatureOf(u);
-    const textS = sig.source === 'gmail' ? `${text}\n\n-- \n${sigText(sig.html)}` : text;
+    const st = sig.source === 'gmail' ? sigText(sig.html) : ''; const textS = st ? `${text}\n\n-- \n${st}` : text; // görsel-only imzada düz metne bir şey eklenmez
     const mime = buildMime({ from, to, cc, subject, text: textS, html: htmlOf(text, c, sig), attachments, inline: sig.source === 'gorsel' ? [sig.img] : [] });
     const log = (via, gid) => run('INSERT INTO ledger_mails(ws,month,kind,to_addr,cc,subject,row_ids,attachments,via,gmail_id,sent_by,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
       ws, d.month, d.kind, to.join(', '), cc.join(', '), subject, JSON.stringify(d.rows.map((r) => r.id)), JSON.stringify(attachments.map((a) => a.filename)), via, gid, u.id, now());
