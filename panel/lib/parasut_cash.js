@@ -1,0 +1,184 @@
+// Paraşüt › Nakit › Kasa ve Bankalar: hesap bakiyeleri, hesap hareketleri ve hareketlerin panel kayıtlarıyla eşleştirilmesi.
+// Paraşüt'e HİÇBİR ŞEY yazılmaz (yalnızca GET). Eşleştirme panelde iz bırakır:
+//  - Giriş ↔ açık satış faturası: fatura bir kampanyaya bağlıysa kampanyaya "tahsilat" kaydı (external_source='parasut_tx').
+//  - Çıkış ↔ bekleyen influencer ödemesi: ödeme "Ödendi" yapılır (ctx.payPayable; stopaj/tevkifat payı ayrı kayıt).
+import { payBreakdown } from './payment_methods.js';
+import { normKey } from './influencer_files.js';
+
+const TX_TR = { collection: 'Tahsilat', payment: 'Ödeme', transfer: 'Virman', account_debit: 'Para girişi', account_credit: 'Para çıkışı', account_opening: 'Açılış bakiyesi', bank_fee: 'Banka masrafı', tax: 'Vergi', salary: 'Maaş', cheque: 'Çek', bond: 'Senet' };
+const ACC_TR = { cash: 'Kasa', bank: 'Banka', sys: 'Sistem' };
+
+// Açıklamadaki kelimelerle bir adın/kullanıcı adının örtüşmesi (≥4 harfli parça)
+function nameHit(desc, names) {
+  const d = normKey(desc); if (!d) return 0;
+  let best = 0;
+  for (const n of names) {
+    const k = normKey(n); if (k.length >= 5 && d.includes(k)) best = Math.max(best, 30);
+    for (const w of String(n || '').split(/[\s._\-()]+/)) { const t = normKey(w); if (t.length >= 4 && !/^(ltd|sti|san|tic|ltdsti|anonim|sirketi|limited|gida|turizm|ins|insaat|reklam|ajans)$/.test(t) && d.includes(t)) best = Math.max(best, 20); }
+  }
+  return best;
+}
+const near = (a, b) => a != null && b != null && Math.abs(Math.abs(a) - Math.abs(b)) <= 1;
+
+export function registerParasutCash(ctx) {
+  const { R, all, one, run, now, today, r2, num, need, can, audit, HttpErr, getParasutAccessToken, parasutCfg, parasutFetchAll } = ctx;
+  const GAP = Number(process.env.PARASUT_GAP_MS ?? 1100);
+
+  // Hareketin hesaba göre yönü: hesap borçlandıysa (debit) para girmiştir, alacaklandıysa (credit) çıkmıştır.
+  function txAmount(t, accId) {
+    const a = t.attributes || {}; const rel = t.relationships || {};
+    const debId = rel.debit_account?.data?.id, credId = rel.credit_account?.data?.id;
+    const deb = num(a.debit_amount), cred = num(a.credit_amount);
+    if (debId && String(debId) === String(accId)) return { amount: Math.abs(deb ?? cred ?? num(a.amount) ?? 0), currency: a.debit_currency || a.currency };
+    if (credId && String(credId) === String(accId)) return { amount: -Math.abs(cred ?? deb ?? num(a.amount) ?? 0), currency: a.credit_currency || a.currency };
+    const tt = String(a.transaction_type || '');
+    const v = Math.abs(deb || cred || num(a.amount) || num(a.amount_in_trl) || 0);
+    const out = /payment|credit|fee|tax|salary/.test(tt) && !/debit|collection/.test(tt);
+    return { amount: out ? -v : v, currency: a.debit_currency || a.credit_currency || a.currency };
+  }
+
+  async function cashSync(u, ws, full) {
+    const { access, conn } = await getParasutAccessToken(ws);
+    const cfg = parasutCfg(); const headers = { Authorization: 'Bearer ' + access, Accept: 'application/json' };
+    const base = `${cfg.apiBase}/${encodeURIComponent(conn.company_id)}`;
+    const ad = await parasutFetchAll(`${base}/accounts`, headers, 20);
+    const ts = now(); let txSeen = 0; const errors = [];
+    for (const acc of ad.data) {
+      const a = acc.attributes || {};
+      run(`INSERT INTO parasut_accounts(ws,external_id,name,account_type,currency,balance,bank_name,iban,archived,raw,synced_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(ws,external_id) DO UPDATE SET name=excluded.name, account_type=excluded.account_type, currency=excluded.currency, balance=excluded.balance, bank_name=excluded.bank_name, iban=excluded.iban, archived=excluded.archived, raw=excluded.raw, synced_at=excluded.synced_at`,
+        ws, String(acc.id), a.name || `Hesap #${acc.id}`, a.account_type || null, a.currency || 'TRL', num(a.balance), a.bank_name || null, a.iban || null, a.archived ? 1 : 0, JSON.stringify(a), ts);
+    }
+    for (const acc of ad.data.filter((x) => !x.attributes?.archived)) {
+      if (GAP) await new Promise((ok) => setTimeout(ok, GAP));
+      let td;
+      try { td = await parasutFetchAll(`${base}/accounts/${encodeURIComponent(acc.id)}/transactions?sort=-date`, headers, full ? 200 : 2); }
+      catch { try { td = await parasutFetchAll(`${base}/accounts/${encodeURIComponent(acc.id)}/transactions`, headers, full ? 200 : 20); } catch (e) { errors.push(`${acc.attributes?.name || acc.id}: ${e.message}`); continue; } }
+      for (const t of td.data) {
+        const a = t.attributes || {}; const { amount, currency } = txAmount(t, acc.id); txSeen++;
+        run(`INSERT INTO parasut_transactions(ws,external_id,account_ext_id,date,amount,currency,description,tx_type,raw,synced_at) VALUES(?,?,?,?,?,?,?,?,?,?)
+             ON CONFLICT(ws,external_id,account_ext_id) DO UPDATE SET date=excluded.date, amount=excluded.amount, currency=excluded.currency, description=excluded.description, tx_type=excluded.tx_type, raw=excluded.raw, synced_at=excluded.synced_at`,
+          ws, String(t.id), String(acc.id), String(a.date || a.created_at || '').slice(0, 10) || null, r2(amount), (currency || acc.attributes?.currency || 'TRL'), String(a.description || '').slice(0, 500), a.transaction_type || null, JSON.stringify({ attributes: a, relationships: t.relationships || {} }), ts);
+      }
+    }
+    run("UPDATE parasut_connections SET last_error=NULL WHERE ws=?", ws);
+    audit(u, ws, 'kasa/banka eşitle', 'entegrasyon', null, { accounts: ad.data.length, transactions: txSeen, full: !!full, errors: errors.length });
+    return { accounts: ad.data.length, transactions: txSeen, errors };
+  }
+
+  const cur = (c) => (c === 'TRL' || !c ? 'TRY' : c);
+  // Önerileri hesapla (saklanmaz; her listede güncel veriyle yeniden hesaplanır)
+  function suggestions(u, ws, rows) {
+    const invs = all(`SELECT pi.*, b.name brand FROM parasut_invoices pi LEFT JOIN brands b ON b.id=COALESCE(pi.brand_id,(SELECT brand_id FROM parasut_contacts pc WHERE pc.ws=pi.ws AND pc.external_id=pi.contact_external_id))
+                      WHERE pi.ws=? AND (pi.remaining IS NULL OR pi.remaining > 0.5)`, ws);
+    const usedInv = new Set(all("SELECT match_id FROM parasut_transactions WHERE ws=? AND match_kind='invoice' AND match_status='eslesti'", ws).map((x) => x.match_id));
+    const pays = can(u, 'inf.cost') ? all(`SELECT p.*, i.name influencer, c.name campaign, b.name brand FROM influencer_payables p JOIN campaigns c ON c.id=p.campaign_id JOIN brands b ON b.id=c.brand_id LEFT JOIN influencers i ON i.id=p.influencer_id WHERE p.ws=? AND p.status='bekliyor'`, ws) : [];
+    const handles = {}; for (const a of all('SELECT influencer_id, handle FROM accounts')) (handles[a.influencer_id] ??= []).push(a.handle);
+    return rows.map((t) => {
+      if (t.match_status) return t;
+      const c = [];
+      if (t.amount > 0) for (const v of invs) {
+        if (usedInv.has(v.external_id) || cur(v.currency) !== cur(t.currency)) continue;
+        const tev = v.gross_total != null && v.net_total != null ? r2(v.gross_total - (v.gross_total - v.net_total) * 0.3) : null;
+        let sc = 0, why = [];
+        if (near(t.amount, v.remaining)) { sc += 60; why.push('kalan tutar'); } else if (near(t.amount, v.gross_total)) { sc += 60; why.push('fatura toplamı'); } else if (near(t.amount, tev)) { sc += 55; why.push('tevkifat sonrası tutar'); }
+        const nh = nameHit(t.description, [v.contact_name, v.brand].filter(Boolean)); if (nh) { sc += nh; why.push('açıklamada ad'); }
+        if (sc >= 30 && v.issue_date && t.date && t.date >= v.issue_date) sc += 10;
+        if (sc >= 55) c.push({ kind: 'invoice', id: v.external_id, score: sc, why: why.join(' + '), label: `${v.invoice_no || 'Fatura'} · ${v.contact_name || ''}${v.brand ? ' (' + v.brand + ')' : ''}`, amount: v.remaining ?? v.gross_total, currency: cur(v.currency), date: v.issue_date, campaign_id: v.campaign_id });
+      }
+      if (t.amount < 0) for (const p of pays) {
+        if (cur(p.currency) !== cur(t.currency)) continue;
+        const bd = payBreakdown(p.payment_method, p.amount); let sc = 0, why = [];
+        if (near(t.amount, bd.to_influencer)) { sc += 60; why.push('ödenecek tutar'); } else if (near(t.amount, p.amount)) { sc += 50; why.push('net tutar'); }
+        const nh = nameHit(t.description, [p.influencer, ...(handles[p.influencer_id] || [])]); if (nh) { sc += nh; why.push('açıklamada ad'); }
+        if (sc >= 50) c.push({ kind: 'payable', id: String(p.id), score: sc, why: why.join(' + '), label: `${p.influencer} · ${p.brand} / ${p.campaign}`, amount: bd.to_influencer, currency: cur(p.currency), date: p.due_date, doc_missing: !p.doc_received && p.doc_type !== 'yok' });
+      }
+      c.sort((a, b) => b.score - a.score);
+      return { ...t, suggestions: c.slice(0, 3) };
+    });
+  }
+
+  const txOut = (t) => ({ id: t.id, account_ext_id: t.account_ext_id, account: t.account, account_type: t.account_type, date: t.date, amount: t.amount, currency: cur(t.currency), description: t.description, tx_type: t.tx_type, tx_type_tr: TX_TR[t.tx_type] || t.tx_type, match_kind: t.match_kind, match_id: t.match_id, match_status: t.match_status, match_label: t.match_label, matched_at: t.matched_at });
+
+  R('GET', '/api/cash', ({ u, ws }) => {
+    need(u, 'finance.r');
+    const conn = one('SELECT company_name FROM parasut_connections WHERE ws=?', ws);
+    const accounts = all('SELECT external_id id, name, account_type, currency, balance, bank_name, iban, archived, synced_at FROM parasut_accounts WHERE ws=? ORDER BY archived, account_type DESC, name', ws)
+      .map((a) => ({ ...a, currency: cur(a.currency), type_tr: ACC_TR[a.account_type] || a.account_type, iban: a.iban ? String(a.iban).replace(/\s/g, '').replace(/^(.{4}).*(.{4})$/, '$1 •••• $2') : null }));
+    const totals = {}; for (const a of accounts.filter((x) => !x.archived)) { const k = a.currency; totals[k] ??= { kasa: 0, banka: 0, toplam: 0 }; const v = a.balance || 0; if (a.account_type === 'cash') totals[k].kasa = r2(totals[k].kasa + v); else totals[k].banka = r2(totals[k].banka + v); totals[k].toplam = r2(totals[k].toplam + v); }
+    const counts = one("SELECT COUNT(*) n, SUM(CASE WHEN match_status IS NULL THEN 1 ELSE 0 END) open, MAX(synced_at) last FROM parasut_transactions WHERE ws=?", ws);
+    return { connected: !!conn, company: conn?.company_name || null, accounts, totals, transactions: counts.n || 0, unmatched: counts.open || 0, last_sync: accounts[0]?.synced_at || counts.last || null };
+  });
+
+  R('POST', '/api/cash/sync', async ({ u, ws, body }) => { need(u, 'finance.w'); try { return await cashSync(u, ws, !!body?.full); } catch (e) { if (e instanceof HttpErr) throw e; throw new HttpErr(502, e.message || 'Paraşüt isteği başarısız'); } });
+
+  R('GET', '/api/cash/transactions', ({ u, ws, query }) => {
+    need(u, 'finance.r');
+    let rows = all(`SELECT t.*, a.name account, a.account_type FROM parasut_transactions t LEFT JOIN parasut_accounts a ON a.ws=t.ws AND a.external_id=t.account_ext_id WHERE t.ws=?
+                    ${query.account ? 'AND t.account_ext_id=?' : ''} ORDER BY t.date DESC, t.id DESC LIMIT ?`, ...[ws, ...(query.account ? [String(query.account)] : []), Math.min(+query.limit || 400, 2000)]);
+    if (query.dir === 'in') rows = rows.filter((t) => t.amount > 0); else if (query.dir === 'out') rows = rows.filter((t) => t.amount < 0);
+    if (query.q) { const q = normKey(query.q); rows = rows.filter((t) => normKey(t.description).includes(q)); }
+    let out = suggestions(u, ws, rows.map((t) => ({ ...txOut(t) })));
+    const st = query.status || '';
+    if (st === 'oneri') out = out.filter((t) => !t.match_status && t.suggestions?.length);
+    else if (st === 'acik') out = out.filter((t) => !t.match_status);
+    else if (st === 'eslesti') out = out.filter((t) => t.match_status === 'eslesti');
+    else if (st === 'yok') out = out.filter((t) => t.match_status === 'yok');
+    // Influencer ödemesi bilgisi alış niteliğindedir: inf.cost olmayan role eşleşme etiketi gizlenir
+    if (!can(u, 'inf.cost')) out = out.map((t) => t.match_kind === 'payable' ? { ...t, match_label: 'Influencer ödemesi' } : t);
+    return { rows: out };
+  });
+
+  R('POST', '/api/cash/transactions/:id/match', ({ u, ws, p, body }) => {
+    need(u, 'finance.w');
+    const t = one('SELECT * FROM parasut_transactions WHERE id=? AND ws=?', +p.id, ws); if (!t) throw new HttpErr(404, 'Hareket bulunamadı');
+    if (t.match_status === 'eslesti') throw new HttpErr(409, 'Bu hareket zaten eşleştirildi');
+    const ts = now(); let label, feId = null, extra = {};
+    if (body.kind === 'invoice') {
+      if (!(t.amount > 0)) throw new HttpErr(400, 'Faturaya yalnızca para girişi eşlenir');
+      const v = one('SELECT * FROM parasut_invoices WHERE ws=? AND external_id=?', ws, String(body.target_id)); if (!v) throw new HttpErr(404, 'Fatura bulunamadı');
+      if (one("SELECT id FROM parasut_transactions WHERE ws=? AND match_kind='invoice' AND match_id=? AND match_status='eslesti'", ws, v.external_id) && !body.force) throw new HttpErr(409, 'Bu faturaya başka bir banka hareketi zaten eşlendi (kısmi tahsilatsa yeniden onaylayın)');
+      label = `${v.invoice_no || 'Fatura'} · ${v.contact_name || ''}`;
+      if (v.campaign_id) {
+        const c = one('SELECT id, currency FROM campaigns WHERE id=? AND ws=?', v.campaign_id, ws);
+        if (c) {
+          const fx = cur(t.currency) === cur(c.currency) ? 1 : num(body.fx_rate); if (!fx) throw new HttpErr(400, `Para birimi farklı (${cur(t.currency)}→${c.currency}): kur zorunlu`);
+          const ins = run(`INSERT OR IGNORE INTO finance_entries(ws,campaign_id,kind,category,amount,currency,fx_rate,fx_date,date,status,note,external_id,external_source,synced_at,created_by,created_at) VALUES(?,?,'collection','Tahsilat (banka)',?,?,?,?,?,'gerçekleşti',?,?,'parasut_tx',?,?,?)`,
+            ws, c.id, t.amount, cur(t.currency), fx, t.date, t.date || today(), `Banka hareketi · ${label}`, `${t.account_ext_id}:${t.external_id}`, ts, u.id, ts);
+          feId = ins.changes ? Number(ins.lastInsertRowid) : one("SELECT id FROM finance_entries WHERE external_source='parasut_tx' AND external_id=?", `${t.account_ext_id}:${t.external_id}`)?.id || null;
+          if (!ins.changes && feId) run("UPDATE finance_entries SET status='gerçekleşti', campaign_id=? WHERE id=?", c.id, feId);
+          extra.campaign_id = c.id;
+        }
+      }
+      extra.collection_entry = feId; extra.note = v.campaign_id ? null : 'Fatura bir kampanyaya bağlı değil; yalnızca eşleşme kaydedildi';
+    } else if (body.kind === 'payable') {
+      if (!(t.amount < 0)) throw new HttpErr(400, 'Influencer ödemesine yalnızca para çıkışı eşlenir');
+      const res = ctx.payPayable(u, ws, +body.target_id, { date: t.date, confirm_no_doc: !!body.confirm_no_doc });
+      const pr = one('SELECT p.id, i.name FROM influencer_payables p LEFT JOIN influencers i ON i.id=p.influencer_id WHERE p.id=?', +body.target_id);
+      label = `Influencer ödemesi · ${pr?.name || ''}`; feId = res.finance_entry_id; extra = { payment: res };
+    } else throw new HttpErr(400, 'Eşleşme türü invoice ya da payable olmalı');
+    run("UPDATE parasut_transactions SET match_kind=?, match_id=?, match_status='eslesti', match_label=?, finance_entry_id=?, matched_by=?, matched_at=? WHERE id=?", body.kind, String(body.target_id), label, feId, u.id, ts, t.id);
+    audit(u, ws, 'banka hareketi eşleştir', 'finans', t.id, { kind: body.kind, target: body.target_id, amount: t.amount, finance_entry: feId });
+    return { ok: true, label, ...extra };
+  });
+
+  R('POST', '/api/cash/transactions/:id/ignore', ({ u, ws, p, body }) => {
+    need(u, 'finance.w'); const t = one('SELECT * FROM parasut_transactions WHERE id=? AND ws=?', +p.id, ws); if (!t) throw new HttpErr(404, 'Hareket bulunamadı');
+    if (t.match_status === 'eslesti') throw new HttpErr(409, 'Eşleşmiş hareket yok sayılamaz; önce eşleşmeyi kaldırın');
+    const off = body?.undo === true;
+    run('UPDATE parasut_transactions SET match_status=?, match_label=?, matched_by=?, matched_at=? WHERE id=?', off ? null : 'yok', off ? null : String(body?.reason || 'Eşleşme gerekmiyor').slice(0, 120), u.id, now(), t.id);
+    return { ok: true };
+  });
+
+  R('POST', '/api/cash/transactions/:id/unmatch', ({ u, ws, p }) => {
+    need(u, 'finance.w'); const t = one('SELECT * FROM parasut_transactions WHERE id=? AND ws=?', +p.id, ws); if (!t) throw new HttpErr(404, 'Hareket bulunamadı');
+    if (t.match_status !== 'eslesti') throw new HttpErr(409, 'Hareket eşleşmiş değil');
+    if (t.match_kind === 'payable') throw new HttpErr(409, 'Influencer ödemesi “Ödendi” yapıldı; geri almak için finans kayıtlarını elle düzeltin');
+    if (t.finance_entry_id) run("UPDATE finance_entries SET status='iptal', note=note || ' · eşleşme kaldırıldı' WHERE id=? AND external_source='parasut_tx'", t.finance_entry_id);
+    run('UPDATE parasut_transactions SET match_kind=NULL, match_id=NULL, match_status=NULL, match_label=NULL, finance_entry_id=NULL, matched_by=NULL, matched_at=NULL WHERE id=?', t.id);
+    audit(u, ws, 'banka eşleşmesini kaldır', 'finans', t.id, { kind: t.match_kind, target: t.match_id });
+    return { ok: true };
+  });
+
+  return { cashSync };
+}

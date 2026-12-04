@@ -61,7 +61,7 @@ function shell(active, html) {
     ['Günlük iş', [['today', 'Bugün'], ['ask', 'Infy’ye sor'], ['tasks', 'Yapılacaklar'], ['calendar', 'İçerik takvimi'], ['mail', 'Mail']]],
     ['Satış', [['brands', 'Markalar'], ['influencers', 'Influencer havuzu'], ['shortlists', 'Kısa listeler'], ['quotes', 'Teklifler'], ['assistant', 'Infy Asistan'], ['import', 'Excel/CSV aktar']]],
     ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['reports', 'Raporlar'], ['rights', 'Kullanım hakları']]],
-    ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
+    ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('finance.r') ? [['cash', 'Kasa ve Bankalar']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
     ['Ayarlar', [['integrations', 'Entegrasyonlar'], ['claude', 'Claude bağlantısı'], ['security', 'Güvenlik'], ...(can('team.view') ? [['audit', 'İşlem geçmişi']] : [])]],
   ];
   const flat = G.flatMap(([, items]) => items);
@@ -109,7 +109,7 @@ async function route() {
   const [hashPath, hashQs] = location.hash.split('?');
   const [, page, id, sub] = hashPath.split('/');
   const qs = Object.fromEntries(new URLSearchParams(hashQs || ''));
-  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, rights: rightsPage, payables: payablesPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
+  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
   try { await (P[page] || today)(id, sub, qs); } catch (e) { console.error(e); }
 }
 
@@ -759,6 +759,38 @@ A.newInf = () => {
   $('#ni').innerHTML = `<form class="card form" id="inf"><label>Ad*<input name="name" required></label><label>Platform<select name="platform"><option>instagram</option><option>tiktok</option><option>youtube</option></select></label><label>Kullanıcı adı<input name="handle"></label><label>Takipçi (bilinmiyorsa boş)<input name="followers" type="number"></label><label>Metrik kaynağı<input name="metric_source"></label><label>Şehir<input name="city"></label><label>Kategoriler<input name="categories"></label><label>Menajer<input name="manager"></label><label>E-posta<input name="contact_email"></label><div><button class="btn p">Kaydet</button></div></form>`;
   $('#inf').onsubmit = async (e) => { e.preventDefault(); const r = await api('/influencers', { body: formData(e.target) }); location.hash = '#/influencer/' + r.id; };
 };
+// ---- Influencer profili › Fiyat: ödeme yöntemi + istisna belgesi kısayolu ----
+let CUR_INF = null;
+function pmBox(i) {
+  CUR_INF = i; const w = can('inf.w'); const ist = (i.files || []).find((f) => f.kind === 'istisna_belgesi');
+  const docPart = !Array.isArray(i.files) ? '' : ist ? `<button type="button" class="btn s" onclick="A.docView(${ist.id})">📄 İstisna belgesini görüntüle</button>`
+    : (i.payment_method === 'istisna' || !i.payment_method) && w ? `<label class="btn s" style="margin:0;cursor:pointer">⬆ İstisna belgesi yükle<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" style="display:none" onchange="A.istUpload(${i.id},this)"></label>${i.payment_method === 'istisna' ? ' <span class="pill w">belge yok</span>' : ''}` : '';
+  return `<div class="card row" id="pmbox" style="align-items:center;gap:10px"><label style="margin:0">Ödeme yöntemi ${w ? `<select onchange="A.infPm(${i.id},this.value)" aria-label="Ödeme yöntemi"><option value="">— seçilmedi —</option>${Object.entries(PAYM).map(([k, v]) => `<option value="${k}" ${i.payment_method === k ? 'selected' : ''}>${v.short}</option>`).join('')}</select>` : `<b>${esc(PAYM[i.payment_method]?.short || '—')}</b>`}</label>${docPart}<span class="muted grow">${i.payment_method ? esc(PAYM[i.payment_method].label) : 'Seçilince alış fiyatlarından influencer’a ödenecek tutar ve vergi hesaplanır.'}</span></div>`;
+}
+function priceTable(i, showCost) {
+  const m = PAYM[i.payment_method];
+  const pmCell = (p) => { if (!m || !(p.buy_price > 0)) return '—'; const b = payCalc(i.payment_method, p.buy_price); return m.kdv ? `influencer’a ${money(b.to_influencer, p.currency)}${b.tevkifat ? ` · tevkifat ${money(b.tevkifat, p.currency)}` : ''}` : `brüt ${money(b.gross, p.currency)} · stopaj ${money(b.stopaj, p.currency)}`; };
+  return `<table><tr><th>Kalem</th>${showCost ? '<th class="n">Alış (net)</th><th>Ödeme yöntemine göre</th>' : ''}<th class="n">Satış</th><th>Para</th><th>Geçerlilik</th><th>Eklendi</th></tr>${i.prices.map((p) => `<tr><td>${ITEMS[p.item_type] || p.item_type}</td>${showCost ? `<td class="n">${money(p.buy_price, p.currency)}</td><td class="muted">${pmCell(p)}</td>` : ''}<td class="n">${money(p.sell_price, p.currency)}</td><td>${esc(p.currency)}</td><td>${esc(p.valid_until || '')}</td><td>${p.created_at.slice(0, 10)}</td></tr>`).join('')}</table>`;
+}
+A.infPm = async (id, v) => {
+  const r = await api('/influencers/' + id, { method: 'PUT', body: { payment_method: v } }); void r;
+  CUR_INF.payment_method = v || null; toast(v ? `Ödeme yöntemi: ${PAYM[v].short}` : 'Ödeme yöntemi kaldırıldı');
+  const sel = $('#ipm'); if (sel) { sel.value = v; sel.dispatchEvent(new Event('change')); }
+  $('#pmbox').outerHTML = pmBox(CUR_INF); $('#ptbl').innerHTML = priceTable(CUR_INF, can('inf.cost'));
+};
+A.istUpload = async (id, input) => {
+  const file = input.files[0]; if (!file) return;
+  const r = await api(`/influencers/${id}/files`, { body: { filename: file.name, data: await fileB64(file), kind: 'istisna_belgesi' } });
+  toast(r.duplicate ? 'Bu belge zaten yüklü' : r.method_set ? 'İstisna belgesi yüklendi · ödeme yöntemi İstisna yapıldı' : r.method_conflict ? `Belge yüklendi · dikkat: ödeme yöntemi ${PAYM[r.method_conflict]?.short}` : 'İstisna belgesi yüklendi', 6000); route();
+};
+// Belgeyi yeni sekmede aç (e-imzalı PDF'in içindeki PDF sunucuda çıkarılır)
+A.docView = async (id) => {
+  const w = window.open('', '_blank'); if (w) w.document.title = 'Belge açılıyor…';
+  try {
+    const r = await fetch(`/api/influencer-files/${id}?view=1`); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Belge açılamadı');
+    const url = URL.createObjectURL(await r.blob()); if (w) w.location = url; else location.href = url; setTimeout(() => URL.revokeObjectURL(url), 120000);
+  } catch (e) { if (w) w.close(); toast(e.message); }
+};
 // ---- Influencer belgeleri (istisna belgesi vb.) — kişisel veri: yalnızca finans/alış yetkisi görür ----
 const DOCK = { istisna_belgesi: 'İstisna belgesi', vergi_levhasi: 'Vergi levhası', diger: 'Diğer' };
 const canDocs = () => can('finance.r') || can('inf.cost');
@@ -767,7 +799,7 @@ async function fileB64(file) { const buf = new Uint8Array(await file.arrayBuffer
 function infDocsCard(i) {
   if (!Array.isArray(i.files)) return '';
   const w = can('inf.w');
-  return `<h2>Belgeler <span class="muted" style="font-size:13px;font-weight:400">(kişisel veri — yalnızca finans/alış yetkisi görür)</span></h2><div class="card">${i.files.length ? `<table><tr><th>Tür</th><th>Dosya</th><th class="n">Boyut</th><th>Yüklendi</th><th></th></tr>${i.files.map((f) => `<tr><td>${f.kind === 'istisna_belgesi' ? '<span class="pill g">İstisna belgesi</span>' : esc(f.kind_tr)}</td><td>${esc(f.name)}</td><td class="n">${fsize(f.size)}</td><td>${esc(String(f.created_at || '').slice(0, 10))}</td><td><a class="btn s" href="/api/influencer-files/${f.id}">İndir</a>${w ? ` <button class="btn s" onclick="A.docDel(${f.id})">Sil</button>` : ''}</td></tr>`).join('')}</table>` : '<p class="muted" style="margin:0">Henüz belge yok.</p>'}
+  return `<h2>Belgeler <span class="muted" style="font-size:13px;font-weight:400">(kişisel veri — yalnızca finans/alış yetkisi görür)</span></h2><div class="card">${i.files.length ? `<table><tr><th>Tür</th><th>Dosya</th><th class="n">Boyut</th><th>Yüklendi</th><th></th></tr>${i.files.map((f) => `<tr><td>${f.kind === 'istisna_belgesi' ? '<span class="pill g">İstisna belgesi</span>' : esc(f.kind_tr)}</td><td>${esc(f.name)}</td><td class="n">${fsize(f.size)}</td><td>${esc(String(f.created_at || '').slice(0, 10))}</td><td><button class="btn s" onclick="A.docView(${f.id})">Görüntüle</button> <a class="btn s" href="/api/influencer-files/${f.id}">İndir</a>${w ? ` <button class="btn s" onclick="A.docDel(${f.id})">Sil</button>` : ''}</td></tr>`).join('')}</table>` : '<p class="muted" style="margin:0">Henüz belge yok.</p>'}
   ${w ? `<form class="row" id="idoc" style="margin-top:8px"><select name="kind">${Object.entries(DOCK).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" required><button class="btn">Belge yükle</button></form>` : ''}</div>`;
 }
 A.docDel = async (id) => { if (!confirm('Belge kalıcı olarak silinsin mi?')) return; await api('/influencer-files/' + id, { method: 'DELETE' }); toast('Belge silindi'); route(); };
@@ -858,7 +890,8 @@ async function influencer(id) {
   <h2>Platform hesapları</h2><table><tr><th>Platform</th><th>Hesap</th><th class="n">Takipçi</th><th class="n">Ort. İzlenme</th><th class="n">Etkileşim %</th><th>Kaynak</th><th>Güncelleme</th></tr>${i.accounts.map((a) => `<tr><td>${esc(a.platform)}</td><td>${hlink(a)}</td><td class="n"><input type="number" value="${a.followers ?? ''}" size="8" style="width:90px" onchange="A.accUpd(${a.id},{followers:this.value})"></td><td class="n"><input type="number" value="${a.avg_views ?? ''}" style="width:90px" onchange="A.accUpd(${a.id},{avg_views:this.value})"></td><td class="n"><input type="number" step="0.01" value="${a.er ?? ''}" style="width:70px" onchange="A.accUpd(${a.id},{er:this.value})"></td><td>${esc(a.metric_source || '—')}</td><td>${esc(a.metric_updated || '—')}</td></tr>`).join('')}</table>
   ${can('inf.w') ? `<form class="row" id="ac"><select name="platform"><option>instagram</option><option>tiktok</option><option>youtube</option></select><input name="handle" placeholder="kullanıcı adı ya da profil linki" required><input name="followers" type="number" placeholder="takipçi"><input name="avg_views" type="number" placeholder="ort. izlenme"><input name="er" placeholder="ER %" size="5"><input name="metric_source" placeholder="kaynak"><button class="btn">Hesap ekle</button></form>` : ''}
   <h2>Fiyat geçmişi</h2><p class="muted">Yeni fiyat eklemek eski teklifleri değiştirmez; teklifler satır bazında fiyat kopyası tutar.</p>
-  <table><tr><th>Kalem</th>${showCost ? '<th class="n">Alış</th>' : ''}<th class="n">Satış</th><th>Para</th><th>Geçerlilik</th><th>Eklendi</th></tr>${i.prices.map((p) => `<tr><td>${ITEMS[p.item_type] || p.item_type}</td>${showCost ? `<td class="n">${money(p.buy_price, p.currency)}</td>` : ''}<td class="n">${money(p.sell_price, p.currency)}</td><td>${esc(p.currency)}</td><td>${esc(p.valid_until || '')}</td><td>${p.created_at.slice(0, 10)}</td></tr>`).join('')}</table>
+  ${pmBox(i)}
+  <div id="ptbl">${priceTable(i, showCost)}</div>
   ${can('inf.w') ? `<form class="row" id="pf"><select name="item_type">${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}">${v}</option>`)}</select>${showCost ? '<input name="buy_price" type="number" placeholder="Alış">' : ''}<input name="sell_price" type="number" placeholder="Satış" required><select name="currency"><option>TRY</option><option>EUR</option><option>USD</option></select><input type="date" name="valid_until"><button class="btn">Fiyat ekle</button></form>` : ''}`);
   { const upd = () => { const c = $('#ipmCalc'); if (c) c.innerHTML = payCalcHtml($('#ipm').value, +$('#ipmNet').value || 0); }; $('#ipm') && ($('#ipm').onchange = upd); $('#ipmNet') && ($('#ipmNet').oninput = upd); upd(); }
   bindInfDocs(i.id);
@@ -1398,7 +1431,7 @@ A.finComment = async (btn) => {
 };
 // ---------- Finans ----------
 async function finance() {
-  const [d, p, fi] = await Promise.all([api('/finance'), api('/parasut/data'), api('/finance/insights?months=' + (sessionStorage.fim || 12)).catch(() => null)]);
+  const [d, p, fi, cash] = await Promise.all([api('/finance'), api('/parasut/data'), api('/finance/insights?months=' + (sessionStorage.fim || 12)).catch(() => null), api('/cash').catch(() => null)]);
   const pc = p.connection;
   const parasutHtml = `<h2>Paraşüt mutabakat ve fatura eşleştirme</h2>
   <div class="card">
@@ -1434,7 +1467,7 @@ async function finance() {
       </table></details>` : ''}
     <p class="muted" style="margin:8px 0 0">Aynı Paraşüt faturası tekrar eşitlendiğinde veya güncellendiğinde ikinci bir gelir/fatura kaydı oluşturulmaz.</p>
   </div>`;
-  shell('finance', `<h1>Finans</h1>
+  shell('finance', `<h1>Finans</h1>${cash?.accounts?.length ? `<a class="card row" href="#/cash" style="text-decoration:none;color:inherit;align-items:center"><b class="grow">Kasa ve bankalar</b>${Object.entries(cash.totals).map(([k, t]) => `<span>Toplam nakit <b>${money(t.toplam, k)}</b></span>`).join(' ')}${cash.unmatched ? ` <span class="pill w">${cash.unmatched} eşleşmemiş hareket</span>` : ''} <span class="btn s">Aç</span></a>` : ''}
   ${fi ? finInsightsHtml(fi) : ''}
   <h2>Kampanya bazında</h2><p class="muted">${esc(d.note)} Dönem: ${d.from} → ${d.to}</p><div class="scroll"><table><tr><th>Kampanya</th><th>Marka</th><th class="n">Teklif edilen</th><th class="n">Onaylanan</th><th class="n">Faturalanan</th><th class="n">Tahsil</th><th class="n">Doğrudan maliyet</th><th class="n">Brüt kâr</th><th class="n">Brüt marj</th></tr>
   ${d.campaigns.map((c) => `<tr><td><a href="#/campaign/${c.id}/finance">${esc(c.name)}</a></td><td>${esc(c.brand)}</td><td class="n">${money(c.offered, c.currency)}</td><td class="n">${money(c.approved, c.currency)}</td><td class="n">${money(c.invoiced, c.currency)}</td><td class="n">${money(c.collected, c.currency)}</td><td class="n">${money(c.direct_costs, c.currency)}</td><td class="n">${money(c.gross_profit, c.currency)}</td><td class="n">${c.gross_margin == null ? 'Hesaplanamaz' : '%' + c.gross_margin}</td></tr>`).join('')}</table></div>
@@ -1816,6 +1849,56 @@ function payCalcHtml(method, net, cur = 'TRY') {
   return `Brüt ${money(b.gross, cur)} − %${m.stopaj * 100} stopaj ${money(b.stopaj, cur)} → <b>influencer’a ${money(b.to_influencer, cur)}</b> · vergi dairesine ${money(b.stopaj, cur)} <span class="muted">· ajansa toplam gider ${money(b.cost, cur)}</span>`;
 }
 const payExtra = (method, net) => { const b = payCalc(method, net); return rr2(b.cost - b.net); };
+// ---- Kasa ve Bankalar (Paraşüt › Nakit): bakiyeler, hareketler, eşleştirme. Paraşüt'e yazılmaz. ----
+const CASH_TABS = [['oneri', 'Öneriler'], ['acik', 'Eşleşmemiş'], ['eslesti', 'Eşleşen'], ['yok', 'Yok sayılan'], ['', 'Tümü']];
+async function cashPage(_a, _b, qs = {}) {
+  const c = await api('/cash');
+  const params = new URLSearchParams(Object.entries({ account: qs.hesap || '', dir: qs.yon || '', q: qs.q || '' }).filter(([, v]) => v)).toString();
+  const all = c.transactions ? (await api('/cash/transactions?' + params)).rows : [];
+  const cnt = { oneri: all.filter((t) => !t.match_status && t.suggestions?.length).length, acik: all.filter((t) => !t.match_status).length, eslesti: all.filter((t) => t.match_status === 'eslesti').length, yok: all.filter((t) => t.match_status === 'yok').length, '': all.length };
+  const st = qs.durum ?? (cnt.oneri ? 'oneri' : 'acik');
+  const rows = all.filter((t) => st === 'oneri' ? !t.match_status && t.suggestions?.length : st === 'acik' ? !t.match_status : st ? t.match_status === st : true);
+  const w = can('finance.w'); const link = (o) => '#/cash?' + new URLSearchParams(Object.entries({ durum: st, hesap: qs.hesap || '', yon: qs.yon || '', q: qs.q || '', ...o }).filter(([, v]) => v !== '' && v != null)).toString();
+  shell('cash', `<div class="row"><h1 class="grow">Kasa ve Bankalar</h1>${c.connected && w ? `<button class="btn p" onclick="A.cashSync(false,this)">↻ Paraşüt’ten güncelle</button> <button class="btn" onclick="A.cashSync(true,this)">Tüm geçmişi çek</button>` : ''}</div>
+  <p class="muted" style="max-width:85ch">Paraşüt › Nakit › Kasa ve Bankalar’daki hesaplar ve hareketler. Panel Paraşüt’e hiçbir şey yazmaz. Girişler açık satış faturalarıyla, çıkışlar bekleyen influencer ödemeleriyle tutar ve açıklamadaki ada göre eşleştirilir; onayladığında tahsilat kampanyaya işlenir ya da influencer ödemesi “Ödendi” olur.${c.last_sync ? ` Son güncelleme: ${new Date(c.last_sync).toLocaleString('tr-TR')}.` : ''}</p>
+  ${!c.connected ? '<div class="warn">Paraşüt bağlı değil. <a href="#/integrations">Entegrasyonlar</a>’dan bağlayın.</div>' : !c.accounts.length ? '<div class="card">Henüz hesap çekilmedi. “↻ Paraşüt’ten güncelle”ye basın.</div>' : ''}
+  ${c.accounts.length ? `<div class="kpi">${Object.entries(c.totals).map(([k, t]) => `<div>Toplam nakit (${k})<b>${money(t.toplam, k)}</b><span class="muted">Banka ${money(t.banka, k)} · Kasa ${money(t.kasa, k)}</span></div>`).join('')}<div>Eşleşmemiş hareket<b>${c.unmatched}</b></div></div>
+  <div class="scroll"><table><tr><th>Hesap</th><th>Tür</th><th>Banka / IBAN</th><th class="n">Bakiye</th><th></th></tr>${c.accounts.map((a) => `<tr${a.archived ? ' class="muted"' : ''}><td><b>${esc(a.name)}</b>${a.archived ? ' <span class="pill">arşiv</span>' : ''}</td><td>${esc(a.type_tr || '')}</td><td>${esc([a.bank_name, a.iban].filter(Boolean).join(' · '))}</td><td class="n"><b>${money(a.balance, a.currency)}</b></td><td><a class="btn s ${qs.hesap === a.id ? 'p' : ''}" href="${link({ hesap: qs.hesap === a.id ? '' : a.id })}">Hareketler</a></td></tr>`).join('')}</table></div>` : ''}
+  ${c.transactions ? `<h2>Hareketler</h2><div class="row">${CASH_TABS.map(([k, t]) => `<a class="btn s ${st === k ? 'p' : ''}" href="${link({ durum: k || 'tumu' }).replace('durum=tumu', 'durum=')}">${t} (${cnt[k]})</a>`).join('')}</div>
+  <form class="row" onsubmit="event.preventDefault();location.hash=${jsAttr(link({ q: "" }))}+(this.q.value?'&q='+encodeURIComponent(this.q.value):'')"><select onchange="location.hash=this.value" aria-label="Yön"><option value="${link({ yon: '' })}">Giriş + çıkış</option><option value="${link({ yon: 'in' })}" ${qs.yon === 'in' ? 'selected' : ''}>Yalnız girişler</option><option value="${link({ yon: 'out' })}" ${qs.yon === 'out' ? 'selected' : ''}>Yalnız çıkışlar</option></select><input name="q" value="${esc(qs.q || '')}" placeholder="Açıklamada ara" class="grow"><button class="btn">Ara</button>${qs.hesap ? `<a class="btn s" href="${link({ hesap: '' })}">Tüm hesaplar</a>` : ''}</form>
+  <div class="scroll"><table><tr><th>Tarih</th><th>Hesap</th><th>Açıklama</th><th class="n">Tutar</th><th>Eşleşme</th></tr>${rows.map((t) => cashRow(t, w)).join('') || '<tr><td colspan="5" class="muted">Bu filtrede hareket yok.</td></tr>'}</table></div>` : ''}`);
+}
+function cashRow(t, w) {
+  const amt = `<b style="color:${t.amount > 0 ? '#17633a' : '#b0162f'}">${t.amount > 0 ? '+' : ''}${money(t.amount, t.currency)}</b>`;
+  let m;
+  if (t.match_status === 'eslesti') m = `<span class="pill g">✓ ${esc(t.match_label || 'Eşleşti')}</span>${w && t.match_kind === 'invoice' ? ` <button class="btn s" onclick="A.cashUnmatch(${t.id})">Geri al</button>` : ''}`;
+  else if (t.match_status === 'yok') m = `<span class="pill">Yok sayıldı${t.match_label ? ': ' + esc(t.match_label) : ''}</span>${w ? ` <button class="btn s" onclick="A.cashIgnore(${t.id},true)">Geri al</button>` : ''}`;
+  else m = `${(t.suggestions || []).map((s) => `<div class="row" style="margin:2px 0;gap:6px;align-items:center"><span class="pill ${s.score >= 80 ? 'g' : ''}">${s.kind === 'invoice' ? 'Fatura' : 'Influencer ödemesi'}</span> ${esc(s.label)} <span class="muted">${money(s.amount, s.currency)} · ${esc(s.why)}</span>${w ? ` <button class="btn s p" onclick="A.cashMatch(${t.id},'${s.kind}',${jsAttr(s.id)},${s.doc_missing ? 1 : 0})">Onayla</button>` : ''}</div>`).join('') || '<span class="muted">Öneri yok</span>'}
+    ${w ? `<div class="row" style="margin:2px 0;gap:6px"><button class="btn s" onclick="A.cashManual(${t.id},${t.amount > 0 ? 1 : 0},this)">Elle eşle</button><button class="btn s" onclick="A.cashIgnore(${t.id})">Yok say</button></div>` : ''}`;
+  return `<tr><td>${esc(t.date || '')}</td><td>${esc(t.account || '')}</td><td>${esc(t.description || '—')}${t.tx_type_tr ? `<div class="muted">${esc(t.tx_type_tr)}</div>` : ''}</td><td class="n">${amt}</td><td>${m}</td></tr>`;
+}
+A.cashSync = async (full, btn) => { btn.disabled = true; const old = btn.textContent; btn.textContent = full ? 'Tüm geçmiş çekiliyor…' : 'Güncelleniyor…';
+  try { const r = await api('/cash/sync', { body: { full } }); toast(`${r.accounts} hesap, ${r.transactions} hareket güncellendi${r.errors?.length ? ' · ' + r.errors.join('; ') : ''}`, 7000); route(); } finally { btn.disabled = false; btn.textContent = old; } };
+A.cashMatch = async (id, kind, target, docMissing) => {
+  if (kind === 'payable' && !confirm(docMissing ? 'Bu influencer’ın faturası/belgesi henüz gelmedi. Yine de ödeme “Ödendi” olarak işaretlensin mi?' : 'Influencer ödemesi bu banka hareketiyle “Ödendi” olarak işaretlenecek. Devam edilsin mi?')) return;
+  const r = await api(`/cash/transactions/${id}/match`, { body: { kind, target_id: target, confirm_no_doc: !!docMissing } });
+  toast(kind === 'invoice' ? (r.campaign_id ? 'Tahsilat kampanyaya işlendi' : r.note || 'Eşleştirildi') : 'Influencer ödemesi “Ödendi” yapıldı', 6000); route();
+};
+A.cashUnmatch = async (id) => { if (!confirm('Eşleşme kaldırılsın mı? Kampanyaya işlenen tahsilat iptal edilir.')) return; await api(`/cash/transactions/${id}/unmatch`, { body: {} }); toast('Eşleşme kaldırıldı'); route(); };
+A.cashIgnore = async (id, undo) => { const reason = undo ? '' : prompt('Neden eşleşme gerekmiyor? (ör. banka masrafı, virman, maaş)', ''); if (reason === null) return; await api(`/cash/transactions/${id}/ignore`, { body: undo ? { undo: true } : { reason } }); route(); };
+A.cashManual = async (id, incoming, btn) => {
+  const box = document.createElement('div'); box.className = 'row'; box.style.gap = '6px'; btn.parentElement.after(box);
+  if (incoming) {
+    const d = await api('/parasut/data'); const open = (d.invoices || []).filter((v) => v.remaining == null || v.remaining > 0.5);
+    box.innerHTML = `<select style="max-width:340px"><option value="">Açık fatura seçin…</option>${open.map((v) => `<option value="${esc(v.external_id)}">${esc((v.invoice_no || '') + ' · ' + (v.contact_name || '') + ' · ' + money(v.remaining ?? v.gross_total, v.currency === 'TRL' ? 'TRY' : v.currency || 'TRY'))}</option>`).join('')}</select><button class="btn s p">Eşle</button>`;
+    box.querySelector('button').onclick = () => { const v = box.querySelector('select').value; if (v) A.cashMatch(id, 'invoice', v, 0); };
+  } else if (can('inf.cost')) {
+    const d = await api('/payables?status=bekliyor');
+    box.innerHTML = `<select style="max-width:340px"><option value="">Bekleyen influencer ödemesi seçin…</option>${d.rows.map((p) => `<option value="${p.id}" data-doc="${p.doc_missing ? 1 : 0}">${esc(p.influencer + ' · ' + p.brand + ' · ' + money(p.breakdown?.to_influencer ?? p.amount, p.currency))}</option>`).join('')}</select><button class="btn s p">Eşle</button>`;
+    box.querySelector('button').onclick = () => { const s = box.querySelector('select'); if (s.value) A.cashMatch(id, 'payable', s.value, +s.selectedOptions[0].dataset.doc); };
+  } else box.innerHTML = '<span class="muted">Çıkışları influencer ödemeleriyle eşlemek için alış yetkisi gerekir.</span>';
+  btn.disabled = true;
+};
 function payablesTable(rows, { showCampaign = true } = {}) {
   const w = can('finance.w');
   return `<div class="scroll"><table><tr><th>Üretici</th>${showCampaign ? '<th>Kampanya</th>' : ''}<th class="n">Tutar (net)</th><th>Ödeme yöntemi</th><th>Vade</th><th>Belge</th><th>Durum</th><th></th></tr>

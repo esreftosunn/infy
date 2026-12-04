@@ -105,12 +105,18 @@ export function registerInfluencerFiles(ctx) {
     return { id, duplicate: !!dup, method_set, method_conflict };
   }, { maxBody: 18e6 });
 
-  R('GET', '/api/influencer-files/:id', ({ u, ws, p }) => {
+  R('GET', '/api/influencer-files/:id', ({ u, ws, p, query }) => {
     needDoc(u); const r = fileRow(p.id, ws);
     const f = path.join(DOCS_DIR, path.basename(r.stored_name));
     if (!f.startsWith(DOCS_DIR + path.sep) || !fs.existsSync(f)) throw new HttpErr(404, 'Belge dosyası bulunamadı');
-    audit(u, ws, 'belge indir', 'influencer', r.influencer_id, { file: r.id });
-    return { __file: fs.readFileSync(f), filename: r.name, type: r.mime };
+    let buf = fs.readFileSync(f);
+    // Görüntüleme: e-imzalı (PKCS#7) PDF zarfının içindeki PDF çıkarılır ki tarayıcı açabilsin; indirme ise orijinal dosyayı verir.
+    if (query?.view && r.mime === 'application/pdf' && buf[0] === 0x30) {
+      const s0 = buf.indexOf('%PDF-'); const e0 = buf.lastIndexOf('%%EOF');
+      if (s0 >= 0 && e0 > s0) { let e = e0 + 5; while (e < buf.length && (buf[e] === 0x0d || buf[e] === 0x0a)) e++; buf = buf.subarray(s0, e); }
+    }
+    audit(u, ws, query?.view ? 'belge görüntüle' : 'belge indir', 'influencer', r.influencer_id, { file: r.id });
+    return { __file: buf, filename: r.name, type: r.mime };
   });
 
   R('PUT', '/api/influencer-files/:id', ({ u, ws, p, body }) => {

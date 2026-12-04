@@ -9,6 +9,7 @@ import OpenAI from 'openai';
 import { DEFAULT_TERMS, computeProposalSummary, renderProposalHtml, renderHtmlToPdf, configurePdf } from './lib/proposal_renderer.js';
 import { registerFeatures, addMonths } from './lib/features.js';
 import { registerInfluencerFiles } from './lib/influencer_files.js';
+import { registerParasutCash } from './lib/parasut_cash.js';
 import { PAY_METHODS, payBreakdown, extraCost, methodFromTaxStatus } from './lib/payment_methods.js';
 import { callClaude, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_FAST_MODEL } from './lib/ai.js';
 import { registerCanva } from './lib/canva.js';
@@ -3688,6 +3689,7 @@ R('POST', '/api/client/:token/deliverables/:id/decision', ({ p, body }) => {
 // ---------- Kampanya sonrası özellikler (lib/features.js) ----------
 const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
 registerFeatures(FEAT);
+registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll });
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);
 const SHOOTS = { ...FEAT, CANVA };

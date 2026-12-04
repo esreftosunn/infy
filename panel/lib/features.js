@@ -151,8 +151,9 @@ export function registerFeatures(ctx) {
     audit(u, ws, 'ödenecek güncelle', 'influencer ödemesi', r.id, { from: { status: r.status, doc_received: r.doc_received }, to: { status: m.status, doc_received: m.doc_received ? 1 : 0 } });
     return { ok: true };
   });
-  R('POST', '/api/payables/:id/pay', ({ u, ws, p, body }) => {
-    need(u, 'finance.w'); need(u, 'inf.cost'); const r = payableRow(p.id, ws);
+  // Banka hareketi eşleştirmesi (lib/parasut_cash.js) de aynı ödeme mantığını kullanır: ctx.payPayable
+  ctx.payPayable = (u, ws, id, body = {}) => {
+    need(u, 'finance.w'); need(u, 'inf.cost'); const r = payableRow(id, ws);
     if (r.status !== 'bekliyor') throw new HttpErr(409, 'Bu kayıt ödenmeye uygun değil (' + r.status + ')');
     if (!r.doc_received && r.doc_type !== 'yok' && !body.confirm_no_doc) throw new HttpErr(409, 'Fatura/makbuz henüz gelmedi. Belgesiz ödemek için ayrıca onay verin.');
     const date = isDate(body.date) ? body.date : today();
@@ -165,7 +166,8 @@ export function registerFeatures(ctx) {
     run("UPDATE influencer_payables SET status='odendi', paid_at=?, finance_entry_id=? WHERE id=?", date, fe, r.id);
     audit(u, ws, 'influencer ödemesi yapıldı', 'influencer ödemesi', r.id, { amount: r.amount, paid: bd.to_influencer, tax: bd.to_state, method: r.payment_method, currency: r.currency, finance_entry: fe, tax_entry: feTax, without_doc: !r.doc_received && r.doc_type !== 'yok' });
     return { ok: true, finance_entry_id: fe, tax_entry_id: feTax, breakdown: bd };
-  });
+  };
+  R('POST', '/api/payables/:id/pay', ({ u, ws, p, body }) => ctx.payPayable(u, ws, p.id, body));
 
   // ======================================================================
   // 3) Kampanya sonuç raporu (müşteri versiyonunda alış fiyatı/marj yok)

@@ -1183,6 +1183,15 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       });
       return;
     }
+    if (u.pathname === '/v4/777/accounts') return send(200, { data: [
+      { id: 'a1', type: 'accounts', attributes: { name: 'Garanti TL', account_type: 'bank', currency: 'TRL', balance: '50000.0', bank_name: 'Garanti', iban: 'TR12 0006 2000 0000 0000 1234 56', archived: false } },
+      { id: 'a2', type: 'accounts', attributes: { name: 'Merkez Kasa', account_type: 'cash', currency: 'TRL', balance: '1500.0', archived: false } },
+      { id: 'a3', type: 'accounts', attributes: { name: 'Eski Hesap', account_type: 'bank', currency: 'TRL', balance: '0', archived: true } }], meta: { total_pages: 1 } });
+    if (u.pathname === '/v4/777/accounts/a1/transactions') return send(200, { data: [
+      { id: 't1', type: 'transactions', attributes: { date: '2026-12-03', transaction_type: 'account_debit', description: 'EFT CARI 7 GIDA LTD STI FATURA', debit_amount: '11880.0', credit_amount: '0.0', debit_currency: 'TRL' }, relationships: { debit_account: { data: { id: 'a1', type: 'accounts' } } } },
+      { id: 't2', type: 'transactions', attributes: { date: '2026-12-04', transaction_type: 'account_credit', description: 'Havale AYSE YEMEK reklam bedeli', debit_amount: '0.0', credit_amount: '12000.0', credit_currency: 'TRL' }, relationships: { credit_account: { data: { id: 'a1', type: 'accounts' } } } },
+      { id: 't3', type: 'transactions', attributes: { date: '2026-12-04', transaction_type: 'bank_fee', description: 'EFT masrafı', debit_amount: '15.5', credit_amount: '0', debit_currency: 'TRL' }, relationships: {} }], meta: { total_pages: 1 } });
+    if (u.pathname === '/v4/777/accounts/a2/transactions') return send(200, { data: [], meta: { total_pages: 1 } });
     if (u.pathname === '/v4/777/sales_invoices') {
       if (first429 && page === 2) { first429 = false; return send(429, { errors: [{ title: 'Too many' }] }, { 'Retry-After': '1' }); }
       const total = 30, pages = 2;
@@ -1362,8 +1371,40 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal((await c6('/parasut/sync', {})).s, 200);
     assert.equal((await c6('/brands/' + b1)).d.billing.invoices.length, 31, 'elle taşınan fatura korunmalı');
     assert.equal((await put6('/parasut/invoices/new1/brand', { brand_id: b1 })).s, 409);
+    // Kasa ve bankalar: bakiyeler, hareketler, fatura/ödeme eşleştirmesi (Paraşüt'e yazma yok)
+    {
+      const tdc = new DatabaseSync(PD + '/infy.db');
+      tdc.prepare("INSERT INTO parasut_invoices(ws,external_id,invoice_no,description,issue_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name,campaign_id) VALUES(1,'cash1','INF900','Kış','2026-12-01','TRY',9900,11880,11880,'7','Cari 7',?)").run(cid);
+      tdc.prepare("UPDATE influencers SET payment_method='fatura' WHERE id=?").run(i1);
+      const pyid = tdc.prepare("INSERT INTO influencer_payables(ws,campaign_id,influencer_id,source,amount,currency,fx_rate,doc_type,doc_received,status,payment_method,created_at) VALUES(1,?,?,'manuel',10000,'TRY',1,'fatura',1,'bekliyor','fatura',?)").run(cid, i1, new Date().toISOString()).lastInsertRowid;
+      tdc.close();
+      const posts0 = POSTED.length;
+      const sy = await c6('/cash/sync', {}); assert.equal(sy.s, 200, JSON.stringify(sy.d)); assert.equal(sy.d.accounts, 3); assert.equal(sy.d.transactions, 3);
+      assert.ok(!PCALLS.some((c) => c.includes('/a3/transactions')), 'arşivli hesabın hareketleri çekilmez');
+      const cs = (await c6('/cash')).d; assert.equal(cs.totals.TRY.toplam, 51500); assert.equal(cs.totals.TRY.banka, 50000); assert.equal(cs.totals.TRY.kasa, 1500);
+      assert.equal(cs.accounts.find((a) => a.id === 'a1').iban, 'TR12 •••• 3456'); assert.equal(cs.unmatched, 3);
+      let tx = (await c6('/cash/transactions')).d.rows; const T = (e) => tx.find((x) => x.description.includes(e));
+      assert.equal(T('CARI 7').amount, 11880); assert.equal(T('AYSE').amount, -12000); assert.equal(T('masrafı').amount, -15.5);
+      assert.equal(T('CARI 7').suggestions[0].kind, 'invoice'); assert.equal(T('CARI 7').suggestions[0].id, 'cash1');
+      assert.equal(T('AYSE').suggestions[0].kind, 'payable'); assert.equal(+T('AYSE').suggestions[0].id, pyid);
+      const col0 = (await c6('/campaigns/' + cid)).d.finance.collected;
+      assert.equal((await c6(`/cash/transactions/${T('CARI 7').id}/match`, { kind: 'payable', target_id: pyid })).s, 400);
+      const m1 = await c6(`/cash/transactions/${T('CARI 7').id}/match`, { kind: 'invoice', target_id: 'cash1' }); assert.equal(m1.s, 200, JSON.stringify(m1.d)); assert.equal(m1.d.campaign_id, cid);
+      assert.equal((await c6('/campaigns/' + cid)).d.finance.collected, col0 + 11880);
+      assert.equal((await c6(`/cash/transactions/${T('CARI 7').id}/match`, { kind: 'invoice', target_id: 'cash1' })).s, 409);
+      assert.equal((await c6(`/cash/transactions/${T('CARI 7').id}/unmatch`, {})).s, 200); assert.equal((await c6('/campaigns/' + cid)).d.finance.collected, col0);
+      assert.equal((await c6(`/cash/transactions/${T('CARI 7').id}/match`, { kind: 'invoice', target_id: 'cash1' })).s, 200); assert.equal((await c6('/campaigns/' + cid)).d.finance.collected, col0 + 11880);
+      const m2 = await c6(`/cash/transactions/${T('AYSE').id}/match`, { kind: 'payable', target_id: pyid }); assert.equal(m2.s, 200, JSON.stringify(m2.d));
+      const pdb6 = new DatabaseSync(PD + '/infy.db'); assert.equal(pdb6.prepare('SELECT status, paid_at FROM influencer_payables WHERE id=?').get(pyid).status, 'odendi');
+      assert.equal(pdb6.prepare("SELECT amount FROM finance_entries WHERE kind='payment' AND note LIKE ?").get(`%#${pyid}%`).amount, 12000); pdb6.close();
+      assert.equal((await c6(`/cash/transactions/${T('AYSE').id}/unmatch`, {})).s, 409);
+      assert.equal((await c6(`/cash/transactions/${T('masrafı').id}/ignore`, { reason: 'Banka masrafı' })).s, 200);
+      assert.equal((await c6('/cash/transactions?status=acik')).d.rows.length, 0); assert.equal((await c6('/cash/transactions?status=eslesti')).d.rows.length, 2);
+      assert.equal((await c6('/cash/sync', {})).s, 200); tx = (await c6('/cash/transactions')).d.rows; assert.equal(tx.length, 3); assert.equal(tx.filter((x) => x.match_status === 'eslesti').length, 2, 'yeniden eşitleme eşleşmeleri korur');
+      assert.equal(POSTED.length, posts0, 'kasa/banka işlemleri Paraşüt’e yazmaz');
+    }
   } finally { ps.kill(); pmock.close(); }
-  ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma; influencer listesi (bağlantılı kullanıcı adı, 400K/oran/Barter, kara liste, tekrar aktarımda güncelleme); seç ve sil (geçmişi bozan kayıtlar atlanır), bağlantıdan görsel (iç ağ engeli)');
+  ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), kasa/banka bakiyeleri ve hareket eşleştirme (tahsilat ↔ fatura, çıkış ↔ influencer ödemesi, yok say, geri al), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma; influencer listesi (bağlantılı kullanıcı adı, 400K/oran/Barter, kara liste, tekrar aktarımda güncelleme); seç ve sil (geçmişi bozan kayıtlar atlanır), bağlantıdan görsel (iç ağ engeli)');
 }
 // 25. Web sitesi başvuruları → panel: CORS, bot tuzağı, bildirim, markaya/havuza ekleme, eski site kayıtlarını aktarma
 {
