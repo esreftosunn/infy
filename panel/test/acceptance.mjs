@@ -1233,6 +1233,20 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const ipv2 = (await c6('/import/preview', { rows: ip2.rows, map: ip2.guess })).d; assert.equal(ipv2[0].action, 'güncelle'); assert.equal(ipv2[1].action, 'mükerrer');
     assert.equal((await c6('/import/commit', { rows: ip2.rows, map: ip2.guess })).d.güncelle, 1);
     assert.equal((await c6('/influencers')).d.find((i) => i.id === lz.id).accounts[0].followers, 52000);
+    // Seç ve sil: kampanyaya dönüşmüş teklif ve teklifte kullanılan influencer atlanır; diğerleri silinir
+    const bcmp = (await c6('/campaigns/' + cid)).d; const bqid = bcmp.quote_id || bcmp.quote?.id; assert.ok(bqid);
+    const bUsedInf = (await c6('/quotes/' + bqid)).d.lines.find((l) => l.influencer_id).influencer_id;
+    const bsh = await c6('/shoots', { date: '2026-12-20', start_time: '10:00', influencer_id: lz.id, brand_id: b1 }); assert.equal(bsh.s, 200, JSON.stringify(bsh.d));
+    let bdel = (await c6('/bulk-delete', { items: [{ kind: 'quote', id: bqid }, { kind: 'influencer', id: bUsedInf }, { kind: 'influencer', id: lz.id }, { kind: 'shoot', id: bsh.d.id }] })).d;
+    assert.equal(bdel.deleted.shoot, 1); assert.equal(bdel.deleted.quote, 0); assert.equal(bdel.deleted.influencer, 1, 'çekimi aynı istekte silinen influencer da silinir');
+    assert.ok(bdel.skipped.some((x) => x.kind === 'quote' && /Kampanya/.test(x.reason))); assert.ok(bdel.skipped.some((x) => x.id === bUsedInf && /teklifte/.test(x.reason)));
+    assert.ok(!(await c6('/influencers')).d.some((i) => i.id === lz.id)); assert.ok((await c6('/quotes/' + bqid)).s === 200);
+    assert.equal((await c6('/bulk-delete', { items: [{ kind: 'kampanya', id: cid }] })).s, 400);
+    // Bağlantıdan görsel: iç ağ adresi indirilmez (SSRF), kayıt bağlantıyla yapılır ve uyarı döner
+    const put6b = async (path, body) => { const r = await fetch('http://localhost:3992/api' + path, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie: ck }, body: JSON.stringify(body) }); return { s: r.status, d: await r.json().catch(() => ({})) }; };
+    const blg = await put6b('/brands/' + b1, { logo_url: 'https://127.0.0.1/logo.png' }); assert.equal(blg.s, 200); assert.match(blg.d.warning, /indirilemedi/); assert.equal(blg.d.logo_url, 'https://127.0.0.1/logo.png');
+    const bmf = await c6('/media/fetch', { url: 'https://localhost/x.png' }); assert.equal(bmf.s, 422); assert.match(bmf.d.error, /görsel alınamadı/);
+    assert.equal((await put6b('/brands/' + b1, { logo_url: '' })).s, 200);
     // Aynı şirketin başka markası: tek faturayı taşı; yeniden aktarma ve eşitleme bunu ezmez; kampanyalı fatura taşınmaz
     const put6 = async (path, body) => { const r = await fetch('http://localhost:3992/api' + path, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie: ck }, body: JSON.stringify(body) }); return { s: r.status, d: await r.json().catch(() => ({})) }; };
     assert.equal((await put6('/parasut/invoices/d4/brand', { brand_id: b1 })).s, 200);
@@ -1242,7 +1256,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal((await c6('/brands/' + b1)).d.billing.invoices.length, 31, 'elle taşınan fatura korunmalı');
     assert.equal((await put6('/parasut/invoices/new1/brand', { brand_id: b1 })).s, 409);
   } finally { ps.kill(); pmock.close(); }
-  ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma; influencer listesi (bağlantılı kullanıcı adı, 400K/oran/Barter, kara liste, tekrar aktarımda güncelleme)');
+  ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma; influencer listesi (bağlantılı kullanıcı adı, 400K/oran/Barter, kara liste, tekrar aktarımda güncelleme); seç ve sil (geçmişi bozan kayıtlar atlanır), bağlantıdan görsel (iç ağ engeli)');
 }
 // 25. Web sitesi başvuruları → panel: CORS, bot tuzağı, bildirim, markaya/havuza ekleme, eski site kayıtlarını aktarma
 {

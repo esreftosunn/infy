@@ -43,6 +43,37 @@ export async function safeFetchImage(raw, { maxBytes = 25 * 1024 * 1024, timeout
   throw new Error('Çok fazla yönlendirme');
 }
 
+// Bir web sayfasının temsil görselini bul (og:image, twitter:image, apple-touch-icon, ikon). Yalnızca herkese açık https, yönlendirmeler denetlenir.
+export async function findPageImage(raw, { timeoutMs = 12_000, maxBytes = 2 * 1024 * 1024 } = {}) {
+  let url = raw;
+  for (let hop = 0; hop < 4; hop++) {
+    const u = await assertPublicHttps(url);
+    const r = await fetch(u.href, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; InfyPanel/1.0; +https://panel.infy.com.tr)', Accept: 'text/html,application/xhtml+xml' } });
+    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { url = new URL(r.headers.get('location'), u).href; continue; }
+    if (!r.ok) throw new Error('Sayfa açılamadı (HTTP ' + r.status + ')');
+    if (!/html/i.test(r.headers.get('content-type') || '')) throw new Error('Bağlantı bir görsel ya da web sayfası değil');
+    const buf = Buffer.from(await r.arrayBuffer()).subarray(0, maxBytes);
+    const html = buf.toString('utf8');
+    const attr = (tag, name) => new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i').exec(tag)?.slice(2).find((x) => x != null);
+    const cands = [];
+    for (const m of html.matchAll(/<meta\b[^>]*>/gi)) {
+      const key = (attr(m[0], 'property') || attr(m[0], 'name') || attr(m[0], 'itemprop') || '').toLowerCase();
+      const c = attr(m[0], 'content');
+      if (c && ['og:image', 'og:image:secure_url', 'og:image:url', 'twitter:image', 'twitter:image:src', 'image'].includes(key)) cands.push({ u: c, w: key.startsWith('og') ? 3 : 2 });
+    }
+    for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
+      const rel = (attr(m[0], 'rel') || '').toLowerCase(), href = attr(m[0], 'href'); if (!href) continue;
+      if (/apple-touch-icon/.test(rel)) cands.push({ u: href, w: 1.5 });
+      else if (/\bicon\b/.test(rel) && !/\.ico(\?|$)/i.test(href)) cands.push({ u: href, w: 1 + (+(/(\d+)x\d+/.exec(attr(m[0], 'sizes') || '')?.[1] || 0) / 1000) });
+    }
+    const dec = (x) => x.replace(/&amp;/g, '&').replace(/&#x2F;/gi, '/').replace(/&#47;/g, '/');
+    const best = cands.sort((a, b) => b.w - a.w).map((c) => { try { return new URL(dec(c.u), u).href; } catch { return null; } }).find((x) => x && /^https:/i.test(x));
+    if (!best) throw new Error('Sayfada paylaşım görseli ya da logo bulunamadı');
+    return best;
+  }
+  throw new Error('Çok fazla yönlendirme');
+}
+
 // ---------- Yüklenen görsel doğrulama (uzantı + içerik imzası) ----------
 export function sniffImage(buf, ext) {
   const b = buf.subarray(0, 16);

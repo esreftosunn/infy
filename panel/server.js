@@ -14,7 +14,7 @@ import { registerReports } from './lib/reports.js';
 import { registerShoots } from './lib/shoots.js';
 import { registerFinanceInsights } from './lib/finance_insights.js';
 import { registerAssistant } from './lib/assistant.js';
-import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC } from './lib/security.js';
+import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, safeFetchImage, findPageImage } from './lib/security.js';
 
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
 // .env.local (öncelikli) ve .env dosyalarını yükle (ortam değişkeni zaten tanımlıysa ezme)
@@ -705,25 +705,27 @@ R('GET', '/api/brands', ({ u, ws, query }) => {
       WHERE pi.ws=? AND COALESCE(pi.brand_id, pc.brand_id) IS NOT NULL GROUP BY bid, pi.currency`, ws)) (billed[r.bid] ||= []).push({ currency: r.currency || 'TRY', net: r2(r.net || 0), remaining: r2(r.rem), count: r.n, last: r.last });
   return rows.map((b) => ({ ...b, billed: billed[b.id] || [] }));
 });
-R('POST', '/api/brands', ({ u, ws, body }) => {
+R('POST', '/api/brands', async ({ u, ws, body }) => {
   need(u, 'brand.w'); if (!body.name) throw new HttpErr(400, 'Marka adı zorunlu');
+  const imgWarn = await localizeField(body, 'logo_url');
   const id = run('INSERT INTO brands(ws,name,sector,logo_url,owner_id,est_budget,currency,next_step,follow_up,contacts,notes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', ws, body.name, body.sector || '', cleanLogo(body.logo_url), body.owner_id || u.id, num(body.est_budget), body.currency || 'TRY', body.next_step || '', body.follow_up || null, JSON.stringify(body.contacts || []), body.notes || '', now()).lastInsertRowid;
-  audit(u, ws, 'oluştur', 'marka', id, { name: body.name }); return { id };
+  audit(u, ws, 'oluştur', 'marka', id, { name: body.name }); return { id, logo_url: body.logo_url || null, warning: imgWarn };
 });
 R('GET', '/api/brands/:id', ({ ws, p, u }) => {
   const b = owned('brands', p.id, ws); b.contacts = J(b.contacts, []);
   if (!can(u, 'finance.r')) { delete b.tax_number; delete b.tax_office; delete b.billing_address; }
   return { ...b, billing: can(u, 'finance.r') ? brandBilling(ws, b.id) : null, interactions: all('SELECT x.*, u.name user FROM interactions x LEFT JOIN users u ON u.id=x.user_id WHERE brand_id=? ORDER BY date DESC', b.id), opportunities: all('SELECT * FROM opportunities WHERE brand_id=? ORDER BY id DESC', b.id), quotes: all('SELECT id,opportunity_id,version,package_name,status,approved_at,currency FROM quotes WHERE brand_id=? ORDER BY id DESC', b.id), shortlists: all('SELECT * FROM shortlists WHERE brand_id=?', b.id), campaigns: all('SELECT id,name,status FROM campaigns WHERE brand_id=?', b.id) };
 });
-R('PUT', '/api/brands/:id', ({ u, ws, p, body }) => {
+R('PUT', '/api/brands/:id', async ({ u, ws, p, body }) => {
   need(u, 'brand.w'); const b = owned('brands', p.id, ws);
+  const imgWarn = body.logo_url !== undefined && body.logo_url !== b.logo_url ? await localizeField(body, 'logo_url') : null;
   run('UPDATE brands SET name=?,sector=?,logo_url=?,owner_id=?,est_budget=?,currency=?,next_step=?,follow_up=?,contacts=?,notes=? WHERE id=?',
     body.name ?? b.name, body.sector ?? b.sector, body.logo_url !== undefined ? cleanLogo(body.logo_url) : b.logo_url, body.owner_id ?? b.owner_id, num(body.est_budget ?? b.est_budget), body.currency ?? b.currency, body.next_step ?? b.next_step, body.follow_up !== undefined ? (body.follow_up || null) : b.follow_up, body.contacts !== undefined ? JSON.stringify(body.contacts || []) : b.contacts, body.notes ?? b.notes, p.id);
   if (can(u, 'finance.w') || can(u, 'brand.w')) {
     const f = (k, n) => body[k] !== undefined ? String(body[k] ?? '').trim().slice(0, n) : b[k];
     run('UPDATE brands SET legal_name=?, tax_number=?, tax_office=?, billing_address=? WHERE id=?', f('legal_name', 200), f('tax_number', 20), f('tax_office', 80), f('billing_address', 500), p.id);
   }
-  audit(u, ws, 'güncelle', 'marka', +p.id, body.logo_url !== undefined && body.logo_url !== b.logo_url ? { logo: body.logo_url ? 'değişti' : 'kaldırıldı' } : undefined); return { ok: true };
+  audit(u, ws, 'güncelle', 'marka', +p.id, body.logo_url !== undefined && body.logo_url !== b.logo_url ? { logo: body.logo_url ? 'değişti' : 'kaldırıldı' } : undefined); return { ok: true, logo_url: one('SELECT logo_url FROM brands WHERE id=?', b.id).logo_url, warning: imgWarn };
 });
 R('POST', '/api/brands/:id/interactions', ({ u, ws, p, body }) => { owned('brands', p.id, ws); run('INSERT INTO interactions(brand_id,date,note,user_id) VALUES(?,?,?,?)', p.id, body.date || today(), body.note, u.id); return { ok: true }; });
 R('POST', '/api/opportunities', ({ u, ws, body }) => {
@@ -752,17 +754,19 @@ R('GET', '/api/influencers', ({ u, ws, query }) => {
   return rows;
 });
 R('GET', '/api/influencers/:id', ({ u, ws, p }) => infFull(u, owned('influencers', p.id, ws)));
-R('POST', '/api/influencers', ({ u, ws, body }) => {
+R('POST', '/api/influencers', async ({ u, ws, body }) => {
   need(u, 'inf.w'); if (!body.name) throw new HttpErr(400, 'Ad zorunlu');
+  const imgWarn = await localizeField(body, 'photo_url');
   const demo = body.demographics ? (typeof body.demographics === 'string' ? body.demographics : JSON.stringify(body.demographics)) : null;
   const id = run('INSERT INTO influencers(ws,name,city,language,categories,manager,contact_email,contact_phone,portfolio,availability,notes,audience,photo_url,demographics,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     ws, body.name, body.city || '', body.language || 'Türkçe', body.categories || '', body.manager || '', body.contact_email || '', body.contact_phone || '', body.portfolio || '', body.availability || '', body.notes || '', body.audience || '', body.photo_url || null, demo, now()).lastInsertRowid;
   if (body.handle) { const a = normAccount(body.platform || 'instagram', body.handle, body.url); run('INSERT INTO accounts(influencer_id,platform,handle,url,followers,avg_views,er,metric_source,metric_updated) VALUES(?,?,?,?,?,?,?,?,?)',
     id, a.platform, a.handle, a.url, numK(body.followers), numK(body.avg_views), num(body.er), body.followers ? body.metric_source || 'Manuel' : null, body.followers ? today() : null); }
-  audit(u, ws, 'oluştur', 'influencer', id); return { id };
+  audit(u, ws, 'oluştur', 'influencer', id); return { id, warning: imgWarn };
 });
-R('PUT', '/api/influencers/:id', ({ u, ws, p, body }) => {
+R('PUT', '/api/influencers/:id', async ({ u, ws, p, body }) => {
   need(u, 'inf.w'); const cur = owned('influencers', p.id, ws);
+  const imgWarn = body.photo_url !== undefined && body.photo_url !== cur.photo_url ? await localizeField(body, 'photo_url') : null;
   const demo = body.demographics !== undefined ? (body.demographics ? (typeof body.demographics === 'string' ? body.demographics : JSON.stringify(body.demographics)) : null) : cur.demographics;
   const photo = body.photo_url !== undefined ? (body.photo_url || null) : cur.photo_url;
   run('UPDATE influencers SET name=?,city=?,language=?,categories=?,manager=?,contact_email=?,contact_phone=?,portfolio=?,availability=?,notes=?,audience=?,audience_source=?,audience_updated=?,photo_url=?,demographics=? WHERE id=?',
@@ -772,7 +776,7 @@ R('PUT', '/api/influencers/:id', ({ u, ws, p, body }) => {
       body.blacklisted !== undefined ? (body.blacklisted && body.blacklisted !== '0' ? 1 : 0) : cur.blacklisted || 0, g('blacklist_reason', 300), cur.id);
     if (can(u, 'inf.cost') && (body.list_budget !== undefined || body.barter !== undefined)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', body.list_budget !== undefined ? num(body.list_budget) : cur.list_budget, body.barter !== undefined ? (body.barter && body.barter !== '0' ? 1 : 0) : cur.barter || 0, cur.id); }
   audit(u, ws, 'güncelle', 'influencer', +p.id, { fields: Object.keys(body).filter((k) => k !== 'notes' && String(body[k] ?? '') !== String(cur[k] ?? '')) });
-  return { ok: true };
+  return { ok: true, photo_url: one('SELECT photo_url FROM influencers WHERE id=?', cur.id).photo_url, warning: imgWarn };
 });
 R('POST', '/api/influencers/:id/accounts', ({ u, ws, p, body }) => {
   need(u, 'inf.w'); owned('influencers', p.id, ws);
@@ -3240,6 +3244,100 @@ R('POST', '/api/uploads', ({ body }) => {
   const fname = `${Date.now()}-${crypto.randomBytes(16).toString('hex')}${ext}`;
   fs.writeFileSync(path.join(UPLOADS_DIR, fname), buf);
   return { url: '/uploads/' + fname };
+});
+
+// ---------- Bağlantıdan görsel: dış adresteki fotoğraf/logo indirilip /uploads'a kaydedilir ----------
+// Instagram/CDN gibi başka sitelerde gösterilmeyen ya da süresi dolan görseller de böylece panelde görünür.
+// Bağlantı bir web sayfasıysa (marka sitesi, profil) sayfanın paylaşım görseli/logosu bulunur.
+const IMG_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/webp': '.webp', 'image/svg+xml': '.svg' };
+async function localizeImage(raw) {
+  const s0 = String(raw ?? '').trim();
+  if (!s0 || /^\/uploads\/[\w.-]+$/.test(s0)) return s0 || null;
+  const url = /^https?:\/\//i.test(s0) ? s0.replace(/^http:/i, 'https:') : 'https://' + s0.replace(/^\/+/, '');
+  let img;
+  try { img = await safeFetchImage(url, { maxBytes: 10e6, timeoutMs: 12_000 }); }
+  catch (e) {
+    if (!/Görsel değil/.test(e.message)) throw e;
+    img = await safeFetchImage(await findPageImage(url), { maxBytes: 10e6, timeoutMs: 12_000 });
+  }
+  const ext = IMG_EXT[img.type];
+  if (!ext) throw new Error('Desteklenmeyen görsel türü (PNG, JPG, WEBP, SVG)');
+  if (!sniffImage(img.buf, ext)) throw new Error('Görsel içeriği güvenli değil ya da bozuk');
+  const fname = `${Date.now()}-${crypto.randomBytes(16).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOADS_DIR, fname), img.buf);
+  return '/uploads/' + fname;
+}
+// Kayıt sırasında: indirilemezse bağlantı olduğu gibi kalır, kullanıcıya uyarı döner
+async function localizeField(body, key) {
+  const v = body?.[key];
+  if (typeof v !== 'string' || !v.trim() || /^\/uploads\//.test(v.trim()) || !/^(https?:\/\/|www\.)/i.test(v.trim())) return null;
+  try { body[key] = await localizeImage(v); return null; } catch (e) { body[key] = v.trim(); return `Görsel indirilemedi (${e.message}); bağlantı olduğu gibi kaydedildi.`; }
+}
+const MEDIA_LIMIT = rateLimiter({ windowMs: 10 * 60 * 1000, max: 60 });
+R('POST', '/api/media/fetch', async ({ u, body, req }) => {
+  if (!['brand.w', 'inf.w', 'quote.w', 'deliv.w', 'campaign.w'].some((p) => can(u, p))) throw new HttpErr(403, 'Bu işlem için yetkiniz yok');
+  if (!MEDIA_LIMIT('m:' + u.id).ok) throw new HttpErr(429, 'Çok fazla istek, biraz sonra tekrar deneyin');
+  const url = String(body?.url || '').trim(); if (!url) throw new HttpErr(400, 'Bağlantı gerekli');
+  try { return { url: await localizeImage(url) }; } catch (e) { throw new HttpErr(422, `Bu bağlantıdan görsel alınamadı: ${e.message}. Görseli bilgisayarınıza indirip “Yükle” ile ekleyebilirsiniz.`); }
+});
+// Kayıtlı dış bağlantılı logo ve fotoğrafları toplu indir (sahip / marka+influencer yazma)
+R('POST', '/api/media/localize-all', async ({ u, ws }) => {
+  if (!(can(u, 'brand.w') && can(u, 'inf.w'))) throw new HttpErr(403, 'Bu işlem için yetkiniz yok');
+  const out = { ok: 0, failed: [] };
+  const jobs = [
+    ...all("SELECT id, name, logo_url v FROM brands WHERE ws=? AND logo_url LIKE 'http%'", ws).map((r) => ({ ...r, t: 'brands', col: 'logo_url' })),
+    ...all("SELECT id, name, photo_url v FROM influencers WHERE ws=? AND photo_url LIKE 'http%'", ws).map((r) => ({ ...r, t: 'influencers', col: 'photo_url' })),
+  ].slice(0, 300);
+  for (const j of jobs) {
+    try { const local = await localizeImage(j.v); run(`UPDATE ${j.t} SET ${j.col}=? WHERE id=? AND ws=?`, local, j.id, ws); out.ok++; }
+    catch (e) { out.failed.push({ name: j.name, error: e.message }); }
+  }
+  audit(u, ws, 'görselleri indir', 'medya', null, { ok: out.ok, failed: out.failed.length });
+  return out;
+});
+
+// ---------- Seç ve sil (toplu silme): teklif, PDF sunum, çekim, rapor, influencer ----------
+// Geçmişi bozacak kayıtlar silinmez, nedeniyle "atlandı" olarak döner (ör. kampanyaya dönüşmüş teklif, teklif/kampanyada kullanılan influencer).
+R('POST', '/api/bulk-delete', ({ u, ws, body }) => {
+  const items = (Array.isArray(body?.items) ? body.items : []).slice(0, 2000).map((x) => ({ kind: String(x?.kind || ''), id: +x?.id })).filter((x) => x.id > 0)
+    .sort((a, b) => (a.kind === 'influencer') - (b.kind === 'influencer')); // önce çekim/teklif/rapor, sonra influencer (bağlı kaydı aynı istekte silinen influencer da silinebilsin)
+  if (!items.length) throw new HttpErr(400, 'Silinecek kayıt seçin');
+  const PERM = { quote: ['quote.w'], proposal: ['quote.w'], shoot: ['campaign.w', 'deliv.w'], report: ['deliv.w'], influencer: ['inf.w'] };
+  for (const k of new Set(items.map((x) => x.kind))) { if (!PERM[k]) throw new HttpErr(400, 'Geçersiz tür: ' + k); if (!PERM[k].some((p) => can(u, p))) throw new HttpErr(403, 'Bu kayıtları silme yetkiniz yok'); }
+  const deleted = { quote: 0, proposal: 0, shoot: 0, report: 0, influencer: 0 }, skipped = [];
+  const skip = (x, name, reason) => skipped.push({ kind: x.kind, id: x.id, name, reason });
+  db.exec('BEGIN');
+  try {
+    for (const x of items) {
+      if (x.kind === 'quote') {
+        const q = one('SELECT id, package_name, version, status FROM quotes WHERE id=? AND ws=?', x.id, ws); if (!q) continue;
+        const nm = `${q.package_name} v${q.version}`;
+        if (one('SELECT id FROM campaigns WHERE quote_id=?', q.id)) { skip(x, nm, 'Kampanyaya dönüşmüş teklif silinemez'); continue; }
+        if (/onay/i.test(q.status || '')) { skip(x, nm, 'Onaylanmış teklif silinemez'); continue; }
+        run('UPDATE opportunities SET approved_quote_id=NULL WHERE approved_quote_id=?', q.id);
+        run('DELETE FROM quotes WHERE id=?', q.id); audit(u, ws, 'sil', 'teklif', q.id, { name: nm }); deleted.quote++;
+      } else if (x.kind === 'proposal') {
+        const pr = one('SELECT id, title, version FROM proposals WHERE id=? AND ws=?', x.id, ws); if (!pr) continue;
+        run('DELETE FROM proposals WHERE id=?', pr.id); audit(u, ws, 'sil', 'PDF sunum', pr.id, { name: `${pr.title} v${pr.version}` }); deleted.proposal++;
+      } else if (x.kind === 'shoot') {
+        const sh = one('SELECT id, date FROM shoots WHERE id=? AND ws=?', x.id, ws); if (!sh) continue;
+        run('DELETE FROM shoots WHERE id=?', sh.id); audit(u, ws, 'sil', 'çekim', sh.id, { date: sh.date }); deleted.shoot++;
+      } else if (x.kind === 'report') {
+        const r = one('SELECT id, title FROM reports WHERE id=? AND ws=?', x.id, ws); if (!r) continue;
+        run('DELETE FROM reports WHERE id=?', r.id); audit(u, ws, 'sil', 'rapor', r.id, { title: r.title }); deleted.report++;
+      } else if (x.kind === 'influencer') {
+        const i = one('SELECT id, name FROM influencers WHERE id=? AND ws=?', x.id, ws); if (!i) continue;
+        const used = [['quote_lines', 'teklifte'], ['deliverables', 'kampanya içeriğinde'], ['influencer_payables', 'ödeme kaydında'], ['finance_entries', 'finans kaydında'], ['influencer_docs', 'belgelerde'], ['shoots', 'çekim takviminde']]
+          .filter(([t]) => one(`SELECT 1 x FROM ${t} WHERE influencer_id=? LIMIT 1`, i.id)).map(([, l]) => l);
+        if (used.length) { skip(x, i.name, `Geçmiş kayıtlarda kullanılıyor (${used.join(', ')}); silmek yerine kara listeye alabilirsiniz`); continue; }
+        run('DELETE FROM shortlist_items WHERE influencer_id=?', i.id);
+        run("UPDATE applications SET influencer_id=NULL, status=CASE WHEN status='eklendi' THEN 'incelendi' ELSE status END WHERE influencer_id=?", i.id);
+        run('DELETE FROM influencers WHERE id=?', i.id); audit(u, ws, 'sil', 'influencer', i.id, { name: i.name }); deleted.influencer++;
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return { deleted, total: Object.values(deleted).reduce((a, b) => a + b, 0), skipped };
 });
 
 // ---------- Influencer Teklifi Oluştur (16:9 şablonlu sunum + PDF + sürümlü revizyon) ----------

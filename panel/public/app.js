@@ -24,6 +24,12 @@ const FIELD_TR = { name: 'Ad', platform: 'Platform', handle: 'Kullanıcı adı',
 const profileUrl = (a) => { const h = String(a?.handle || '').replace(/^@+/, '').replace(/\/+$/, ''); if (!h) return ''; const p = a?.platform || 'instagram'; return p === 'tiktok' ? `https://www.tiktok.com/@${h}` : p === 'youtube' ? `https://www.youtube.com/@${h}` : p === 'instagram' ? `https://www.instagram.com/${h}/` : (a?.url || ''); };
 const hlink = (a) => { const h = String(a?.handle || '').replace(/^@+/, '').replace(/\/+$/, ''); if (!h) return ''; const u = profileUrl(a); return u ? `<a class="hl" href="${esc(safeUrl(u))}" target="_blank" rel="noopener" title="${esc(a?.platform || 'instagram')} profilini aç">@${esc(h)}</a>` : '@' + esc(h); };
 const blPill = (i) => i?.blacklisted ? `<span class="pill r" title="${esc(i.blacklist_reason || '')}">Kara liste</span>` : '';
+// Seç ve sil: her liste kendi seçim kümesini tutar; silme sunucuda geçmişi bozan kayıtları atlar
+const BSEL = {};
+const bsSet = (k) => (BSEL[k] ||= new Set());
+const bsBox = (k, id, label = '') => `<input type="checkbox" class="bsel" data-k="${k}" data-id="${esc(id)}" ${bsSet(k).has(String(id)) ? 'checked' : ''} onclick="event.stopPropagation()" onchange="A.bsToggle('${k}',this)" aria-label="${esc(label || 'Seç')}">`;
+const bsAllBox = (k, ids) => `<input type="checkbox" class="bsall" data-k="${k}" ${ids.length && ids.every((i) => bsSet(k).has(String(i))) ? 'checked' : ''} onchange='A.bsAll("${k}",this,${jsAttr(ids.map(String))})' aria-label="Tümünü seç">`;
+const bsBar = (k, noun) => `<div class="bsbar" data-k="${k}" ${bsSet(k).size ? '' : 'hidden'}><b><span class="bsn">${bsSet(k).size}</span> ${noun} seçili</b><button class="btn s" onclick="A.bsClear('${k}')">Seçimi temizle</button><button class="btn s danger" onclick="A.bsDel('${k}')">Seçilenleri sil</button></div>`;
 let ME = null;
 const can = (p) => ME?.user.perms.includes('*') || ME?.user.perms.includes(p);
 window.A = {};
@@ -285,7 +291,7 @@ async function shootsPage(_id, _sub, qs = {}) {
   const place = (s) => s.location || s.address ? (s.maps_url ? `<a href="${esc(safeUrl(s.maps_url))}" target="_blank" rel="noopener">${esc(s.location || s.address)}</a>` : esc(s.location || s.address)) : '';
   const st = (s) => { const [t, c] = SH_ST[s.status] || [s.status, '']; return `<span class="pill ${c}">${t}</span>`; };
   const item = (s) => `<div class="shoot st-${esc(s.status)}" ${W ? `role="button" tabindex="0" onclick="if(!event.target.closest('a'))A.shootEdit(${s.id})" onkeydown="if(event.key==='Enter')A.shootEdit(${s.id})"` : ''}>
-    <div class="row" style="margin:0"><b class="grow">${esc(s.start_time || 'Saat yok')}${s.end_time ? '–' + esc(s.end_time) : ''}</b>${st(s)}</div>
+    <div class="row" style="margin:0">${W ? bsBox('shoots', s.id, 'Çekimi seç') : ''}<b class="grow">${esc(s.start_time || 'Saat yok')}${s.end_time ? '–' + esc(s.end_time) : ''}</b>${st(s)}</div>
     <div><b>${esc(s.influencer || s.title || '')}</b> ${handle(s)}</div>
     ${s.brand || s.campaign ? `<div class="muted">${esc([s.brand, s.campaign].filter(Boolean).join(' · '))}</div>` : ''}
     ${place(s) ? `<div>📍 ${place(s)}</div>` : ''}${s.assignee ? `<div class="muted">Sorumlu: ${esc(s.assignee)}</div>` : ''}</div>`;
@@ -312,6 +318,7 @@ async function shootsPage(_id, _sub, qs = {}) {
     <select name="influencer_id"><option value="">Tüm influencerlar</option>${opt(infs, f.influencer_id)}</select>
     <select name="assignee_id"><option value="">Tüm sorumlular</option>${opt(team, f.assignee_id)}</select>
   </form>
+  ${W && view !== 'ay' ? `<div class="row" style="margin:6px 0">${bsAllBox('shoots', d.rows.map((x) => x.id))}<span class="muted">Bu görünümdeki tüm çekimleri seç</span></div>${bsBar('shoots', 'çekim')}` : ''}
   ${body}
   <div class="card plancard"><h3>Çekim planı (Infy şablonu)</h3>
     <p class="muted">${planReady ? `Bu görünümdeki çekimlerden Canva'daki “Çekim Planı” düzeninde sunum hazırlanır: kapak (marka logosu), Çekim Tarihleri, takipçi · kullanıcı adı · tarih · saat tablosu, Teşekkürler. Fiyat ve iç not girmez.` : 'Çekim planı hazırlamak için yukarıdan bir marka ya da kampanya seçin.'}</p>
@@ -513,6 +520,22 @@ A.pbiUse = (btn) => {
 };
 A.pbiRow = (sel) => { const nm = sel.closest('tr').querySelector('[name=nm]'); nm.hidden = sel.value !== 'new'; if (sel.value === 'new' && !nm.value) nm.focus(); };
 A.pbiAll = (mode) => { document.querySelectorAll('#pbi tr[data-id]').forEach((tr) => { const s = tr.querySelector('[name=act]'); s.value = mode === 'reset' ? tr.dataset.sug : mode; A.pbiRow(s); }); };
+A.bsToggle = (k, el) => { el.checked ? bsSet(k).add(el.dataset.id) : bsSet(k).delete(el.dataset.id); bsPaint(k); };
+A.bsAll = (k, el, ids) => { ids.forEach((i) => (el.checked ? bsSet(k).add(i) : bsSet(k).delete(i))); document.querySelectorAll(`input.bsel[data-k="${k}"]`).forEach((b) => (b.checked = bsSet(k).has(b.dataset.id))); bsPaint(k); };
+A.bsClear = (k) => { bsSet(k).clear(); document.querySelectorAll(`input.bsel[data-k="${k}"],input.bsall[data-k="${k}"]`).forEach((b) => (b.checked = false)); bsPaint(k); };
+function bsPaint(k) { const n = bsSet(k).size; document.querySelectorAll(`.bsbar[data-k="${k}"]`).forEach((b) => { b.hidden = !n; b.querySelector('.bsn').textContent = n; }); }
+// Seçim anahtarı "tür:id" (teklif sayfasında teklif ve PDF sunum karışık) ya da yalnızca id
+const BS_KIND = { quotes: null, shoots: 'shoot', reports: 'report', influencers: 'influencer' };
+A.bsDel = async (k) => {
+  const ids = [...bsSet(k)]; if (!ids.length) return;
+  const items = ids.map((x) => { const [a, b] = String(x).includes(':') ? String(x).split(':') : [BS_KIND[k], x]; return { kind: a, id: +b }; });
+  if (!confirm(`${ids.length} kayıt kalıcı olarak silinecek. Bu işlem geri alınamaz.\n\nKampanyaya dönüşmüş teklifler ve teklif/kampanyada kullanılan influencerlar silinmez, atlanır.\n\nDevam edilsin mi?`)) return;
+  const r = await api('/bulk-delete', { body: { items } });
+  bsSet(k).clear(); if (k === 'influencers' && window.sel) { window.sel.clear(); window.saveSel?.(); }
+  toast(`${r.total} kayıt silindi${r.skipped.length ? ` · ${r.skipped.length} atlandı` : ''}`, 6000);
+  if (r.skipped.length) alert('Silinmeyenler:\n\n' + r.skipped.slice(0, 20).map((x) => `• ${x.name}: ${x.reason}`).join('\n') + (r.skipped.length > 20 ? `\n… ve ${r.skipped.length - 20} kayıt daha` : ''));
+  route();
+};
 A.newBrand = () => {
   $('#nb').innerHTML = `<form class="card form" id="bf">${logoPicker('')}<label>Marka adı*<input name="name" required></label><label>Sektör<input name="sector"></label><label>Tahmini bütçe<input name="est_budget" type="number"></label>
   <label>Para birimi<select name="currency"><option>TRY</option><option>EUR</option><option>USD</option></select></label>
@@ -527,6 +550,9 @@ function brandLogo(b, size = 40) {
   const ini = String(b?.name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toLocaleUpperCase('tr');
   return `<span class="blogo ph" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.38)}px" aria-hidden="true">${esc(ini)}</span>`;
 }
+// Bağlantıdan görsel: dış adres (görsel ya da web sayfası) sunucuda indirilir, /uploads adresi döner
+async function fetchImageUrl(url) { return (await api('/media/fetch', { body: { url } })).url; }
+const looksExternal = (v) => /^(https?:\/\/|www\.)/i.test(String(v || '').trim());
 function checkLogoFile(f) {
   if (!LOGO_TYPES.includes(f.type)) { toast('Logo PNG, JPG, WEBP veya SVG olmalı'); return false; }
   if (f.size > 10e6) { toast('Logo 10 MB’tan küçük olmalı'); return false; }
@@ -536,6 +562,7 @@ function logoPicker(url) {
   return `<div class="logopick" style="grid-column:1/-1"><label class="logobox" tabindex="0"><span class="lpprev">${url ? `<img src="${esc(safeUrl(url))}" alt="Logo önizleme">` : '<span class="muted">Logo<br>sürükle ya da seç</span>'}</span>
     <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden></label>
     <div><b>Marka logosu</b><div class="muted">PNG, JPG, WEBP veya SVG · en fazla 10 MB. Şeffaf arka planlı PNG/SVG sunumlarda en iyi sonucu verir. Teklif sunumu, Influencer Teklifi PDF’i ve Canva şablonundaki <code>logo</code> alanında kullanılır.</div>
+    <div class="row lpurl" style="margin:6px 0 0"><input type="url" class="grow" placeholder="ya da bağlantı yapıştırın: logo görseli veya markanın web sitesi" aria-label="Logo bağlantısı"><button type="button" class="btn s lpfetch">Getir</button></div>
     <button type="button" class="btn s lpclear" ${url ? '' : 'hidden'}>Kaldır</button></div><input type="hidden" name="logo_url" value="${esc(url || '')}"></div>`;
 }
 function bindLogoPicker(form) {
@@ -554,15 +581,29 @@ function bindLogoPicker(form) {
   box.ondragleave = () => box.classList.remove('drag');
   box.ondrop = (e) => { e.preventDefault(); box.classList.remove('drag'); take(e.dataTransfer.files[0]); };
   clr.onclick = () => { hid.value = ''; file.value = ''; prev.innerHTML = '<span class="muted">Logo<br>sürükle ya da seç</span>'; clr.hidden = true; };
+  const uin = form.querySelector('.lpurl input'), ubtn = form.querySelector('.lpfetch');
+  const fromUrl = async () => {
+    const v = uin.value.trim(); if (!v) return;
+    form.dataset.busy = '1'; ubtn.disabled = true; prev.innerHTML = '<span class="muted">Görsel indiriliyor…</span>';
+    try { hid.value = await fetchImageUrl(v); prev.innerHTML = `<img src="${esc(safeUrl(hid.value))}" alt="Logo önizleme">`; clr.hidden = false; uin.value = ''; }
+    catch { prev.innerHTML = hid.value ? `<img src="${esc(safeUrl(hid.value))}" alt="Logo önizleme">` : '<span class="muted">Alınamadı</span>'; }
+    finally { delete form.dataset.busy; ubtn.disabled = false; }
+  };
+  ubtn.onclick = fromUrl; uin.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); fromUrl(); } };
+  uin.onpaste = () => setTimeout(fromUrl, 0);
 }
 A.brandLogo = async (id, input) => {
   if (input) { const f = input.files[0]; if (!f || !checkLogoFile(f)) return; const url = await uploadImageFile(f); await api('/brands/' + id, { method: 'PUT', body: { logo_url: url } }); toast('Logo kaydedildi'); }
   else { if (!confirm('Marka logosu kaldırılsın mı?')) return; await api('/brands/' + id, { method: 'PUT', body: { logo_url: '' } }); toast('Logo kaldırıldı'); }
   route();
 };
+A.brandLogoUrl = async (id) => {
+  const v = prompt('Logo görselinin ya da markanın web sitesinin bağlantısını yapıştırın'); if (!v || !v.trim()) return;
+  const url = await fetchImageUrl(v.trim()); await api('/brands/' + id, { method: 'PUT', body: { logo_url: url } }); toast('Logo indirildi ve kaydedildi'); route();
+};
 async function brand(id) {
   const [b, digests, bInteg] = await Promise.all([api('/brands/' + id), api(`/brands/${id}/digests`), api('/integrations')]); window._digest = digests[0];
-  shell('brands', `<div class="row"><div class="brandhead">${can('brand.w') ? `<label class="logobox lg" title="${b.logo_url ? 'Logoyu değiştir' : 'Logo yükle'}">${brandLogo(b, 72)}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onchange="A.brandLogo(${b.id},this)" hidden><span class="logoedit">${b.logo_url ? 'Değiştir' : 'Logo yükle'}</span></label>` : brandLogo(b, 72)}</div><h1 class="grow">${esc(b.name)} <span class="pill">${esc(b.sector)}</span>${b.logo_url && can('brand.w') ? ` <button class="btn s" onclick="A.brandLogo(${b.id},null)">Logoyu kaldır</button>` : ''}</h1>${can('quote.w') ? `<a class="btn p" href="#/assistant/${b.id}">Mailden teklif hazırla</a>` : ''}</div>
+  shell('brands', `<div class="row"><div class="brandhead">${can('brand.w') ? `<label class="logobox lg" title="${b.logo_url ? 'Logoyu değiştir' : 'Logo yükle'}">${brandLogo(b, 72)}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onchange="A.brandLogo(${b.id},this)" hidden><span class="logoedit">${b.logo_url ? 'Değiştir' : 'Logo yükle'}</span></label>` : brandLogo(b, 72)}</div><h1 class="grow">${esc(b.name)} <span class="pill">${esc(b.sector)}</span>${can('brand.w') ? ` <button class="btn s" onclick="A.brandLogoUrl(${b.id})">Bağlantıdan logo</button>` : ''}${b.logo_url && can('brand.w') ? ` <button class="btn s" onclick="A.brandLogo(${b.id},null)">Logoyu kaldır</button>` : ''}</h1>${can('quote.w') ? `<a class="btn p" href="#/assistant/${b.id}">Mailden teklif hazırla</a>` : ''}</div>
   <div class="cards"><div class="card"><h3>İletişim</h3>${b.contacts.map((c) => `<div>${esc(c.name)} ${esc(c.title || '')}<br><a href="mailto:${esc(c.email)}">${esc(c.email)}</a> · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>`).join('') || '<div class="muted">Kişi yok</div>'}</div>
   <div class="card"><h3>Satış</h3>Tahmini bütçe: <b>${money(b.est_budget, b.currency)}</b><br>Sonraki adım: ${esc(b.next_step)}<br>Takip: ${esc(b.follow_up || '-')}</div>
   <div class="card"><h3>Fırsatlar</h3>${b.opportunities.map((o) => `<div>${esc(o.title)} <span class="pill">${esc(o.stage)}</span></div>`).join('')}${can('brand.w') ? `<button class="btn s" onclick="A.opp(${b.id})">+ Fırsat</button>` : ''}</div></div>
@@ -617,12 +658,13 @@ async function influencers(sub, _x, aqs = {}) {
   <select name="agency" aria-label="Ajans"><option value="">Ajans</option><option value="yok" ${f.agency === 'yok' ? 'selected' : ''}>Ajanssız</option><option value="var" ${f.agency === 'var' ? 'selected' : ''}>Ajanslı</option></select>
   <select name="bl" aria-label="Kara liste"><option value="">Kara liste dahil</option><option value="gizle" ${f.bl === 'gizle' ? 'selected' : ''}>Kara listeyi gizle</option><option value="sadece" ${f.bl === 'sadece' ? 'selected' : ''}>Yalnız kara liste</option></select><button class="btn">Filtrele</button><button type="button" class="btn" onclick="A.saveFilter()">Filtreyi kaydet</button></form>
   <div class="row">${filters.filter((x) => x.page === 'inf').map((x) => `<a class="pill" href="#" onclick='sessionStorage.if=${jsAttr(x.query)};route();return false'>★ ${esc(x.name)}</a>`).join('')}</div>
-  <div class="row card"><b>${sel.size} seçili</b><select id="slb"><option value="">Marka seçin…</option>${brandsL.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`)}</select><button class="btn p" onclick="A.mkShort()" ${sel.size ? '' : 'disabled'}>Kısa liste oluştur</button><button class="btn s" onclick="A.selAll(${jsAttr(rows.map((r) => r.id))})">Görünenleri seç</button><button class="btn s" onclick="sel.clear();saveSel();route()">Temizle</button></div>
+  <div class="row card"><b>${sel.size} seçili</b><select id="slb"><option value="">Marka seçin…</option>${brandsL.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`)}</select><button class="btn p" onclick="A.mkShort()" ${sel.size ? '' : 'disabled'}>Kısa liste oluştur</button><button class="btn s" onclick="A.selAll(${jsAttr(rows.map((r) => r.id))})">Görünenleri seç</button><button class="btn s" onclick="sel.clear();saveSel();route()">Temizle</button>${can('inf.w') ? `<button class="btn s danger" onclick="A.infDel()" ${sel.size ? '' : 'disabled'}>Seçilenleri sil</button>` : ''}</div>
   <div class="scroll"><table><tr><th></th><th>Ad</th><th class="n">Takipçi</th><th>Şehir</th><th class="hide-m">Kategoriler</th><th class="n">Reels</th><th class="n">Story</th><th class="n hide-m">TikTok</th></tr>
   ${rows.map((i) => `<tr><td><input type="checkbox" ${sel.has(i.id) ? 'checked' : ''} onchange="A.sel(${i.id},this.checked)"></td><td><a href="#/influencer/${i.id}">${esc(i.name)}</a>${i.accounts[0] ? ` <a class="iglink" href="${esc(safeUrl(profileUrl(i.accounts[0])))}" target="_blank" rel="noopener" title="${esc(i.accounts[0].platform)} profilini aç" aria-label="${esc(i.accounts[0].platform)} profilini aç">↗</a>` : ''} ${blPill(i)}${[i.gender, i.agency === 'var' ? 'Ajanslı' : i.agency && i.agency !== 'yok' ? 'Ajans: ' + i.agency : '', can('inf.cost') ? (i.barter ? 'Barter' : i.list_budget ? 'Bütçe ' + money(i.list_budget, 'TRY') : '') : ''].filter(Boolean).length ? `<div class="muted">${esc([i.gender, i.agency === 'var' ? 'Ajanslı' : i.agency && i.agency !== 'yok' ? 'Ajans: ' + i.agency : '', can('inf.cost') ? (i.barter ? 'Barter' : i.list_budget ? 'Bütçe ' + money(i.list_budget, 'TRY') : '') : ''].filter(Boolean).join(' · '))}</div>` : ''}</td><td class="n">${fol(i)}</td><td>${esc(i.city)}</td><td class="hide-m">${esc(i.categories)}</td><td class="n">${pr(i, 'reels')}</td><td class="n">${pr(i, 'story')}</td><td class="n hide-m">${pr(i, 'tiktok')}</td></tr>`).join('')}</table></div>`);
   window.sel = sel; window.saveSel = saveSel;
   $('#ff').onsubmit = (e) => { e.preventDefault(); sessionStorage.if = JSON.stringify(formData(e.target)); route(); };
 }
+A.infDel = () => { bsSet('influencers').clear(); [...sel].forEach((i) => bsSet('influencers').add(String(i))); A.bsDel('influencers'); };
 A.sel = (id, on) => { on ? sel.add(id) : sel.delete(id); saveSel(); route(); };
 A.selAll = (ids) => { ids.forEach((i) => sel.add(i)); saveSel(); route(); };
 A.saveFilter = async () => { const n = prompt('Filtre adı'); if (n) { await api('/filters', { body: { page: 'inf', name: n, query: JSON.stringify(formData($('#ff'))) } }); route(); } };
@@ -651,8 +693,9 @@ async function influencer(id) {
   ${showCost ? `<label>Liste bütçesi (alış, TL)<input name="list_budget" type="number" value="${i.list_budget ?? ''}"></label><label>Barter<select name="barter"><option value="0">Hayır</option><option value="1" ${i.barter ? 'selected' : ''}>Evet</option></select></label>` : ''}
   <label>Kara liste<select name="blacklisted"><option value="0">Hayır</option><option value="1" ${i.blacklisted ? 'selected' : ''}>Evet</option></select></label>
   <label>Kara liste sebebi<input name="blacklist_reason" value="${esc(i.blacklist_reason || '')}"></label>
-  <label>Profil fotoğrafı URL<input name="photo_url" id="iphoto" value="${esc(i.photo_url || '')}" placeholder="/uploads/... veya https://..."></label>
+  <label>Profil fotoğrafı (bağlantı yapıştırın; görsel indirilip saklanır)<input name="photo_url" id="iphoto" value="${esc(i.photo_url || '')}" placeholder="Görsel bağlantısı ya da profil sayfası"></label>
   <label>Fotoğraf yükle (PNG/JPG)<input type="file" id="iphotoFile" accept="image/*"></label>
+  <div class="row" style="grid-column:1/-1;margin:0;align-items:center"><span id="iphotoPrev">${i.photo_url ? `<img src="${esc(safeUrl(i.photo_url))}" alt="" class="avprev">` : ''}</span>${i.accounts[0] && can('inf.w') ? `<button type="button" class="btn s" onclick="A.photoFromProfile(${jsAttr(profileUrl(i.accounts[0]))})">Profil fotoğrafını ${esc(i.accounts[0].platform)}’dan al</button>` : ''}<span class="muted" id="iphotoMsg"></span></div>
   <label>Kadın %<input name="g_female" type="number" min="0" max="100" value="${g.female ?? ''}"></label>
   <label>Erkek %<input name="g_male" type="number" min="0" max="100" value="${g.male ?? ''}"></label>
   <label>Yaş -18 %<input name="a_u18" type="number" min="0" max="100" value="${ag.u18 ?? ''}"></label>
@@ -666,7 +709,11 @@ async function influencer(id) {
   <h2>Fiyat geçmişi</h2><p class="muted">Yeni fiyat eklemek eski teklifleri değiştirmez; teklifler satır bazında fiyat kopyası tutar.</p>
   <table><tr><th>Kalem</th>${showCost ? '<th class="n">Alış</th>' : ''}<th class="n">Satış</th><th>Para</th><th>Geçerlilik</th><th>Eklendi</th></tr>${i.prices.map((p) => `<tr><td>${ITEMS[p.item_type] || p.item_type}</td>${showCost ? `<td class="n">${money(p.buy_price, p.currency)}</td>` : ''}<td class="n">${money(p.sell_price, p.currency)}</td><td>${esc(p.currency)}</td><td>${esc(p.valid_until || '')}</td><td>${p.created_at.slice(0, 10)}</td></tr>`).join('')}</table>
   ${can('inf.w') ? `<form class="row" id="pf"><select name="item_type">${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}">${v}</option>`)}</select>${showCost ? '<input name="buy_price" type="number" placeholder="Alış">' : ''}<input name="sell_price" type="number" placeholder="Satış" required><select name="currency"><option>TRY</option><option>EUR</option><option>USD</option></select><input type="date" name="valid_until"><button class="btn">Fiyat ekle</button></form>` : ''}`);
-  $('#iphotoFile') && ($('#iphotoFile').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const url = await uploadImageFile(f); $('#iphoto').value = url; toast('Fotoğraf yüklendi — Kaydet’e basın'); });
+  const showPh = (u) => { $('#iphotoPrev').innerHTML = u ? `<img src="${esc(safeUrl(u))}" alt="" class="avprev">` : ''; };
+  $('#iphotoFile') && ($('#iphotoFile').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const url = await uploadImageFile(f); $('#iphoto').value = url; showPh(url); toast('Fotoğraf yüklendi — Kaydet’e basın'); });
+  const ph = $('#iphoto');
+  if (ph) ph.onchange = async () => { const v = ph.value.trim(); if (!looksExternal(v)) { showPh(v); return; } $('#iphotoMsg').textContent = 'Görsel indiriliyor…'; try { ph.value = await fetchImageUrl(v); showPh(ph.value); $('#iphotoMsg').textContent = 'İndirildi — Kaydet’e basın'; } catch { $('#iphotoMsg').textContent = ''; } };
+  A.photoFromProfile = async (u) => { $('#iphotoMsg').textContent = 'Profil fotoğrafı alınıyor…'; try { ph.value = await fetchImageUrl(u); showPh(ph.value); $('#iphotoMsg').textContent = 'Alındı — Kaydet’e basın'; } catch { $('#iphotoMsg').textContent = 'Profilden alınamadı; fotoğrafı indirip yükleyin ya da görsel bağlantısını yapıştırın.'; } };
   $('#ie').onsubmit = async (e) => {
     e.preventDefault(); const f = formData(e.target);
     const nOrNull = (v) => v === '' || v == null ? null : Number(v);
@@ -714,6 +761,7 @@ async function importPage() {
 
 // ---------- Influencer Teklifi Oluştur (16:9 şablonlu sunum + PDF + sürümler) ----------
 let PROP_STATE = null;
+A.propLogoUrl = async (el) => { const v = el.value.trim(); if (!looksExternal(v)) return; try { PROP_STATE.brand_logo_url = el.value = await fetchImageUrl(v); toast('Logo indirildi'); renderProposalEditor?.(); } catch {} };
 async function proposalsPage() {
   const rows = await api('/proposals');
   shell('proposals', `<div class="row"><h1 class="grow">Influencer Teklifi Oluştur</h1>${can('quote.w') ? '<a class="btn p" href="#/proposal/new">+ Yeni Teklif Sunumu</a>' : ''}</div>
@@ -787,7 +835,7 @@ function renderProposalEditor() {
       <label>Marka adı*<input value="${esc(S.brand_name)}" oninput="PROP_STATE.brand_name=this.value" placeholder="Örn: Nova Kozmetik"></label>
       <label>Sunum başlığı*<input value="${esc(S.title)}" oninput="PROP_STATE.title=this.value" placeholder="Örn: Nova Kozmetik Lansman"></label>
       <label>Alt başlık (pembe şerit)<input value="${esc(S.subtitle)}" oninput="PROP_STATE.subtitle=this.value"></label>
-      <label>Marka logosu URL<input id="plogoUrl" value="${esc(S.brand_logo_url || '')}" oninput="PROP_STATE.brand_logo_url=this.value" placeholder="/uploads/... veya https://..."></label>
+      <label>Marka logosu (bağlantı yapıştırın; indirilip saklanır)<input id="plogoUrl" value="${esc(S.brand_logo_url || '')}" oninput="PROP_STATE.brand_logo_url=this.value" onchange="A.propLogoUrl(this)" placeholder="Logo görseli ya da web sitesi"></label>
       <label>Marka logosu yükle (PNG/SVG/JPG)<input type="file" accept="image/*" onchange="A.propUploadLogo(this)"></label>
     </div>
     ${S.brand_logo_url ? `<div class="row" style="margin-top:6px"><img src="${esc(safeUrl(S.brand_logo_url))}" alt="Logo" style="height:44px;max-width:160px;object-fit:contain;border:1px solid var(--b);border-radius:6px;padding:4px"><span class="muted">Kapak logosu hazır</span></div>` : ''}
@@ -933,8 +981,9 @@ async function quotes(_id, _sub, qs = {}) {
   <div id="qcomp" class="card" style="display:none;margin:14px 0"></div>
   <div class="row" style="align-items:flex-end"><div class="tabs" style="margin:0;flex:1">${link('', 'Tümü')}${link('teklif', 'Teklifler')}${link('sunum', 'PDF sunumlar')}</div>
     <select onchange="location.hash=this.dataset.base+(this.value?(this.dataset.base.includes('?')?'&':'?')+'marka='+this.value:'')" data-base="${go(tur, '')}" aria-label="Marka filtresi"><option value="">Tüm markalar</option>${[...brandsSeen].map(([id, n]) => `<option value="${id}" ${+bid === +id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
-  ${items.length ? `<div class="scroll"><table><tr><th>Tür</th><th>Marka</th><th>Paket / başlık</th><th>Sürüm</th><th class="n">Üretici</th><th class="n">KDV hariç</th><th>Durum</th><th>Tarih</th><th></th></tr>
-  ${items.map((x) => `<tr><td><span class="kind ${x.kind}">${x.kind === 'teklif' ? 'Teklif' : 'PDF sunum'}</span></td><td>${esc(x.brand || '—')}</td><td><a href="${x.href}">${esc(x.name)}</a></td><td>v${x.version}</td><td class="n">${x.influencers ?? '—'}</td><td class="n">${money(x.net, x.currency)}</td><td>${esc(x.status || '')}${x.approved_at ? `<div class="muted">onay ${new Date(x.approved_at).toLocaleDateString('tr-TR')}</div>` : ''}</td><td>${x.at ? new Date(x.at).toLocaleDateString('tr-TR') : ''}</td><td style="white-space:nowrap">${x.extra}</td></tr>`).join('')}</table></div>` : '<p class="muted">Bu filtrede teklif yok.</p>'}`);
+  ${can('quote.w') ? bsBar('quotes', 'teklif/sunum') : ''}
+  ${items.length ? `<div class="scroll"><table><tr>${can('quote.w') ? `<th>${bsAllBox('quotes', items.map((x) => (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id))}</th>` : ''}<th>Tür</th><th>Marka</th><th>Paket / başlık</th><th>Sürüm</th><th class="n">Üretici</th><th class="n">KDV hariç</th><th>Durum</th><th>Tarih</th><th></th></tr>
+  ${items.map((x) => `<tr>${can('quote.w') ? `<td>${bsBox('quotes', (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id, x.name)}</td>` : ''}<td><span class="kind ${x.kind}">${x.kind === 'teklif' ? 'Teklif' : 'PDF sunum'}</span></td><td>${esc(x.brand || '—')}</td><td><a href="${x.href}">${esc(x.name)}</a></td><td>v${x.version}</td><td class="n">${x.influencers ?? '—'}</td><td class="n">${money(x.net, x.currency)}</td><td>${esc(x.status || '')}${x.approved_at ? `<div class="muted">onay ${new Date(x.approved_at).toLocaleDateString('tr-TR')}</div>` : ''}</td><td>${x.at ? new Date(x.at).toLocaleDateString('tr-TR') : ''}</td><td style="white-space:nowrap">${x.extra}</td></tr>`).join('')}</table></div>` : '<p class="muted">Bu filtrede teklif yok.</p>'}`);
   if (qs.yeni && can('quote.w')) A.qcOpen();
 }
 async function quote(id) {
@@ -2004,7 +2053,8 @@ async function reports(_id, _sub, qs = {}) {
   ${ov.brands.map((b) => `<tr><td><a class="brandcell" href="#/reports?marka=${b.brand_id}">${brandLogo({ name: b.name, logo_url: b.logo_url }, 28)}<span>${esc(b.name)}</span></a></td><td class="n">${b.works}</td><td class="n">${b.posts}</td><td class="n">${b.creators}</td><td class="n">${numf(b.views)}</td><td class="n">${numf(b.avg_views)}</td><td class="n">${pctf(b.er)}</td></tr>`).join('')}</table></div>` : ''}
 
   <h2>Raporlar</h2>
-  ${list.length ? `<table><tr><th>Rapor</th><th>Marka</th><th>Dönem</th><th class="n">Video</th><th class="n">Üretici</th><th class="n">İzlenme</th><th>Yorum</th></tr>${list.map((r) => `<tr><td><a href="#/report/${r.id}">${esc(r.title)}</a></td><td>${esc(r.brand)}</td><td>${esc([r.period_start, r.period_end].filter(Boolean).join(' → ') || r.created_at.slice(0, 10))}</td><td class="n">${r.posts}</td><td class="n">${r.creators}</td><td class="n">${numf(r.views)}</td><td>${r.ai_at ? '<span class="pill">var</span>' : ''}</td></tr>`).join('')}</table>` : `<div class="card"><p style="margin:0">Henüz rapor yok.${canW ? ` <a href="#/report-new${bid ? '?marka=' + bid : ''}">İlk raporu oluştur</a>: marka seç, üreticilerin Instagram video bağlantılarını yapıştır.` : ''}</p></div>`}`);
+  ${canW ? bsBar('reports', 'rapor') : ''}
+  ${list.length ? `<table><tr>${canW ? `<th>${bsAllBox('reports', list.map((r) => r.id))}</th>` : ''}<th>Rapor</th><th>Marka</th><th>Dönem</th><th class="n">Video</th><th class="n">Üretici</th><th class="n">İzlenme</th><th>Yorum</th></tr>${list.map((r) => `<tr>${canW ? `<td>${bsBox('reports', r.id, r.title)}</td>` : ''}<td><a href="#/report/${r.id}">${esc(r.title)}</a></td><td>${esc(r.brand)}</td><td>${esc([r.period_start, r.period_end].filter(Boolean).join(' → ') || r.created_at.slice(0, 10))}</td><td class="n">${r.posts}</td><td class="n">${r.creators}</td><td class="n">${numf(r.views)}</td><td>${r.ai_at ? '<span class="pill">var</span>' : ''}</td></tr>`).join('')}</table>` : `<div class="card"><p style="margin:0">Henüz rapor yok.${canW ? ` <a href="#/report-new${bid ? '?marka=' + bid : ''}">İlk raporu oluştur</a>: marka seç, üreticilerin Instagram video bağlantılarını yapıştır.` : ''}</p></div>`}`);
 }
 function insightHtml(ins) {
   const TAG = { 'öne çıkan': 'ustunde', 'yükselişte': 'ustunde', 'istikrarlı': 'ortalama', 'düşüşte': 'altinda', 'zayıf': 'altinda', 'veri yetersiz': 'yok' };

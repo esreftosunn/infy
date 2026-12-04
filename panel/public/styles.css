@@ -428,3 +428,15 @@ input.fedit.saved{background:#e2f3e7}
 a.iglink{color:var(--m);text-decoration:none;font-size:12px;padding:0 2px}
 a.iglink:hover,a.iglink:focus-visible{color:var(--p)}
 @media (max-width:900px){input.fedit{font-size:16px;width:120px}}
+
+/* Seç ve sil */
+.bsbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-left:3px solid #b0162f;border-radius:12px;padding:8px 12px;margin:10px 0;position:sticky;top:8px;z-index:4;box-shadow:0 4px 14px rgba(38,16,31,.06)}
+.bsbar[hidden]{display:none}
+.btn.danger{color:#b0162f;border-color:#f1c3ca}
+.btn.danger:hover:not(:disabled){background:#fde3e6;border-color:#b0162f}
+input.bsel,input.bsall{width:18px;height:18px;accent-color:var(--p);cursor:pointer;flex:none}
+.shoot input.bsel{margin-right:6px}
+/* Bağlantıdan görsel */
+img.avprev{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px solid var(--line)}
+.lpurl input{min-width:0}
+@media (max-width:900px){input.bsel,input.bsall{width:22px;height:22px}.bsbar{top:60px}}
