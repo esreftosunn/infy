@@ -1748,9 +1748,10 @@ async function integrations(_id, _sub, qs = {}) {
   <div class="cards">
     ${d.canva ? canvaCard(d.canva) : ''}
     <div class="card">
-      <h3>Gmail (Salt okunur)</h3>
-      <span class="pill ${g.connected ? 'g' : g.configured ? 'w' : 'r'}">${esc(g.status)}</span>
-      <p class="muted">İzin kapsamı: <code>gmail.readonly</code> · Oturum açmış kullanıcı (${esc(ME.user.name)}) kendi posta kutusuyla eşleşir. Tokenlar sunucuda AES-256-GCM ile şifreli saklanır.</p>
+      <h3>Gmail</h3>
+      <span class="pill ${g.connected ? 'g' : g.configured ? 'w' : 'r'}">${esc(g.status)}</span>${g.connected ? ` <span class="pill ${g.can_send ? 'g' : 'w'}">${g.can_send ? 'Gönderme izni var' : 'Yalnız okuma'}</span>` : ''}
+      ${g.connected && !g.can_send ? `<div class="warn" style="margin-top:8px">Gelir / Gider’den muhasebe e-postası göndermek için Gmail’i yeniden bağlayın; Google ekranında “e-posta gönderme” izni istenecek. <button class="btn s p" onclick="A.gmailConnect()">Gönderme izniyle yeniden bağla</button></div>` : ''}
+      <p class="muted">İzin kapsamı: <code>gmail.readonly</code> + <code>gmail.send</code> (yalnızca panelden sizin onayınızla gönderilen muhasebe e-postaları) · Oturum açmış kullanıcı (${esc(ME.user.name)}) kendi posta kutusuyla eşleşir. Tokenlar sunucuda AES-256-GCM ile şifreli saklanır.</p>
       <p class="muted">Redirect URI: <code>${esc(g.redirect_uri)}</code></p>
       <div class="row">
         ${g.connected
@@ -1868,8 +1869,12 @@ async function ledgerPage(_a, _b, qs = {}) {
   <div class="kpi"><div>Gelir (KDV hariç)<b>${money(T.gelir)}</b><span class="muted">KDV ${money(T.gelir_kdv)}</span></div><div>Gider<b>${money(T.gider)}</b><span class="muted">${Object.entries(T.gider_by_kind).map(([k, v]) => `${esc(k)} ${money(v)}`).join(' · ')}</span></div><div>Stopaj<b>${money(T.stopaj)}</b></div><div>Net<b style="color:${T.net >= 0 ? '#17633a' : '#b0162f'}">${money(T.net)}</b><span class="muted">gelir − gider − stopaj</span></div></div>
   <div class="ledgrid">
     <section><div class="row" style="align-items:center"><h2 class="grow" style="margin:0">Gider</h2>${w ? `<button class="btn s" onclick="A.ledAdd('gider')">+ Gider ekle</button>` : ''}</div>
-      <div class="scroll"><table class="ledt" id="ledG"><tr><th>Tarih</th><th>Tür</th><th>Kalem</th><th class="n">Tutar</th><th class="n">KDV</th><th class="n">Stopaj</th><th>Resmiyet</th><th></th></tr>${G.map((r) => ledRow(r, w)).join('') || '<tr><td colspan="8" class="muted">Gider yok</td></tr>'}
-      <tr class="tot"><td colspan="3">Toplam</td><td class="n">${lnum(T.gider)}</td><td class="n">${lnum(T.gider_kdv)}</td><td class="n">${lnum(T.stopaj)}</td><td colspan="2"></td></tr></table></div></section>
+      <div class="row ledf" style="gap:6px;margin:6px 0"><select id="lfForm" aria-label="Resmiyet" onchange="A.ledFilt('form',this.value)"><option value="">Tüm resmiyetler</option>${[...new Set([...LFORM, ...G.map((r) => r.formality).filter(Boolean)])].map((f) => `<option ${LEDF.form === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}<option value="(boş)" ${LEDF.form === '(boş)' ? 'selected' : ''}>(boş)</option></select>
+        <select aria-label="Tür" onchange="A.ledFilt('kind',this.value)"><option value="">Tüm türler</option>${[...new Set(G.map((r) => r.kind).filter(Boolean))].map((k) => `<option ${LEDF.kind === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>
+        <input placeholder="Kalemde ara" value="${esc(LEDF.q)}" oninput="A.ledFilt('q',this.value,true)" style="flex:1;min-width:120px" aria-label="Kalemde ara"></div>
+      ${w ? `<div class="row ledsel" style="gap:6px;margin:4px 0;align-items:center"><span id="ledSelN" class="muted">0 seçili</span><button class="btn s" onclick="A.ledSelAll()">Görünenleri seç</button><button class="btn s" onclick="LEDSEL.clear();ledApply()">Temizle</button><button class="btn s p" id="ledMailBtn" onclick="A.ledMail()" disabled>✉ Mail hazırla</button></div>` : ''}
+      <div class="scroll"><table class="ledt" id="ledG"><tr>${w ? '<th></th>' : ''}<th>Tarih</th><th>Tür</th><th>Kalem</th><th class="n">Tutar</th><th class="n">KDV</th><th class="n">Stopaj</th><th>Resmiyet</th><th></th></tr>${G.map((r) => ledRow(r, w)).join('') || '<tr><td colspan="9" class="muted">Gider yok</td></tr>'}
+      <tr class="tot" id="ledGtot"><td colspan="${w ? 4 : 3}">Toplam</td><td class="n">${lnum(T.gider)}</td><td class="n">${lnum(T.gider_kdv)}</td><td class="n">${lnum(T.stopaj)}</td><td colspan="2"></td></tr></table></div></section>
     <section><div class="row" style="align-items:center"><h2 class="grow" style="margin:0">Gelir</h2>${w ? `<button class="btn s" onclick="A.ledAdd('gelir')">+ Gelir ekle</button>` : ''}</div>
       <div class="scroll"><table class="ledt" id="ledI"><tr><th>Tarih</th><th>Tür</th><th>Kalem</th><th class="n">Tutar</th><th class="n">KDV</th><th>Resmiyet</th><th></th></tr>${I.map((r) => ledRow(r, w)).join('') || '<tr><td colspan="7" class="muted">Gelir yok</td></tr>'}
       <tr class="tot"><td colspan="3">Toplam</td><td class="n">${lnum(T.gelir)}</td><td class="n">${lnum(T.gelir_kdv)}</td><td colspan="2"></td></tr></table></div></section>
@@ -1881,15 +1886,81 @@ async function ledgerPage(_a, _b, qs = {}) {
   <h2>${y.year} yıllık özet</h2><div class="scroll"><table><tr><th>Ay</th><th class="n">Gelir</th><th class="n">İM gideri</th><th class="n">Genel</th><th class="n">Vergi</th><th class="n">Diğer</th><th class="n">Stopaj</th><th class="n">Net</th></tr>
   ${y.months.map((m) => `<tr${m.month === d.month ? ' class="sel"' : ''}><td><a href="#/ledger?ay=${m.month}">${esc(ayAdi(m.month))}</a></td><td class="n">${lnum(m.gelir)}</td><td class="n">${lnum(m.im)}</td><td class="n">${lnum(m.genel)}</td><td class="n">${lnum(m.vergi)}</td><td class="n">${lnum(m.diger)}</td><td class="n">${lnum(m.stopaj)}</td><td class="n" style="color:${m.net >= 0 ? '#17633a' : '#b0162f'}">${lnum(m.net)}</td></tr>`).join('')}
   ${(() => { const s = (k) => y.months.reduce((a, m) => a + (m[k] || 0), 0); return `<tr class="tot"><td>Toplam</td>${['gelir', 'im', 'genel', 'vergi', 'diger', 'stopaj', 'net'].map((k) => `<td class="n">${lnum(Math.round(s(k) * 100) / 100)}</td>`).join('')}</tr>`; })()}</table></div>`);
+  ledApply();
 }
+// Gider tablosu süzgeci (resmiyet / tür / arama) ve seçim; süzgeç toplamı alt satırda
+let LEDF = (() => { try { return JSON.parse(sessionStorage.ledf || '{}'); } catch { return {}; } })(); LEDF = { form: LEDF.form || '', kind: LEDF.kind || '', q: LEDF.q || '' };
+const trNorm = (v) => String(v || '').toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
+const LEDSEL = new Set(); let LEDSEL_M = '';
+const ledVisible = (r) => r.side === 'gider' && (!LEDF.form || (LEDF.form === '(boş)' ? !r.formality : r.formality === LEDF.form)) && (!LEDF.kind || r.kind === LEDF.kind) && (!LEDF.q || trNorm(r.item || '').includes(trNorm(LEDF.q)));
+function ledApply() {
+  if (!LED) return; if (LEDSEL_M !== LED.month) { LEDSEL.clear(); LEDSEL_M = LED.month; }
+  const vis = LED.rows.filter(ledVisible); const ids = new Set(vis.map((r) => r.id));
+  document.querySelectorAll('#ledG tr[data-id]').forEach((tr) => { tr.style.display = ids.has(+tr.dataset.id) ? '' : 'none'; });
+  const filtered = LEDF.form || LEDF.kind || LEDF.q; const tot = $('#ledGtot');
+  if (tot) { const sm = (k) => vis.reduce((a, r) => a + (r[k] || 0), 0); const c = tot.cells; c[0].textContent = filtered ? `Süzülen toplam (${vis.length})` : 'Toplam'; c[1].textContent = lnum(sm('amount')); c[2].textContent = lnum(sm('kdv')); c[3].textContent = lnum(sm('stopaj')); }
+  for (const id of [...LEDSEL]) if (!LED.rows.some((r) => r.id === id)) LEDSEL.delete(id);
+  const n = $('#ledSelN'); if (n) n.textContent = `${LEDSEL.size} seçili`; const b = $('#ledMailBtn'); if (b) b.disabled = !LEDSEL.size;
+  document.querySelectorAll('#ledG .ledcb').forEach((cb) => { cb.checked = LEDSEL.has(+cb.closest('tr').dataset.id); });
+}
+A.ledFilt = (k, v, soft) => { LEDF[k] = v; sessionStorage.ledf = JSON.stringify(LEDF); ledApply(); };
+A.ledSel = (id, on) => { if (on) LEDSEL.add(id); else LEDSEL.delete(id); ledApply(); };
+A.ledSelAll = () => { for (const r of LED.rows.filter(ledVisible)) LEDSEL.add(r.id); ledApply(); };
+// Muhasebe e-postası: istisna belgeleri otomatik, dekontlar kullanıcıdan; Gmail ile gönder ya da .eml indir
+A.ledMail = async () => {
+  const ids = [...LEDSEL]; if (!ids.length) return;
+  const kind = LEDF.form === 'İstisna' ? 'istisna' : LEDF.form === 'Gider Pusulası' ? 'gider_pusulasi' : undefined;
+  const p = await api('/ledger/mail/prepare', { body: { ids, month: LED.month, kind } });
+  const ups = []; const ov = document.createElement('div'); ov.className = 'modal-ov';
+  const kindTr = { istisna: 'İstisna', gider_pusulasi: 'Gider pusulası', diger: 'Karışık' }[p.kind];
+  ov.innerHTML = `<form class="card modal" style="max-width:720px" role="dialog" aria-label="Muhasebe e-postası"><h2 style="margin-top:0">Muhasebe e-postası · ${esc(kindTr)}</h2>
+    ${p.forms.length > 1 ? `<div class="warn">Seçimde farklı resmiyetler var (${esc(p.forms.join(', '))}). İstersen önce “Resmiyet” süzgecinden tek tür seç.</div>` : ''}
+    ${p.sent.length ? `<div class="warn">Bu ay için bu türde daha önce gönderildi: ${p.sent.map((x) => `${esc(x.to_addr)} · ${esc(new Date(x.sent_at).toLocaleString('tr-TR'))}${x.via === 'eml' ? ' (.eml)' : ''}`).join(' / ')}</div>` : ''}
+    <label>Kime<input name="to" type="text" list="ledTo" value="${esc(p.recent[0] || localStorage.ledTo || '')}" placeholder="malimusavir@ornek.com" required autocomplete="email"><datalist id="ledTo">${p.recent.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
+    <label>Bilgi (Cc, isteğe bağlı)<input name="cc" type="text" placeholder="virgülle ayırın"></label>
+    <label>Konu<input name="subject" value="${esc(p.subject)}" required></label>
+    <label>Mesaj<textarea name="body" rows="9">${esc(p.body)}</textarea></label>
+    <div><b>Ekler</b>
+      ${p.kind === 'istisna' ? `<div class="muted" style="margin:4px 0">İstisna belgeleri (profilden otomatik):</div>${p.docs.map((d) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="doc" value="${d.id}" checked> 📄 ${esc(d.influencer)} — ${esc(d.name)} <span class="muted">${fsize(d.size)}</span></label>`).join('') || '<div class="muted">Seçili kişilerin profilinde istisna belgesi yok.</div>'}
+      ${p.missing.length ? `<div class="warn" style="margin-top:6px">Belgesi bulunamayan: ${esc(p.missing.join(', '))} — profilinden yükleyebilir ya da aşağıdan dosya olarak ekleyebilirsin.</div>` : ''}` : ''}
+      <div class="muted" style="margin:8px 0 4px">Dekontlar${p.kind === 'istisna' ? ' ve eksik belgeler' : ''}:</div>
+      <label class="btn s" style="cursor:pointer;display:inline-block">+ Dosya ekle (PDF/JPG/PNG)<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" style="display:none" data-up></label>
+      <div data-uplist></div><div class="muted" data-size></div></div>
+    <div class="muted">Gönderen: ${p.gmail.connected ? esc(p.gmail.email) : 'Gmail bağlı değil'}${p.gmail.connected && !p.gmail.can_send ? ' · <b>gönderme izni yok</b> — Ayarlar › Entegrasyonlar’dan Gmail’i yeniden bağla ya da .eml indir' : ''}</div>
+    <div class="row" style="justify-content:flex-end;gap:6px"><button type="button" class="btn" data-x>Vazgeç</button><button type="button" class="btn" data-eml>.eml olarak indir</button><button class="btn p" ${p.gmail.can_send ? '' : 'disabled'}>Gmail ile gönder</button></div></form>`;
+  document.body.appendChild(ov); const f = ov.querySelector('form'); const close = () => ov.remove();
+  ov.querySelector('[data-x]').onclick = close; ov.onclick = (e) => { if (e.target === ov) close(); };
+  const docSize = () => [...f.querySelectorAll('[name=doc]:checked')].reduce((a, c) => a + (p.docs.find((d) => d.id === +c.value)?.size || 0), 0);
+  const renderUps = () => { f.querySelector('[data-uplist]').innerHTML = ups.map((u, i) => `<div class="row" style="gap:6px;margin:2px 0;align-items:center">🧾 ${esc(u.file.name)} <span class="muted">${fsize(u.file.size)}</span><button type="button" class="btn s" data-rm="${i}">Kaldır</button></div>`).join('');
+    f.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { ups.splice(+b.dataset.rm, 1); renderUps(); }));
+    const tot = docSize() + ups.reduce((a, u) => a + u.file.size, 0); f.querySelector('[data-size]').textContent = `Ekler toplamı ${fsize(tot)}${tot > 24e6 ? ' — Gmail sınırını (25 MB) aşıyor' : ''}`; };
+  f.querySelector('[data-up]').onchange = (e) => { for (const file of e.target.files) if (!ups.some((u) => u.file.name === file.name && u.file.size === file.size)) ups.push({ file }); e.target.value = ''; renderUps(); };
+  f.querySelectorAll('[name=doc]').forEach((c) => (c.onchange = renderUps)); renderUps();
+  const payload = async (mode) => ({ ids, month: p.month, kind: p.kind, mode, to: f.to.value, cc: f.cc.value, subject: f.subject.value, body: f.body.value, file_ids: [...f.querySelectorAll('[name=doc]:checked')].map((c) => +c.value), uploads: await Promise.all(ups.map(async (u) => ({ filename: u.file.name, data: await fileB64(u.file) }))) });
+  f.querySelector('[data-eml]').onclick = async () => {
+    if (!f.to.reportValidity()) return; const b = f.querySelector('[data-eml]'); b.disabled = true;
+    try { const r = await fetch('/api/ledger/mail/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(await payload('eml')) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Hazırlanamadı');
+      const url = URL.createObjectURL(await r.blob()); const a = document.createElement('a'); a.href = url; a.download = f.subject.value + '.eml'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast('.eml indirildi — Mail/Outlook ile açıp gönderebilirsin', 7000); } catch (e) { toast(e.message); } finally { b.disabled = false; }
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault(); const n = f.querySelectorAll('[name=doc]:checked').length + ups.length;
+    if (!confirm(`“${f.subject.value}” ${f.to.value} adresine ${n} ek ile gönderilsin mi?`)) return;
+    const b = f.querySelector('button.p'); b.disabled = true; b.textContent = 'Gönderiliyor…';
+    try { const r = await api('/ledger/mail/send', { body: await payload('gmail') }); localStorage.ledTo = f.to.value; close(); LEDSEL.clear(); toast(`Gönderildi: ${r.to.join(', ')} · ${r.attachments} ek`, 7000); route(); }
+    catch { b.disabled = false; b.textContent = 'Gmail ile gönder'; }
+  };
+};
 function ledRow(r, w) {
   const src = LSRC[r.source] || ['', '']; const dd = r.date ? r.date.slice(8, 10) + '.' + r.date.slice(5, 7) : '';
-  return `<tr data-id="${r.id}"><td>${dd}</td><td>${esc(r.kind || '')}</td><td>${esc(r.item || '')}${r.note ? `<div class="muted">${esc(r.note)}</div>` : ''}</td><td class="n">${lnum(r.amount)}</td><td class="n">${lnum(r.kdv)}</td>${r.side === 'gider' ? `<td class="n">${lnum(r.stopaj)}</td>` : ''}<td>${esc(r.formality || '')}</td>
+  const fp = { 'İstisna': 'g', 'Gider Pusulası': 'w', 'Fatura': '', 'Tevkifatlı': '', 'Elden': 'r', 'Şahsi': 'r' }[r.formality];
+  return `<tr data-id="${r.id}">${w && r.side === 'gider' ? `<td><input type="checkbox" class="ledcb" ${LEDSEL.has(r.id) ? 'checked' : ''} onchange="A.ledSel(${r.id},this.checked)" aria-label="Seç"></td>` : ''}<td>${dd}</td><td>${esc(r.kind || '')}</td><td>${esc(r.item || '')}${r.influencer_id ? ` <a href="#/influencer/${r.influencer_id}" class="muted" title="${esc(r.influencer || '')} profili">↗</a>` : ''}${r.istisna_doc ? ' <span title="İstisna belgesi var">📄</span>' : r.formality === 'İstisna' && r.side === 'gider' ? ' <span class="pill w" title="Profilde istisna belgesi yok">belge yok</span>' : ''}${r.mailed_at ? ` <span class="pill g" title="Muhasebe e-postası">✉ ${esc(r.mailed_at.slice(8, 10) + '.' + r.mailed_at.slice(5, 7))}</span>` : ''}${r.note ? `<div class="muted">${esc(r.note)}</div>` : ''}</td><td class="n">${lnum(r.amount)}</td><td class="n">${lnum(r.kdv)}</td>${r.side === 'gider' ? `<td class="n">${lnum(r.stopaj)}</td>` : ''}<td>${r.formality ? `<span class="pill ${fp ?? ''}">${esc(r.formality)}</span>` : ''}</td>
     <td style="white-space:nowrap"><span class="pill ${src[1]}" title="${r.sheet ? esc(r.sheet) : ''}">${src[0]}${r.edited ? '·✎' : ''}</span>${w ? ` <button class="btn s" onclick="A.ledEdit(${r.id})" aria-label="Düzelt">✎</button>` : ''}</td></tr>`;
 }
 function ledForm(r) {
   const opt = (arr, v) => `<option value=""></option>${arr.map((x) => `<option ${x === v ? 'selected' : ''}>${x}</option>`).join('')}${v && !arr.includes(v) ? `<option selected>${esc(v)}</option>` : ''}`;
-  return `<td><input type="date" name="date" value="${esc(r.date || '')}" required style="width:130px"></td><td><select name="kind">${opt(LKIND, r.kind)}</select></td><td><input name="item" value="${esc(r.item || '')}" placeholder="Kalem" style="min-width:160px"></td>
+  return `${r.side === 'gider' && can('finance.w') ? '<td></td>' : ''}<td><input type="date" name="date" value="${esc(r.date || '')}" required style="width:130px"></td><td><select name="kind">${opt(LKIND, r.kind)}</select></td><td><input name="item" value="${esc(r.item || '')}" placeholder="Kalem" style="min-width:160px"></td>
     <td><input name="amount" type="number" step="0.01" value="${r.amount ?? ''}" required style="width:100px"></td><td><input name="kdv" type="number" step="0.01" value="${r.kdv ?? ''}" style="width:80px"></td>${r.side === 'gider' ? `<td><input name="stopaj" type="number" step="0.01" value="${r.stopaj ?? ''}" style="width:80px"></td>` : ''}
     <td><select name="formality">${opt(LFORM, r.formality)}</select></td><td style="white-space:nowrap"><button class="btn s p" data-save>Kaydet</button> <button class="btn s" data-cancel>Vazgeç</button>${r.id ? ` <button class="btn s" data-del title="Sil">🗑</button>` : ''}</td>`;
 }

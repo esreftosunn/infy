@@ -213,7 +213,7 @@ assert.equal((await call('anon', `/client/${share}/deliverables/${firstDel[1].id
 ok('Müşteri bağlantısında maliyet/diğer marka yok; iç API erişimi 401; eski sürüme karar reddedildi, karar kaydedildi');
 // 9. Gmail entegrasyonu (OAuth URL, mükerrer görev engeli, yanıt taslakları)
 const integ = (await call('own', '/integrations')).d;
-assert.equal(integ.gmail.scope, 'https://www.googleapis.com/auth/gmail.readonly');
+assert.equal(integ.gmail.scope, 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send'); assert.equal(integ.gmail.can_send, false);
 assert.ok(integ.gmail.redirect_uri.endsWith('/api/integrations/gmail/callback'));
 const gconn = await call('own', '/integrations/gmail/connect', {});
 if (integ.gmail.configured) { assert.equal(gconn.s, 200); assert.ok(gconn.d.url.includes('gmail.readonly') && gconn.d.url.includes('access_type=offline')); }
@@ -1179,7 +1179,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   let first429 = true;
   const pmock = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x'); PCALLS.push(u.pathname + u.search);
-    assert.equal(req.headers.authorization, 'Bearer test-access');
+    assert.equal(req.headers.authorization, u.pathname.startsWith('/gmail/') ? 'Bearer g-access' : 'Bearer test-access');
     const page = Number(u.searchParams.get('page[number]') || 1), size = Number(u.searchParams.get('page[size]'));
     if (req.method === 'GET') assert.equal(size, 25);
     const send = (code, obj, h = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...h }); res.end(JSON.stringify(obj)); };
@@ -1198,6 +1198,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       });
       return;
     }
+    if (u.pathname === '/gmail/send' && req.method === 'POST') { assert.equal(req.headers['content-type'], 'message/rfc822'); const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => { POSTED.push({ gmail: Buffer.concat(ch).toString('utf8') }); send(200, { id: 'gm1' }); }); return; }
     if (u.pathname === '/v4/777/accounts') return send(200, { data: [
       { id: 'a1', type: 'accounts', attributes: { name: 'Garanti TL', account_type: 'bank', currency: 'TRL', balance: '50000.0', bank_name: 'Garanti', iban: 'TR12 0006 2000 0000 0000 1234 56', archived: false } },
       { id: 'a2', type: 'accounts', attributes: { name: 'Merkez Kasa', account_type: 'cash', currency: 'TRL', balance: '1500.0', archived: false } },
@@ -1223,7 +1224,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   await new Promise((ok) => pmock.listen(3991, ok));
   const PD = '/tmp/infy-parasut-test'; fs.rmSync(PD, { recursive: true, force: true }); fs.mkdirSync(PD);
   const KEY = 'test-token-key-24';
-  const ps = await new Promise((ok) => { const p6 = spawn('node', ['server.js'], { env: { ...process.env, PORT: 3992, DB_FILE: PD + '/infy.db', TOKEN_ENCRYPTION_KEY: KEY, PARASUT_ENV: 'production', PARASUT_API_BASE: 'http://localhost:3991/v4', PARASUT_GAP_MS: '0', BACKUP_DISABLED: '1', AUTO_DIGEST: '0' }, stdio: ['ignore', 'pipe', 'inherit'] }); p6.stdout.on('data', (d) => { if (String(d).includes('http')) ok(p6); }); });
+  const ps = await new Promise((ok) => { const p6 = spawn('node', ['server.js'], { env: { ...process.env, PORT: 3992, DB_FILE: PD + '/infy.db', TOKEN_ENCRYPTION_KEY: KEY, PARASUT_ENV: 'production', PARASUT_API_BASE: 'http://localhost:3991/v4', GMAIL_SEND_URL: 'http://localhost:3991/gmail/send', PARASUT_GAP_MS: '0', BACKUP_DISABLED: '1', AUTO_DIGEST: '0' }, stdio: ['ignore', 'pipe', 'inherit'] }); p6.stdout.on('data', (d) => { if (String(d).includes('http')) ok(p6); }); });
   try {
     const enc = (plain) => { const k = crypto.createHash('sha256').update(KEY).digest(); const iv = crypto.randomBytes(12); const c = crypto.createCipheriv('aes-256-gcm', k, iv); const e = Buffer.concat([c.update(plain, 'utf8'), c.final()]); return `${iv.toString('base64')}.${c.getAuthTag().toString('base64')}.${e.toString('base64')}`; };
     const pdb = new DatabaseSync(PD + '/infy.db');
@@ -1452,7 +1453,28 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
         const lg2 = (await c6('/ledger?month=2026-12')).d.rows; assert.equal(lg2.find((r) => r.id === is.id).stopaj, 3500, 'elle düzeltilen satır ezilmez'); assert.ok(!lg2.some((r) => r.id === fa.id), 'gizlenen Paraşüt satırı yeniden oluşmaz');
         assert.ok(lg2.some((r) => r.source === 'manuel' && r.formality === 'Elden'));
         const yr = (await c6('/ledger/year?year=2026')).d; assert.equal(yr.months.length, 12); assert.ok(yr.months[11].gelir >= 9900);
-        assert.equal((await c6('/ledger/import', { filename: 'x.csv', data: 'YQ==' })).s, 400); }
+        assert.equal((await c6('/ledger/import', { filename: 'x.csv', data: 'YQ==' })).s, 400);
+        // Muhasebe e-postası: istisna satırı seç → istisna belgesi otomatik ek, dekont yükle → .eml / Gmail
+        const pdfB = Buffer.from('%PDF-1.4\n%%EOF\n');
+        assert.equal((await c6(`/influencers/${i3}/files`, { filename: 'Esra Bozkurt (esraco) istisna belgesi.pdf', data: pdfB.toString('base64'), kind: 'istisna_belgesi' })).s, 200);
+        const pre = await c6('/ledger/mail/prepare', { ids: [is.id], month: '2026-12' }); assert.equal(pre.s, 200, JSON.stringify(pre.d));
+        assert.equal(pre.d.kind, 'istisna'); assert.equal(pre.d.subject, 'Aralık 2026 istisna belgeleri ve ödemeleri'); assert.equal(pre.d.docs.length, 1); assert.deepEqual(pre.d.missing, []);
+        assert.match(pre.d.body, /Stopaj 3\.500,00 TL/); assert.equal(pre.d.gmail.connected, false);
+        const dek = { filename: 'Dekont Enpara 04.12.pdf', data: Buffer.from('%PDF-1.7 dekont\n%%EOF').toString('base64') };
+        const eml = await fetch('http://localhost:3992/api/ledger/mail/send', { method: 'POST', headers: { 'Content-Type': 'application/json', cookie: ck }, body: JSON.stringify({ ids: [is.id], month: '2026-12', mode: 'eml', to: 'mm@ornek.com', subject: pre.d.subject, body: pre.d.body, file_ids: [pre.d.docs[0].id], uploads: [dek] }) });
+        assert.equal(eml.status, 200); assert.equal(eml.headers.get('content-type'), 'message/rfc822'); const et = await eml.text();
+        assert.match(et, /^From: /m); assert.match(et, /^To: mm@ornek\.com/m); assert.match(et, /Subject: =\?UTF-8\?B\?/); assert.ok(et.includes("filename*=UTF-8''Esra%20Bozkurt") && et.includes("filename*=UTF-8''Dekont%20Enpara"));
+        assert.equal((await c6('/ledger/mail/send', { ids: [is.id], mode: 'gmail', to: 'mm@ornek.com' })).s, 409, 'Gmail bağlı değilken gönderilmez');
+        assert.equal((await c6('/ledger/mail/send', { ids: [is.id], mode: 'eml', to: 'yanlis' })).s, 400);
+        assert.equal((await c6('/ledger/mail/send', { ids: [is.id], mode: 'eml', to: 'mm@ornek.com', uploads: [{ filename: 'x.pdf', data: Buffer.from('<html>').toString('base64') }] })).s, 400);
+        const gdb = new DatabaseSync(PD + '/infy.db'); const ownId = gdb.prepare("SELECT id FROM users WHERE email='sahip@infy.local'").get().id;
+        gdb.prepare('INSERT INTO gmail_connections(user_id,email,access_token_enc,expires_at,scope,connected_at,updated_at) VALUES(?,?,?,?,?,?,?)').run(ownId, 'esref@infy.com.tr', enc('g-access'), Date.now() + 3600e3, 'https://www.googleapis.com/auth/gmail.readonly', new Date().toISOString(), new Date().toISOString());
+        assert.equal((await c6('/ledger/mail/send', { ids: [is.id], mode: 'gmail', to: 'mm@ornek.com' })).s, 409, 'gönderme izni yoksa 409');
+        gdb.prepare('UPDATE gmail_connections SET scope=? WHERE user_id=?').run('https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send', ownId); gdb.close();
+        const gs = await c6('/ledger/mail/send', { ids: [is.id], month: '2026-12', mode: 'gmail', to: 'mm@ornek.com', cc: 'esref@infy.com.tr', subject: pre.d.subject, body: pre.d.body, file_ids: [pre.d.docs[0].id], uploads: [dek] }); assert.equal(gs.s, 200, JSON.stringify(gs.d));
+        const gm = POSTED.at(-1).gmail; assert.ok(gm && /^From: esref@infy\.com\.tr/m.test(gm) && /^Cc: esref@infy\.com\.tr/m.test(gm));
+        assert.ok((await c6('/ledger?month=2026-12')).d.rows.find((r) => r.id === is.id).mailed_at, 'gönderilen satır işaretlenir');
+        assert.equal((await c6('/ledger/mail/prepare', { ids: [is.id], month: '2026-12' })).d.sent.length, 2); }
     }
   } finally { ps.kill(); pmock.close(); }
   ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), kasa/banka bakiyeleri ve hareket eşleştirme (tahsilat ↔ fatura, çıkış ↔ influencer ödemesi, yok say, geri al), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma; influencer listesi (bağlantılı kullanıcı adı, 400K/oran/Barter, kara liste, tekrar aktarımda güncelleme); seç ve sil (geçmişi bozan kayıtlar atlanır), bağlantıdan görsel (iç ağ engeli)');

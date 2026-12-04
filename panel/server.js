@@ -11,6 +11,7 @@ import { registerFeatures, addMonths } from './lib/features.js';
 import { registerInfluencerFiles } from './lib/influencer_files.js';
 import { registerParasutCash } from './lib/parasut_cash.js';
 import { registerLedger } from './lib/ledger.js';
+import { registerLedgerMail } from './lib/ledger_mail.js';
 import { PAY_METHODS, payBreakdown, extraCost, methodFromTaxStatus } from './lib/payment_methods.js';
 import { callClaude, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_FAST_MODEL } from './lib/ai.js';
 import { registerCanva } from './lib/canva.js';
@@ -87,7 +88,8 @@ archiveOldTasks();
 setInterval(archiveOldTasks, 3600_000).unref();
 
 // ---------- Token şifreleme (AES-256-GCM) ----------
-const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+// gmail.send: Gelir / Gider › muhasebe e-postası (istisna belgeleri + dekontlar) için. Eski bağlantılar yalnızca okuma izinlidir; yeniden bağlanınca eklenir.
+const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send';
 const PARASUT_SCOPE = 'openid offline_access';
 const gmailRedirectUri = () => process.env.GOOGLE_REDIRECT_URI || `${(process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/$/, '')}/api/integrations/gmail/callback`;
 function parasutCfg() {
@@ -1349,6 +1351,7 @@ R('GET', '/api/integrations', ({ u, ws }) => {
       connected: !!gc,
       email: gc?.email || null,
       scope: gc?.scope || GMAIL_SCOPE,
+      can_send: !!gc && String(gc.scope || '').includes('gmail.send'),
       connected_at: gc?.connected_at || null,
       redirect_uri: gmailRedirectUri(),
       status: gc ? `bağlı (${gc.email})` : configured ? 'yapılandırıldı — bağlanmaya hazır' : 'bağlı değil (ortam değişkeni eksik)',
@@ -3691,7 +3694,7 @@ R('POST', '/api/client/:token/deliverables/:id/decision', ({ p, body }) => {
 const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
 registerFeatures(FEAT);
 { const CASH = registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll }); FEAT.parasutCashOut = CASH.cashOut; }
-registerLedger({ ...FEAT, parseXlsxSheets });
+{ const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, getGmailAccessToken }); }
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);
 const SHOOTS = { ...FEAT, CANVA };

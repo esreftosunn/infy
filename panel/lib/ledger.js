@@ -12,6 +12,21 @@ import { normKey } from './influencer_files.js';
 const MONTHS = ['ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran', 'temmuz', 'agustos', 'eylul', 'ekim', 'kasim', 'aralik'];
 const FORMAL = { fatura: 'Fatura', tevkifatli: 'Tevkifatlı', istisna: 'İstisna', gider_pusulasi: 'Gider Pusulası' };
 const NO_MATCH = new Set(['money_transfer', 'initial_account_balance', 'balance_adjustment']);
+// Resmiyet metnini tek biçime indirir: "gider pusulası", "Fatura Tevkifatlı", "şahsi" → Gider Pusulası / Tevkifatlı / Şahsi
+export function canonForm(v) {
+  const k = String(v ?? '').toLocaleLowerCase('tr').replace(/[çğıöşü]/g, (c) => ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' }[c])).trim();
+  if (!k) return '';
+  if (k.includes('istisna')) return 'İstisna';
+  if (k.includes('gider pusula') || k.includes('giderpusula')) return 'Gider Pusulası';
+  if (k.includes('tevkifat')) return 'Tevkifatlı';
+  if (k.includes('fatura')) return 'Fatura';
+  if (k.includes('elden')) return 'Elden';
+  if (k.includes('sahsi')) return 'Şahsi';
+  if (k === 'yok' || k === '-') return 'Yok';
+  if (k.includes('gayri')) return 'Gayriresmi';
+  if (k === 'resmi') return 'Fatura';
+  return String(v).trim();
+}
 
 const trKey = (s) => String(s ?? '').toLocaleLowerCase('tr').replace(/[çğıöşü]/g, (c) => ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' }[c])).normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 // "₺15.174,00", "18.000TL", "12525", "1,5" → sayı
@@ -83,6 +98,20 @@ export function parseLedgerWorkbook(sheets) {
 
 export function registerLedger(ctx) {
   const { R, all, one, run, now, today, r2, num, need, can, audit, HttpErr, parseXlsxSheets } = ctx;
+  { const c = new Set(all('PRAGMA table_info(ledger_entries)').map((x) => x.name)); for (const [k, t] of [['influencer_id', 'INTEGER'], ['payable_id', 'INTEGER'], ['mailed_at', 'TEXT']]) if (!c.has(k)) run(`ALTER TABLE ledger_entries ADD COLUMN ${k} ${t}`); }
+  for (const r of all("SELECT id, formality FROM ledger_entries WHERE COALESCE(formality,'')<>''")) { const f = canonForm(r.formality); if (f !== r.formality) run('UPDATE ledger_entries SET formality=? WHERE id=?', f, r.id); }
+  // "esraco - Tavuk Dünyası" → havuzdaki esraco_ ; kullanıcı adı ya da ad (≥4 harf, normalize) ile
+  function infIndex(ws) {
+    const m = new Map();
+    for (const i of all('SELECT i.id, i.name, a.handle FROM influencers i LEFT JOIN accounts a ON a.influencer_id=i.id WHERE i.ws=?', ws)) for (const k of [normKey(i.handle), normKey(i.name)]) if (k && k.length >= 4 && !m.has(k)) m.set(k, i.id);
+    return m;
+  }
+  const infOfItem = (idx, item) => { const head = normKey(String(item || '').split(/\s+-\s+|\s-\s|-\s/)[0]); return (head && idx.get(head)) || null; };
+  function resolveInfluencers(ws, rows) {
+    const todo = rows.filter((r) => !r.influencer_id && r.side === 'gider' && (r.kind === 'İM' || /\s-\s/.test(r.item || ''))); if (!todo.length) return;
+    const idx = infIndex(ws);
+    for (const r of todo) { const id = infOfItem(idx, r.item); if (id) { run('UPDATE ledger_entries SET influencer_id=? WHERE id=?', id, r.id); r.influencer_id = id; } }
+  }
   const needR = (u) => { need(u, 'finance.r'); need(u, 'inf.cost'); };
   const needW = (u) => { need(u, 'finance.w'); need(u, 'inf.cost'); };
   const settings = (ws) => one('SELECT * FROM ledger_settings WHERE ws=?', ws) || { ws, cutoff: null };
@@ -93,7 +122,7 @@ export function registerLedger(ctx) {
     const amount = b.amount !== undefined ? num(b.amount) : cur.amount; if (!(Math.abs(amount || 0) > 0)) throw new HttpErr(400, 'Tutar zorunlu');
     const s = (k, n = 160) => b[k] !== undefined ? String(b[k] ?? '').trim().slice(0, n) : cur[k] ?? '';
     const nn = (k) => b[k] !== undefined ? (b[k] === '' || b[k] === null ? null : num(b[k])) : cur[k] ?? null;
-    return { side, date, amount: r2(amount), kind: s('kind', 40), item: s('item'), kdv: nn('kdv'), stopaj: side === 'gelir' ? null : nn('stopaj'), formality: s('formality', 40), note: s('note', 300) };
+    return { side, date, amount: r2(amount), kind: s('kind', 40), item: s('item'), kdv: nn('kdv'), stopaj: side === 'gelir' ? null : nn('stopaj'), formality: canonForm(s('formality', 40)), note: s('note', 300) };
   };
 
   // Paraşüt hareketlerinden defter satırları (cutoff sonrası)
@@ -102,7 +131,7 @@ export function registerLedger(ctx) {
     const infs = all('SELECT i.id, i.name, i.payment_method, a.handle FROM influencers i LEFT JOIN accounts a ON a.influencer_id=i.id WHERE i.ws=?', ws);
     const byHandle = new Map(); for (const i of infs) { for (const k of [normKey(i.handle), normKey(i.name)]) if (k && k.length >= 4 && !byHandle.has(k)) byHandle.set(k, i); }
     const txs = all(`SELECT t.*, a.name account FROM parasut_transactions t LEFT JOIN parasut_accounts a ON a.ws=t.ws AND a.external_id=t.account_ext_id WHERE t.ws=? ${st.cutoff ? 'AND t.date>?' : ''}`, ...[ws, ...(st.cutoff ? [st.cutoff] : [])]);
-    const ts = now(); let n = 0;
+    const ts = now(); let n = 0; const idxI = infIndex(ws);
     for (const t of txs) {
       if (NO_MATCH.has(t.tx_type) || !(Math.abs(t.amount || 0) >= 0.01) || !t.date) continue;
       const key = `ptx:${t.account_ext_id}:${t.external_id}`;
@@ -130,19 +159,21 @@ export function registerLedger(ctx) {
         const v = one('SELECT * FROM parasut_invoices WHERE ws=? AND external_id=?', ws, t.match_id);
         if (v) { o.item = v.contact_name || o.item; o.formality = 'Fatura'; if (v.gross_total > 0 && v.net_total > 0) { o.amount = r2(abs * v.net_total / v.gross_total); o.kdv = r2(abs - o.amount); } }
       }
-      if (ex) run('UPDATE ledger_entries SET date=?, side=?, kind=?, item=?, amount=?, kdv=?, stopaj=?, formality=?, account=?, parasut_tx_id=?, updated_at=? WHERE id=?', t.date, side, o.kind, o.item, o.amount, o.kdv, o.stopaj, o.formality, t.account, t.id, ts, ex.id);
-      else { run(`INSERT INTO ledger_entries(ws,date,side,kind,item,amount,kdv,stopaj,formality,account,source,source_key,parasut_tx_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?, 'parasut',?,?,?,?)`, ws, t.date, side, o.kind, o.item, o.amount, o.kdv, o.stopaj, o.formality, t.account, key, t.id, ts, ts); n++; }
+      const infId = pay?.influencer_id || (side === 'gider' ? infOfItem(idxI, o.item) : null);
+      if (ex) run('UPDATE ledger_entries SET date=?, side=?, kind=?, item=?, amount=?, kdv=?, stopaj=?, formality=?, account=?, parasut_tx_id=?, influencer_id=COALESCE(?, influencer_id), payable_id=?, updated_at=? WHERE id=?', t.date, side, o.kind, o.item, o.amount, o.kdv, o.stopaj, o.formality, t.account, t.id, infId, pay?.id || null, ts, ex.id);
+      else { run(`INSERT INTO ledger_entries(ws,date,side,kind,item,amount,kdv,stopaj,formality,account,source,source_key,parasut_tx_id,influencer_id,payable_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?, 'parasut',?,?,?,?,?,?)`, ws, t.date, side, o.kind, o.item, o.amount, o.kdv, o.stopaj, o.formality, t.account, key, t.id, infId, pay?.id || null, ts, ts); n++; }
     }
     return n;
   }
 
-  const rowOut = (r) => ({ id: r.id, date: r.date, side: r.side, kind: r.kind, item: r.item, amount: r.amount, kdv: r.kdv, stopaj: r.stopaj, formality: r.formality, account: r.account, note: r.note, source: r.source, edited: !!r.edited, sheet: r.sheet });
+  const rowOut = (r) => ({ id: r.id, date: r.date, side: r.side, kind: r.kind, item: r.item, amount: r.amount, kdv: r.kdv, stopaj: r.stopaj, formality: canonForm(r.formality), account: r.account, note: r.note, source: r.source, edited: !!r.edited, sheet: r.sheet, influencer_id: r.influencer_id || null, influencer: r.inf_name || null, istisna_doc: !!r.ist_doc, mailed_at: r.mailed_at || null });
 
   R('GET', '/api/ledger', ({ u, ws, query }) => {
     needR(u); fromParasut(ws);
     const months = all("SELECT DISTINCT substr(date,1,7) m FROM ledger_entries WHERE ws=? AND hidden=0 ORDER BY m DESC", ws).map((x) => x.m);
     const month = /^\d{4}-\d{2}$/.test(query.month || '') ? query.month : today().slice(0, 7);
-    const rows = all("SELECT * FROM ledger_entries WHERE ws=? AND hidden=0 AND substr(date,1,7)=? ORDER BY date, id", ws, month).map(rowOut);
+    resolveInfluencers(ws, all("SELECT id, side, kind, item, influencer_id FROM ledger_entries WHERE ws=? AND hidden=0 AND substr(date,1,7)=?", ws, month));
+    const rows = all(`SELECT l.*, i.name inf_name, (SELECT 1 FROM influencer_files f WHERE f.influencer_id=l.influencer_id AND f.kind='istisna_belgesi' LIMIT 1) ist_doc FROM ledger_entries l LEFT JOIN influencers i ON i.id=l.influencer_id WHERE l.ws=? AND l.hidden=0 AND substr(l.date,1,7)=? ORDER BY l.date, l.id`, ws, month).map(rowOut);
     const sum = (side, k) => r2(rows.filter((r) => r.side === side).reduce((a, r) => a + (r[k] || 0), 0));
     const byKind = {}; for (const r of rows.filter((x) => x.side === 'gider')) byKind[r.kind || 'Diğer'] = r2((byKind[r.kind || 'Diğer'] || 0) + r.amount);
     const totals = { gider: sum('gider', 'amount'), gider_kdv: sum('gider', 'kdv'), stopaj: sum('gider', 'stopaj'), gelir: sum('gelir', 'amount'), gelir_kdv: sum('gelir', 'kdv'), gider_by_kind: byKind };
@@ -201,7 +232,7 @@ export function registerLedger(ctx) {
       run("DELETE FROM ledger_entries WHERE ws=? AND source='excel'", ws);
       for (const r of rows) {
         run(`INSERT INTO ledger_entries(ws,date,side,kind,item,amount,kdv,stopaj,formality,account,sheet,source,source_key,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'excel',?,?,?,?)`,
-          ws, r.date, r.side, r.kind, r.item.slice(0, 160), r2(r.amount), r.kdv != null ? r2(r.kdv) : null, r.stopaj != null ? r2(r.stopaj) : null, (r.formality || '').slice(0, 40), r.account || null, r.sheet, `x:${r.sheet}:${r.key}`, u.id, ts, ts);
+          ws, r.date, r.side, r.kind, r.item.slice(0, 160), r2(r.amount), r.kdv != null ? r2(r.kdv) : null, r.stopaj != null ? r2(r.stopaj) : null, canonForm(r.formality).slice(0, 40), r.account || null, r.sheet, `x:${r.sheet}:${r.key}`, u.id, ts, ts);
         if (r.date > maxD) maxD = r.date;
       }
       // Paraşüt'ten oluşan satırlar e-tablonun kapsadığı tarihlere kadar silinir (çift sayılmasın)
@@ -219,5 +250,5 @@ export function registerLedger(ctx) {
     if (c) run("DELETE FROM ledger_entries WHERE ws=? AND source='parasut' AND date<=? AND edited=0", ws, c);
     return { ok: true, cutoff: c, from_parasut: fromParasut(ws) };
   });
-  return { fromParasut };
+  return { fromParasut, rowOut, resolveInfluencers };
 }
