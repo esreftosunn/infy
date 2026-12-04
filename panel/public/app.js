@@ -715,6 +715,7 @@ const sel = new Set(JSON.parse(sessionStorage.sel || '[]'));
 const saveSel = () => (sessionStorage.sel = JSON.stringify([...sel]));
 async function influencers(sub, _x, aqs = {}) {
   const ac = can('inf.w') ? await api('/applications/counts').catch(() => ({ influencer: 0 })) : null;
+  if (sub === 'docs' && can('inf.w') && canDocs()) return docsBulk();
   if (sub === 'applications' && ac) {
     const body = await applicationsView('influencer', aqs);
     return shell('influencers', `<div class="row"><h1 class="grow">Influencer havuzu</h1></div>${appTabs('influencer', true, ac.influencer)}${body}`);
@@ -725,7 +726,7 @@ async function influencers(sub, _x, aqs = {}) {
   const PL = { tiktok: 'TikTok', youtube: 'YouTube' };
   const fol = (i) => i.accounts.map((a) => { const v = a.followers != null ? numf(a.followers) : ''; const lab = PL[a.platform] ? `<span class="muted">${PL[a.platform]}</span> ` : ''; return `<div class="fol">${lab}${can('inf.w') ? `<input class="fedit" inputmode="numeric" value="${esc(v)}" placeholder="—" aria-label="${esc((a.handle || i.name) + ' takipçi')}" title="Düzenlemek için tıklayın" onfocus="this.select()" onkeydown="if(event.key==='Enter')this.blur();if(event.key==='Escape'){this.value=this.defaultValue;this.blur()}" onchange="A.folSet(${a.id},this)">` : (v || '<span class="muted">—</span>')}</div>`; }).join('') || '<span class="muted">—</span>';
   const pr = (i, t) => { const p = i.prices.find((x) => x.item_type === t); return p ? money(p.sell_price, p.currency) + (p.buy_price != null ? `<div class="muted">alış ${money(p.buy_price, p.currency)}</div>` : '') : '—'; };
-  shell('influencers', `<div class="row"><h1 class="grow">Influencer havuzu <span class="pill">${rows.length}</span></h1>${can('inf.w') ? '<button class="btn" onclick="A.newInf()">+ Hızlı ekle</button> <a class="btn" href="#/import">Excel/CSV aktar</a>' : ''}</div>${ac ? appTabs('influencer', false, ac.influencer) : ''}<div id="ni"></div>
+  shell('influencers', `<div class="row"><h1 class="grow">Influencer havuzu <span class="pill">${rows.length}</span></h1>${can('inf.w') ? '<button class="btn" onclick="A.newInf()">+ Hızlı ekle</button> <a class="btn" href="#/import">Excel/CSV aktar</a>' : ''}${can('inf.w') && canDocs() ? ' <a class="btn" href="#/influencers/docs">Toplu belge yükle</a>' : ''}</div>${ac ? appTabs('influencer', false, ac.influencer) : ''}<div id="ni"></div>
   <form class="row" id="ff"><input name="q" placeholder="Ara: ad, @kullanıcı, kategori" value="${esc(f.q || '')}" class="grow"><input name="city" placeholder="Şehir" value="${esc(f.city || '')}" size="10"><input name="category" placeholder="Kategori" value="${esc(f.category || '')}" size="10">
   <select name="platform"><option value="">Platform</option>${['instagram', 'tiktok', 'youtube'].map((p) => `<option ${f.platform === p ? 'selected' : ''}>${p}</option>`)}</select><input name="min" type="number" placeholder="Min takipçi" value="${esc(f.min || '')}" size="8"><input name="max" type="number" placeholder="Max" value="${esc(f.max || '')}" size="8">
   <select name="gender" aria-label="Cinsiyet"><option value="">Cinsiyet</option>${['Kadın', 'Erkek', 'Çift', 'Anonim'].map((x) => `<option ${f.gender === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
@@ -757,6 +758,67 @@ A.mkShort = async () => { const b = $('#slb').value; if (!b) return toast('Marka
 A.newInf = () => {
   $('#ni').innerHTML = `<form class="card form" id="inf"><label>Ad*<input name="name" required></label><label>Platform<select name="platform"><option>instagram</option><option>tiktok</option><option>youtube</option></select></label><label>Kullanıcı adı<input name="handle"></label><label>Takipçi (bilinmiyorsa boş)<input name="followers" type="number"></label><label>Metrik kaynağı<input name="metric_source"></label><label>Şehir<input name="city"></label><label>Kategoriler<input name="categories"></label><label>Menajer<input name="manager"></label><label>E-posta<input name="contact_email"></label><div><button class="btn p">Kaydet</button></div></form>`;
   $('#inf').onsubmit = async (e) => { e.preventDefault(); const r = await api('/influencers', { body: formData(e.target) }); location.hash = '#/influencer/' + r.id; };
+};
+// ---- Influencer belgeleri (istisna belgesi vb.) — kişisel veri: yalnızca finans/alış yetkisi görür ----
+const DOCK = { istisna_belgesi: 'İstisna belgesi', vergi_levhasi: 'Vergi levhası', diger: 'Diğer' };
+const canDocs = () => can('finance.r') || can('inf.cost');
+const fsize = (n) => n > 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
+async function fileB64(file) { const buf = new Uint8Array(await file.arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000)); return btoa(bin); }
+function infDocsCard(i) {
+  if (!Array.isArray(i.files)) return '';
+  const w = can('inf.w');
+  return `<h2>Belgeler <span class="muted" style="font-size:13px;font-weight:400">(kişisel veri — yalnızca finans/alış yetkisi görür)</span></h2><div class="card">${i.files.length ? `<table><tr><th>Tür</th><th>Dosya</th><th class="n">Boyut</th><th>Yüklendi</th><th></th></tr>${i.files.map((f) => `<tr><td>${f.kind === 'istisna_belgesi' ? '<span class="pill g">İstisna belgesi</span>' : esc(f.kind_tr)}</td><td>${esc(f.name)}</td><td class="n">${fsize(f.size)}</td><td>${esc(String(f.created_at || '').slice(0, 10))}</td><td><a class="btn s" href="/api/influencer-files/${f.id}">İndir</a>${w ? ` <button class="btn s" onclick="A.docDel(${f.id})">Sil</button>` : ''}</td></tr>`).join('')}</table>` : '<p class="muted" style="margin:0">Henüz belge yok.</p>'}
+  ${w ? `<form class="row" id="idoc" style="margin-top:8px"><select name="kind">${Object.entries(DOCK).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" required><button class="btn">Belge yükle</button></form>` : ''}</div>`;
+}
+A.docDel = async (id) => { if (!confirm('Belge kalıcı olarak silinsin mi?')) return; await api('/influencer-files/' + id, { method: 'DELETE' }); toast('Belge silindi'); route(); };
+function bindInfDocs(id) {
+  const f = $('#idoc'); if (!f) return;
+  f.onsubmit = async (e) => { e.preventDefault(); const file = f.file.files[0]; if (!file) return; const b = f.querySelector('button'); b.disabled = true;
+    try { const r = await api(`/influencers/${id}/files`, { body: { filename: file.name, data: await fileB64(file), kind: f.kind.value } }); toast(r.duplicate ? 'Bu belge zaten yüklü' : r.method_set ? 'Belge yüklendi · ödeme yöntemi İstisna yapıldı' : r.method_conflict ? `Belge yüklendi · dikkat: ödeme yöntemi ${PAYM[r.method_conflict]?.short || r.method_conflict}` : 'Belge yüklendi', 6000); route(); } finally { b.disabled = false; } };
+}
+// Toplu yükleme: dosya adındaki kullanıcı adı / ad-soyaddan influencer önerisi, onayla yükle
+let BD = { files: [], m: [], infs: null };
+async function docsBulk() {
+  BD.infs ??= (await api('/influencers')).map((i) => ({ id: i.id, name: i.name, h: i.accounts.map((a) => a.handle) })).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  shell('influencers', `<div class="row"><h1 class="grow">Toplu belge yükle</h1><a class="btn" href="#/influencers">← Havuz</a></div>
+  <p class="muted" style="max-width:80ch">Dosyaları seç; dosya adındaki kullanıcı adı ya da ad-soyaddan influencer önerilir. Kesin eşleşmeler işaretli gelir, yakın olanları kontrol edip işaretle. Belgeler herkese açık değildir; yalnızca finans ya da alış yetkisi olanlar görür ve indirir. Aynı belge iki kez yüklenmez.</p>
+  <div class="card row"><label style="margin:0">Belge türü <select id="bdKind">${Object.entries(DOCK).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label><input type="file" id="bdFiles" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" aria-label="Belgeleri seç"><label style="margin:0"><input type="checkbox" id="bdSet" checked> İstisna belgesi gelenlerin ödeme yöntemi boşsa “İstisna” yap</label></div>
+  <div id="bdTable"></div>`);
+  $('#bdFiles').onchange = async (e) => { for (const f of e.target.files) if (!BD.files.some((x) => x.name === f.name && x.size === f.size)) BD.files.push(f); e.target.value = ''; await bdMatch(); };
+  if (BD.files.length) await bdMatch(); else bdRender();
+}
+async function bdMatch() {
+  const todo = BD.files.filter((f) => !BD.m.some((m) => m.file === f.name));
+  if (todo.length) { const r = await api('/influencer-files/match', { body: { names: todo.map((f) => f.name) } }); for (const m of r.matches) BD.m.push({ ...m, pick: m.influencer_id || '', on: !!m.influencer_id && m.score >= 70, st: '' }); }
+  bdRender();
+}
+function bdRender() {
+  const el = $('#bdTable'); if (!el) return;
+  if (!BD.m.length) { el.innerHTML = '<p class="muted">Henüz dosya seçilmedi.</p>'; return; }
+  const sure = BD.m.filter((m) => m.on && m.pick).length;
+  const optAll = BD.infs.map((i) => `<option value="${i.id}">${esc(i.name)}${i.h[0] && i.h[0] !== i.name ? ' · @' + esc(i.h[0]) : ''}</option>`).join('');
+  el.innerHTML = `<div class="row"><b>${BD.m.length} dosya · ${sure} yüklenecek</b><button class="btn p" id="bdGo" onclick="A.bdUpload()" ${sure ? '' : 'disabled'}>İşaretlileri yükle</button><button class="btn s" onclick="BD.files=[];BD.m=[];bdRender()">Listeyi temizle</button></div>
+  <div class="scroll"><table><tr><th></th><th>Dosya</th><th>Influencer</th><th>Eşleşme</th><th>Ödeme yöntemi</th><th>Durum</th></tr>${BD.m.map((m, k) => {
+    const c = m.candidates.filter((x) => x.id); const cur = m.candidates.find((x) => x.id === +m.pick) || (m.influencer?.id === +m.pick ? m.influencer : null);
+    return `<tr><td><input type="checkbox" ${m.on ? 'checked' : ''} ${m.st === 'ok' ? 'disabled' : ''} onchange="BD.m[${k}].on=this.checked;bdRender()" aria-label="Yükle"></td><td>${esc(m.file)}<div class="muted">${fsize(BD.files.find((f) => f.name === m.file)?.size || 0)}</div></td>
+    <td><select onchange="BD.m[${k}].pick=this.value;BD.m[${k}].on=!!this.value;bdRender()" ${m.st === 'ok' ? 'disabled' : ''} style="max-width:260px"><option value="">— seçilmedi —</option>${c.length ? `<optgroup label="Öneriler">${c.map((x) => `<option value="${x.id}" ${+m.pick === x.id ? 'selected' : ''}>${esc(x.name)}${x.handles?.[0] ? ' · @' + esc(x.handles[0]) : ''} (${x.score})</option>`).join('')}</optgroup>` : ''}<optgroup label="Tüm havuz">${optAll.replace(`value="${m.pick}"`, `value="${m.pick}" ${c.some((x) => x.id === +m.pick) ? '' : 'selected'}`)}</optgroup></select>${cur?.files?.length ? `<div class="muted">zaten ${cur.files.length} belgesi var</div>` : ''}</td>
+    <td>${m.score >= 90 ? `<span class="pill g">${esc(m.how)}</span>` : m.score >= 70 ? `<span class="pill">${esc(m.how)}</span>` : m.score ? `<span class="pill w">${esc(m.how)} — kontrol et</span>` : '<span class="pill r">bulunamadı</span>'}</td>
+    <td>${cur ? (cur.payment_method ? esc(PAYM[cur.payment_method]?.short || cur.payment_method) : '<span class="muted">boş</span>') : ''}</td><td>${m.st === 'ok' ? `<span class="pill g">${esc(m.msg || 'yüklendi')}</span>` : m.st === 'err' ? `<span class="pill r">${esc(m.msg)}</span>` : m.st === 'run' ? '…' : ''}</td></tr>`;
+  }).join('')}</table></div>`;
+}
+A.bdUpload = async () => {
+  const kind = $('#bdKind').value; const setM = $('#bdSet').checked; $('#bdGo').disabled = true; let n = 0; const warn = [];
+  for (const m of BD.m) {
+    if (!m.on || !m.pick || m.st === 'ok') continue; const file = BD.files.find((f) => f.name === m.file); if (!file) continue;
+    m.st = 'run'; bdRender();
+    try {
+      const r = await fetch(`/api/influencers/${m.pick}/files`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename: file.name, data: await fileB64(file), kind, set_method: setM }) });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Hata');
+      m.st = 'ok'; m.on = false; n++; m.msg = d.duplicate ? 'zaten vardı' : d.method_set ? 'yüklendi · İstisna yapıldı' : d.method_conflict ? `yüklendi · yöntem: ${PAYM[d.method_conflict]?.short}` : 'yüklendi';
+      if (d.method_conflict) warn.push(BD.infs.find((i) => i.id === +m.pick)?.name);
+    } catch (e) { m.st = 'err'; m.msg = e.message; }
+  }
+  bdRender(); toast(`${n} belge yüklendi${warn.length ? ` · ödeme yöntemi “İstisna” olmayan: ${warn.join(', ')}` : ''}`, 9000);
 };
 async function uploadImageFile(file) {
   const buf = await file.arrayBuffer();
@@ -792,12 +854,14 @@ async function influencer(id) {
   <label>Yaş 35-44 %<input name="a_35_44" type="number" min="0" max="100" value="${ag['35_44'] ?? ''}"></label>
   <label>Yaş 45+ %<input name="a_45p" type="number" min="0" max="100" value="${ag['45p'] ?? ''}"></label>
   <label style="grid-column:1/-1">Ekip notları (iç — teklif/PDF’e girmez)<textarea name="notes">${esc(i.notes || '')}</textarea></label><div class="muted">Kitle verisi güncelleme: ${esc(i.audience_updated || '—')}</div>${can('inf.w') ? '<div><button class="btn p">Kaydet</button></div>' : ''}</form>
+  ${infDocsCard(i)}
   <h2>Platform hesapları</h2><table><tr><th>Platform</th><th>Hesap</th><th class="n">Takipçi</th><th class="n">Ort. İzlenme</th><th class="n">Etkileşim %</th><th>Kaynak</th><th>Güncelleme</th></tr>${i.accounts.map((a) => `<tr><td>${esc(a.platform)}</td><td>${hlink(a)}</td><td class="n"><input type="number" value="${a.followers ?? ''}" size="8" style="width:90px" onchange="A.accUpd(${a.id},{followers:this.value})"></td><td class="n"><input type="number" value="${a.avg_views ?? ''}" style="width:90px" onchange="A.accUpd(${a.id},{avg_views:this.value})"></td><td class="n"><input type="number" step="0.01" value="${a.er ?? ''}" style="width:70px" onchange="A.accUpd(${a.id},{er:this.value})"></td><td>${esc(a.metric_source || '—')}</td><td>${esc(a.metric_updated || '—')}</td></tr>`).join('')}</table>
   ${can('inf.w') ? `<form class="row" id="ac"><select name="platform"><option>instagram</option><option>tiktok</option><option>youtube</option></select><input name="handle" placeholder="kullanıcı adı ya da profil linki" required><input name="followers" type="number" placeholder="takipçi"><input name="avg_views" type="number" placeholder="ort. izlenme"><input name="er" placeholder="ER %" size="5"><input name="metric_source" placeholder="kaynak"><button class="btn">Hesap ekle</button></form>` : ''}
   <h2>Fiyat geçmişi</h2><p class="muted">Yeni fiyat eklemek eski teklifleri değiştirmez; teklifler satır bazında fiyat kopyası tutar.</p>
   <table><tr><th>Kalem</th>${showCost ? '<th class="n">Alış</th>' : ''}<th class="n">Satış</th><th>Para</th><th>Geçerlilik</th><th>Eklendi</th></tr>${i.prices.map((p) => `<tr><td>${ITEMS[p.item_type] || p.item_type}</td>${showCost ? `<td class="n">${money(p.buy_price, p.currency)}</td>` : ''}<td class="n">${money(p.sell_price, p.currency)}</td><td>${esc(p.currency)}</td><td>${esc(p.valid_until || '')}</td><td>${p.created_at.slice(0, 10)}</td></tr>`).join('')}</table>
   ${can('inf.w') ? `<form class="row" id="pf"><select name="item_type">${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}">${v}</option>`)}</select>${showCost ? '<input name="buy_price" type="number" placeholder="Alış">' : ''}<input name="sell_price" type="number" placeholder="Satış" required><select name="currency"><option>TRY</option><option>EUR</option><option>USD</option></select><input type="date" name="valid_until"><button class="btn">Fiyat ekle</button></form>` : ''}`);
   { const upd = () => { const c = $('#ipmCalc'); if (c) c.innerHTML = payCalcHtml($('#ipm').value, +$('#ipmNet').value || 0); }; $('#ipm') && ($('#ipm').onchange = upd); $('#ipmNet') && ($('#ipmNet').oninput = upd); upd(); }
+  bindInfDocs(i.id);
   const showPh = (u) => { $('#iphotoPrev').innerHTML = u ? `<img src="${esc(safeUrl(u))}" alt="" class="avprev">` : ''; };
   $('#iphotoFile') && ($('#iphotoFile').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const url = await uploadImageFile(f); $('#iphoto').value = url; showPh(url); toast('Fotoğraf yüklendi — Kaydet’e basın'); });
   const ph = $('#iphoto');

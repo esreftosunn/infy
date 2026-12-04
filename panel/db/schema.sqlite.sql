@@ -58,3 +58,4 @@ CREATE TABLE IF NOT EXISTS brand_digests(id INTEGER PRIMARY KEY, ws INTEGER NOT 
 CREATE TABLE IF NOT EXISTS mail_triage(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, user_id INTEGER NOT NULL, thread_id TEXT NOT NULL, data TEXT, created_at TEXT, UNIQUE(ws, user_id, thread_id));
 
 CREATE TABLE IF NOT EXISTS finance_insights(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, months INTEGER, with_cost INTEGER DEFAULT 0, content TEXT NOT NULL, data_hash TEXT, engine TEXT, model TEXT, created_by INTEGER, created_at TEXT);
+CREATE TABLE IF NOT EXISTS influencer_files(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, influencer_id INTEGER NOT NULL REFERENCES influencers(id) ON DELETE CASCADE, kind TEXT NOT NULL DEFAULT 'diger', name TEXT NOT NULL, stored_name TEXT NOT NULL, mime TEXT, size INTEGER, sha256 TEXT, note TEXT, created_by INTEGER, created_at TEXT, UNIQUE(influencer_id, sha256));

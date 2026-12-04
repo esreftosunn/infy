@@ -593,6 +593,25 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('fin', '/campaigns/' + camp)).d.finance.gross_profit, 60000);
   ok('Ödeme yöntemi: istisna 20.000 net → 23.529,41 brüt / 3.529,41 stopaj; gider pusulası %10; fatura +%20 KDV; tevkifat 3/10; stopaj kampanya marjına gider olarak yansır, ödemede vergi dairesi kaydı ayrı, PM stopaj/marj göremez');
 
+  // 12c. Influencer belgeleri (istisna belgesi): özel klasör, yetkili indirme, dosya adından eşleştirme
+  { const inf2 = (await call('own', '/influencers/' + five[2])).d; const h2 = inf2.accounts[0].handle; assert.ok(!inf2.payment_method && Array.isArray(inf2.files) && inf2.files.length === 0);
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+    const fname = `Ayşe Örnek - ${h2} İstisna Belgesi.pdf`;
+    const mt = (await call('own', '/influencer-files/match', { names: [fname, 'Kimse Yok İstisna Belgesi.pdf'] })).d.matches;
+    assert.equal(mt[0].influencer_id, five[2]); assert.equal(mt[0].score, 100); assert.equal(mt[1].influencer_id, null);
+    assert.equal((await call('own', `/influencers/${five[2]}/files`, { filename: 'x.pdf', data: Buffer.from('<html><script>alert(1)</script>').toString('base64'), kind: 'istisna_belgesi' })).s, 400);
+    assert.equal((await call('own', `/influencers/${five[2]}/files`, { filename: 'x.exe', data: pdf.toString('base64') })).s, 400);
+    const up = (await call('own', `/influencers/${five[2]}/files`, { filename: fname, data: pdf.toString('base64'), kind: 'istisna_belgesi' })).d;
+    assert.ok(up.id && !up.duplicate && up.method_set); assert.equal((await call('own', '/influencers/' + five[2])).d.payment_method, 'istisna');
+    assert.ok((await call('own', `/influencers/${five[2]}/files`, { filename: 'kopya.pdf', data: pdf.toString('base64'), kind: 'istisna_belgesi' })).d.duplicate);
+    const fl = (await call('fin', `/influencers/${five[2]}/files`)).d; assert.equal(fl.length, 1); assert.equal(fl[0].name, fname); assert.ok(!('stored_name' in fl[0]));
+    const dl = await fetch(B + '/influencer-files/' + up.id, { headers: { cookie: jar.fin } }); assert.equal(dl.status, 200); assert.ok(Buffer.from(await dl.arrayBuffer()).equals(pdf)); assert.match(dl.headers.get('content-disposition'), /attachment/);
+    assert.equal((await fetch(B + '/influencer-files/' + up.id)).status, 401);
+    assert.equal((await call('pm', '/influencer-files/' + up.id, null, 'DELETE')).s, 200);
+    assert.equal((await call('own', `/influencers/${five[2]}/files`)).d.length, 0);
+    assert.equal((await call('own', '/influencers/' + five[2], { payment_method: '' }, 'PUT')).s, 200); }
+  ok('Influencer belgeleri: dosya adındaki kullanıcı adından eşleşme, PDF imza denetimi, tekrar yükleme engeli, istisna belgesiyle ödeme yöntemi İstisna, oturumsuz indirme 401, silme');
+
   // 13. Sonuç raporu (CPM / etkileşim başı maliyet; müşteri çıktısında alış yok)
   await call('own', '/deliverables/' + reels.id, { metrics: { izlenme: 100000, 'erişim': 80000, 'beğeni': 4000, yorum: 300, kaydetme: 500, 'gönderme': 200, 'tıklama': 1200, 'dönüşüm': null } }, 'PUT');
   const rep = (await call('own', `/campaigns/${camp}/report`)).d; const rd = rep.deliverables.find((d) => d.id === reels.id);

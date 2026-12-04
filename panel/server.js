@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import OpenAI from 'openai';
 import { DEFAULT_TERMS, computeProposalSummary, renderProposalHtml, renderHtmlToPdf, configurePdf } from './lib/proposal_renderer.js';
 import { registerFeatures, addMonths } from './lib/features.js';
+import { registerInfluencerFiles } from './lib/influencer_files.js';
 import { PAY_METHODS, payBreakdown, extraCost, methodFromTaxStatus } from './lib/payment_methods.js';
 import { callClaude, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_FAST_MODEL } from './lib/ai.js';
 import { registerCanva } from './lib/canva.js';
@@ -31,6 +32,9 @@ for (const name of ['.env.local', '.env']) {
 const PORT = process.env.PORT || 3030;
 const DB_FILE = process.env.DB_FILE || path.join(ROOT, 'data', 'infy.db');
 const UPLOADS_DIR = path.join(path.dirname(DB_FILE), 'uploads');
+// Kişisel veri içeren influencer belgeleri (istisna belgesi vb.): herkese açık değildir, yalnızca yetkili API ile indirilir.
+const DOCS_DIR = path.join(path.dirname(DB_FILE), 'private_docs');
+let IFILES = null;
 configurePdf({ publicDir: path.join(ROOT, 'public'), uploadsDir: UPLOADS_DIR });
 fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -606,7 +610,9 @@ R('GET', '/api/admin/export', ({ u, ws }) => {
     db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
     const uploads = {};
     if (fs.existsSync(UPLOADS_DIR)) for (const f of fs.readdirSync(UPLOADS_DIR)) if (/^[\w.-]+$/.test(f) && fs.statSync(path.join(UPLOADS_DIR, f)).isFile()) uploads[f] = fs.readFileSync(path.join(UPLOADS_DIR, f)).toString('base64');
-    const pkg = zlib.gzipSync(Buffer.from(JSON.stringify({ format: PKG_FORMAT, created_at: now(), db: fs.readFileSync(tmp).toString('base64'), uploads })));
+    const private_docs = {};
+    if (fs.existsSync(DOCS_DIR)) for (const f of fs.readdirSync(DOCS_DIR)) if (/^[\w.-]+$/.test(f) && fs.statSync(path.join(DOCS_DIR, f)).isFile()) private_docs[f] = fs.readFileSync(path.join(DOCS_DIR, f)).toString('base64');
+    const pkg = zlib.gzipSync(Buffer.from(JSON.stringify({ format: PKG_FORMAT, created_at: now(), db: fs.readFileSync(tmp).toString('base64'), uploads, private_docs })));
     audit(u, ws, 'taşıma paketi indir', 'sistem', null, { bytes: pkg.length, uploads: Object.keys(uploads).length });
     return { __file: pkg, filename: `infy-tasima-${today()}.infy`, type: 'application/octet-stream' };
   } finally { fs.rmSync(tmp, { force: true }); }
@@ -656,6 +662,11 @@ R('POST', '/api/admin/import', ({ u, ws, req, rawBody }) => {
     for (const [name, b64] of Object.entries(pkg.uploads || {})) {
       if (!/^[\w.-]+$/.test(name) || name.startsWith('.')) continue;
       fs.writeFileSync(path.join(UPLOADS_DIR, name), Buffer.from(String(b64), 'base64')); files++;
+    }
+    fs.mkdirSync(DOCS_DIR, { recursive: true });
+    for (const [name, b64] of Object.entries(pkg.private_docs || {})) {
+      if (!/^[\w.-]+$/.test(name) || name.startsWith('.')) continue;
+      fs.writeFileSync(path.join(DOCS_DIR, name), Buffer.from(String(b64), 'base64'), { mode: 0o600 }); files++;
     }
     audit(null, one('SELECT id FROM workspaces WHERE id=?', ws)?.id ?? one('SELECT id FROM workspaces ORDER BY id')?.id ?? null, 'taşıma paketi içe aktar', 'sistem', null, { by: full.email, package_date: pkg.created_at, backup_before: before, uploads: files, counts });
     return { ok: true, backup_before: before, uploads: files, counts, note: 'Aktarım tamamlandı. Tüm oturumlar kapandı: bilgisayarındaki paneldeki e-posta ve şifrenle yeniden giriş yap. Gmail, Paraşüt ve Canva bağlantılarını ve iki adımlı doğrulamayı yeniden kur.' };
@@ -794,7 +805,7 @@ R('POST', '/api/opportunities', ({ u, ws, body }) => {
 // Influencerlar
 function infFull(u, i) {
   if (!can(u, 'inf.cost')) { i = { ...i }; delete i.list_budget; delete i.barter; }
-  return { ...i, accounts: all('SELECT * FROM accounts WHERE influencer_id=?', i.id), prices: stripCost(u, all('SELECT * FROM prices WHERE influencer_id=? ORDER BY created_at DESC', i.id)) };
+  return { ...i, accounts: all('SELECT * FROM accounts WHERE influencer_id=?', i.id), prices: stripCost(u, all('SELECT * FROM prices WHERE influencer_id=? ORDER BY created_at DESC', i.id)), files: IFILES?.filesFor(u, i.id) };
 }
 R('GET', '/api/influencers', ({ u, ws, query }) => {
   let rows = all('SELECT * FROM influencers WHERE ws=? ORDER BY name', ws).map((i) => infFull(u, i));
@@ -3506,7 +3517,7 @@ R('POST', '/api/bulk-delete', ({ u, ws, body }) => {
         run('DELETE FROM reports WHERE id=?', r.id); audit(u, ws, 'sil', 'rapor', r.id, { title: r.title }); deleted.report++;
       } else if (x.kind === 'influencer') {
         const i = one('SELECT id, name FROM influencers WHERE id=? AND ws=?', x.id, ws); if (!i) continue;
-        const used = [['quote_lines', 'teklifte'], ['deliverables', 'kampanya içeriğinde'], ['influencer_payables', 'ödeme kaydında'], ['finance_entries', 'finans kaydında'], ['influencer_docs', 'belgelerde'], ['shoots', 'çekim takviminde']]
+        const used = [['quote_lines', 'teklifte'], ['deliverables', 'kampanya içeriğinde'], ['influencer_payables', 'ödeme kaydında'], ['finance_entries', 'finans kaydında'], ['influencer_docs', 'belgelerde'], ['influencer_files', 'yüklü belgelerde'], ['shoots', 'çekim takviminde']]
           .filter(([t]) => one(`SELECT 1 x FROM ${t} WHERE influencer_id=? LIMIT 1`, i.id)).map(([, l]) => l);
         if (used.length) { skip(x, i.name, `Geçmiş kayıtlarda kullanılıyor (${used.join(', ')}); silmek yerine kara listeye alabilirsiniz`); continue; }
         run('DELETE FROM shortlist_items WHERE influencer_id=?', i.id);
@@ -3681,6 +3692,7 @@ const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken
 registerCanva(CANVA);
 const SHOOTS = { ...FEAT, CANVA };
 registerShoots(SHOOTS);
+IFILES = registerInfluencerFiles({ ...FEAT, DOCS_DIR });
 const FININS = registerFinanceInsights({ ...FEAT });
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
