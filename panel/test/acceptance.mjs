@@ -601,6 +601,15 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal(mt[0].influencer_id, five[2]); assert.equal(mt[0].score, 100); assert.equal(mt[1].influencer_id, null);
     assert.equal((await call('own', `/influencers/${five[2]}/files`, { filename: 'x.pdf', data: Buffer.from('<html><script>alert(1)</script>').toString('base64'), kind: 'istisna_belgesi' })).s, 400);
     assert.equal((await call('own', `/influencers/${five[2]}/files`, { filename: 'x.exe', data: pdf.toString('base64') })).s, 400);
+    // e-imzalı GİB belgesi: .pdf uzantılı PKCS#7 zarfı (0x30 0x82 … %PDF- …) kabul edilir
+    const p7 = Buffer.concat([Buffer.from([0x30, 0x82, 0x10, 0x00, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02]), Buffer.alloc(40), pdf]);
+    const up7 = (await call('own', `/influencers/${five[2]}/files`, { filename: 'imzali.pdf', data: p7.toString('base64'), kind: 'diger' })).d; assert.ok(up7.id);
+    assert.equal((await call('own', '/influencer-files/' + up7.id, null, 'DELETE')).s, 200);
+    { const { matchDocName } = await import('../lib/influencer_files.js');
+      const L = [{ id: 1, name: 'geztopya', handles: ['geztopya'], emails: ['hazallkutlu'] }, { id: 2, name: 'esraco', handles: ['esraco'], emails: [] }, { id: 3, name: 'emirstour', handles: ['emirstour'] }];
+      assert.equal(matchDocName('Esra Bozkurt (esraco) istisna belgesi.pdf', L).influencer_id, 2);
+      assert.equal(matchDocName('Ali Emir Kaymaz - Emirstours İstisna Belgesi.jpeg', L).influencer_id, 3);
+      const hz = matchDocName('Hazal Kutlu İstisna Belgesi.pdf', L); assert.equal(hz.influencer_id, 1); assert.equal(hz.score, 60); }
     const up = (await call('own', `/influencers/${five[2]}/files`, { filename: fname, data: pdf.toString('base64'), kind: 'istisna_belgesi' })).d;
     assert.ok(up.id && !up.duplicate && up.method_set); assert.equal((await call('own', '/influencers/' + five[2])).d.payment_method, 'istisna');
     assert.ok((await call('own', `/influencers/${five[2]}/files`, { filename: 'kopya.pdf', data: pdf.toString('base64'), kind: 'istisna_belgesi' })).d.duplicate);

@@ -13,7 +13,8 @@ export const MAX_DOC_BYTES = 12e6;
 export function sniffDoc(buf, ext) {
   if (!buf || buf.length < 12) return false;
   const h = buf.subarray(0, 12);
-  if (ext === '.pdf') return buf.subarray(0, 5).toString('latin1') === '%PDF-';
+  // GİB'in e-imzalı belgeleri .pdf uzantılı PKCS#7 (CMS) zarfıdır: DER SEQUENCE (0x30) ile başlar, içinde PDF taşır.
+  if (ext === '.pdf') return buf.subarray(0, 1024).toString('latin1').includes('%PDF-') || (h[0] === 0x30 && (h[1] === 0x80 || h[1] === 0x82 || h[1] === 0x83) && buf.subarray(0, 65536).toString('latin1').includes('%PDF-'));
   if (ext === '.jpg' || ext === '.jpeg') return h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff;
   if (ext === '.png') return h.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   if (ext === '.webp') return h.subarray(0, 4).toString('latin1') === 'RIFF' && h.subarray(8, 12).toString('latin1') === 'WEBP';
@@ -51,6 +52,9 @@ export function matchDocName(file, infs) {
         if (h === s) up(100, 'kullanıcı adı');
         else if (s.length >= 6 && h.length >= 6 && (h.includes(s) || s.includes(h))) up(75, 'kullanıcı adı benzer');
         else if (s.length >= 7 && lev(h, s) <= 2) up(60, 'kullanıcı adı yazımı yakın');
+      }
+      for (const e of (i.emails || []).map(normKey).filter((x) => x.length >= 6)) {
+        if (e === s) up(85, 'e-posta adresi'); else if (s.length >= 7 && lev(e, s) <= 2) up(60, 'e-posta adresine yakın');
       }
       if (n === s) up(90, 'ad soyad');
       else if (s.length >= 6 && n.length >= 6 && (n.includes(s) || s.includes(n))) up(70, 'ad benzer');
@@ -127,9 +131,9 @@ export function registerInfluencerFiles(ctx) {
   R('POST', '/api/influencer-files/match', ({ u, ws, body }) => {
     need(u, 'inf.w'); needDoc(u);
     const names = (Array.isArray(body.names) ? body.names : []).slice(0, 300).map((x) => String(x || '').slice(0, 200));
-    const infs = all('SELECT id, name, payment_method FROM influencers WHERE ws=?', ws);
+    const infs = all('SELECT id, name, payment_method, contact_email FROM influencers WHERE ws=?', ws);
     const acc = {}; for (const a of all('SELECT a.influencer_id, a.handle FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=?', ws)) (acc[a.influencer_id] ??= []).push(a.handle);
-    const list = infs.map((i) => ({ ...i, handles: acc[i.id] || [] }));
+    const list = infs.map((i) => ({ id: i.id, name: i.name, payment_method: i.payment_method, handles: acc[i.id] || [], emails: String(i.contact_email || '').split(/[,;\s]+/).map((e) => e.split('@')[0]).filter(Boolean) }));
     const byId = Object.fromEntries(list.map((i) => [i.id, i]));
     const have = {}; for (const f of all('SELECT influencer_id, name, kind FROM influencer_files WHERE ws=?', ws)) (have[f.influencer_id] ??= []).push(f.name);
     const info = (id) => byId[id] ? { id, name: byId[id].name, handles: byId[id].handles, payment_method: byId[id].payment_method, files: have[id] || [] } : null;
