@@ -61,7 +61,7 @@ function shell(active, html) {
     ['Günlük iş', [['today', 'Bugün'], ['ask', 'Infy’ye sor'], ['tasks', 'Yapılacaklar'], ['calendar', 'İçerik takvimi'], ['mail', 'Mail']]],
     ['Satış', [['brands', 'Markalar'], ['influencers', 'Influencer havuzu'], ['shortlists', 'Kısa listeler'], ['quotes', 'Teklifler'], ['assistant', 'Infy Asistan'], ['import', 'Excel/CSV aktar']]],
     ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['reports', 'Raporlar'], ['rights', 'Kullanım hakları']]],
-    ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('finance.r') ? [['cash', 'Kasa ve Bankalar']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
+    ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('finance.r') ? [['cash', 'Kasa ve Bankalar']] : []), ...(can('finance.r') && can('inf.cost') ? [['ledger', 'Gelir / Gider']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
     ['Ayarlar', [['integrations', 'Entegrasyonlar'], ['claude', 'Claude bağlantısı'], ['security', 'Güvenlik'], ...(can('team.view') ? [['audit', 'İşlem geçmişi']] : [])]],
   ];
   const flat = G.flatMap(([, items]) => items);
@@ -109,7 +109,7 @@ async function route() {
   const [hashPath, hashQs] = location.hash.split('?');
   const [, page, id, sub] = hashPath.split('/');
   const qs = Object.fromEntries(new URLSearchParams(hashQs || ''));
-  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
+  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
   try { await (P[page] || today)(id, sub, qs); } catch (e) { console.error(e); }
 }
 
@@ -1850,6 +1850,71 @@ function payCalcHtml(method, net, cur = 'TRY') {
   return `Influencer’a <b>net ${money(b.net, cur)}</b> ödenir · %${m.stopaj * 100} stopaj ${money(b.stopaj, cur)} muhtasarla vergi dairesine <span class="muted">· ajansa toplam gider ${money(b.cost, cur)}</span>`;
 }
 const payExtra = (method, net) => { const b = payCalc(method, net); return rr2(b.cost - b.net); };
+// ---- Gelir / Gider (e-tablonun panel karşılığı): aylık GİDER | GELİR | BEKLENEN + yıllık özet ----
+const LKIND = ['İM', 'Genel', 'Vergi', 'Şahsi', 'Sponsorluk', 'Destek', 'Diğer'];
+const LFORM = ['Fatura', 'Tevkifatlı', 'İstisna', 'Gider Pusulası', 'Elden', 'Şahsi', 'Yok'];
+const LSRC = { excel: ['Excel', ''], parasut: ['Paraşüt', 'g'], manuel: ['Elle', 'w'] };
+const ayAdi = (m) => new Date(m + '-15T12:00:00Z').toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
+const ayKaydir = (m, d) => { const [y, mo] = m.split('-').map(Number); const t = new Date(Date.UTC(y, mo - 1 + d, 15)); return t.toISOString().slice(0, 7); };
+const lnum = (n) => n == null || n === '' ? '' : Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+let LED = null;
+async function ledgerPage(_a, _b, qs = {}) {
+  const d = await api('/ledger' + (qs.ay ? '?month=' + qs.ay : '')); const y = await api('/ledger/year?year=' + d.month.slice(0, 4)); LED = d;
+  const w = can('finance.w'); const G = d.rows.filter((r) => r.side === 'gider'), I = d.rows.filter((r) => r.side === 'gelir'), T = d.totals;
+  shell('ledger', `<div class="row" style="align-items:center"><h1 class="grow">Gelir / Gider</h1>
+    <a class="btn s" href="#/ledger?ay=${ayKaydir(d.month, -1)}" aria-label="Önceki ay">‹</a><select onchange="location.hash='#/ledger?ay='+this.value" aria-label="Ay">${[...new Set([d.month, ...d.months])].sort().reverse().map((m) => `<option value="${m}" ${m === d.month ? 'selected' : ''}>${ayAdi(m)}</option>`).join('')}</select><a class="btn s" href="#/ledger?ay=${ayKaydir(d.month, 1)}" aria-label="Sonraki ay">›</a>
+    ${w ? `<label class="btn" style="margin:0;cursor:pointer">Excel’den içe aktar<input type="file" accept=".xlsx" style="display:none" onchange="A.ledImport(this)"></label>` : ''}</div>
+  <p class="muted" style="max-width:90ch">${d.imported ? `E-tablodan aktarılan ${d.imported} satır ${d.cutoff ? esc(new Date(d.cutoff + 'T12:00:00Z').toLocaleDateString('tr-TR')) + ' tarihine kadar' : ''}; sonrası Paraşüt kasa/banka hareketlerinden kendiliğinden gelir (eşleşen influencer ödemesi varsa KDV, stopaj ve resmiyet doldurulur).` : 'Satırlar Paraşüt kasa/banka hareketlerinden gelir. Eski e-tablonu “Excel’den içe aktar” ile yükleyebilirsin.'} Elden/şahsi ödemeleri “+ Ekle” ile gir; ✎ ile düzelttiğin satır bir daha otomatik değişmez.</p>
+  <div class="kpi"><div>Gelir (KDV hariç)<b>${money(T.gelir)}</b><span class="muted">KDV ${money(T.gelir_kdv)}</span></div><div>Gider<b>${money(T.gider)}</b><span class="muted">${Object.entries(T.gider_by_kind).map(([k, v]) => `${esc(k)} ${money(v)}`).join(' · ')}</span></div><div>Stopaj<b>${money(T.stopaj)}</b></div><div>Net<b style="color:${T.net >= 0 ? '#17633a' : '#b0162f'}">${money(T.net)}</b><span class="muted">gelir − gider − stopaj</span></div></div>
+  <div class="ledgrid">
+    <section><div class="row" style="align-items:center"><h2 class="grow" style="margin:0">Gider</h2>${w ? `<button class="btn s" onclick="A.ledAdd('gider')">+ Gider ekle</button>` : ''}</div>
+      <div class="scroll"><table class="ledt" id="ledG"><tr><th>Tarih</th><th>Tür</th><th>Kalem</th><th class="n">Tutar</th><th class="n">KDV</th><th class="n">Stopaj</th><th>Resmiyet</th><th></th></tr>${G.map((r) => ledRow(r, w)).join('') || '<tr><td colspan="8" class="muted">Gider yok</td></tr>'}
+      <tr class="tot"><td colspan="3">Toplam</td><td class="n">${lnum(T.gider)}</td><td class="n">${lnum(T.gider_kdv)}</td><td class="n">${lnum(T.stopaj)}</td><td colspan="2"></td></tr></table></div></section>
+    <section><div class="row" style="align-items:center"><h2 class="grow" style="margin:0">Gelir</h2>${w ? `<button class="btn s" onclick="A.ledAdd('gelir')">+ Gelir ekle</button>` : ''}</div>
+      <div class="scroll"><table class="ledt" id="ledI"><tr><th>Tarih</th><th>Tür</th><th>Kalem</th><th class="n">Tutar</th><th class="n">KDV</th><th>Resmiyet</th><th></th></tr>${I.map((r) => ledRow(r, w)).join('') || '<tr><td colspan="7" class="muted">Gelir yok</td></tr>'}
+      <tr class="tot"><td colspan="3">Toplam</td><td class="n">${lnum(T.gelir)}</td><td class="n">${lnum(T.gelir_kdv)}</td><td colspan="2"></td></tr></table></div></section>
+  </div>
+  <h2>Beklenen</h2><div class="ledgrid">
+    <div class="scroll"><table><tr><th>Beklenen tahsilat (açık fatura)</th><th class="n">Kalan</th><th>Vade</th></tr>${d.expected.gelir.map((x) => `<tr><td>${esc(x.item || '')} <span class="muted">${esc(x.detail || '')}</span></td><td class="n">${money(x.amount, x.currency)}</td><td>${esc(x.due || '')}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Açık fatura yok</td></tr>'}</table></div>
+    <div class="scroll"><table><tr><th>Beklenen ödeme (influencer)</th><th class="n">Hesaptan çıkacak</th><th>Vade</th></tr>${d.expected.gider.map((x) => `<tr><td>${esc(x.item)} <span class="muted">${esc(x.detail)}</span></td><td class="n">${money(x.amount, x.currency)}</td><td>${esc(x.due || '')}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Bekleyen ödeme yok</td></tr>'}</table></div>
+  </div>
+  <h2>${y.year} yıllık özet</h2><div class="scroll"><table><tr><th>Ay</th><th class="n">Gelir</th><th class="n">İM gideri</th><th class="n">Genel</th><th class="n">Vergi</th><th class="n">Diğer</th><th class="n">Stopaj</th><th class="n">Net</th></tr>
+  ${y.months.map((m) => `<tr${m.month === d.month ? ' class="sel"' : ''}><td><a href="#/ledger?ay=${m.month}">${esc(ayAdi(m.month))}</a></td><td class="n">${lnum(m.gelir)}</td><td class="n">${lnum(m.im)}</td><td class="n">${lnum(m.genel)}</td><td class="n">${lnum(m.vergi)}</td><td class="n">${lnum(m.diger)}</td><td class="n">${lnum(m.stopaj)}</td><td class="n" style="color:${m.net >= 0 ? '#17633a' : '#b0162f'}">${lnum(m.net)}</td></tr>`).join('')}
+  ${(() => { const s = (k) => y.months.reduce((a, m) => a + (m[k] || 0), 0); return `<tr class="tot"><td>Toplam</td>${['gelir', 'im', 'genel', 'vergi', 'diger', 'stopaj', 'net'].map((k) => `<td class="n">${lnum(Math.round(s(k) * 100) / 100)}</td>`).join('')}</tr>`; })()}</table></div>`);
+}
+function ledRow(r, w) {
+  const src = LSRC[r.source] || ['', '']; const dd = r.date ? r.date.slice(8, 10) + '.' + r.date.slice(5, 7) : '';
+  return `<tr data-id="${r.id}"><td>${dd}</td><td>${esc(r.kind || '')}</td><td>${esc(r.item || '')}${r.note ? `<div class="muted">${esc(r.note)}</div>` : ''}</td><td class="n">${lnum(r.amount)}</td><td class="n">${lnum(r.kdv)}</td>${r.side === 'gider' ? `<td class="n">${lnum(r.stopaj)}</td>` : ''}<td>${esc(r.formality || '')}</td>
+    <td style="white-space:nowrap"><span class="pill ${src[1]}" title="${r.sheet ? esc(r.sheet) : ''}">${src[0]}${r.edited ? '·✎' : ''}</span>${w ? ` <button class="btn s" onclick="A.ledEdit(${r.id})" aria-label="Düzelt">✎</button>` : ''}</td></tr>`;
+}
+function ledForm(r) {
+  const opt = (arr, v) => `<option value=""></option>${arr.map((x) => `<option ${x === v ? 'selected' : ''}>${x}</option>`).join('')}${v && !arr.includes(v) ? `<option selected>${esc(v)}</option>` : ''}`;
+  return `<td><input type="date" name="date" value="${esc(r.date || '')}" required style="width:130px"></td><td><select name="kind">${opt(LKIND, r.kind)}</select></td><td><input name="item" value="${esc(r.item || '')}" placeholder="Kalem" style="min-width:160px"></td>
+    <td><input name="amount" type="number" step="0.01" value="${r.amount ?? ''}" required style="width:100px"></td><td><input name="kdv" type="number" step="0.01" value="${r.kdv ?? ''}" style="width:80px"></td>${r.side === 'gider' ? `<td><input name="stopaj" type="number" step="0.01" value="${r.stopaj ?? ''}" style="width:80px"></td>` : ''}
+    <td><select name="formality">${opt(LFORM, r.formality)}</select></td><td style="white-space:nowrap"><button class="btn s p" data-save>Kaydet</button> <button class="btn s" data-cancel>Vazgeç</button>${r.id ? ` <button class="btn s" data-del title="Sil">🗑</button>` : ''}</td>`;
+}
+function ledBind(tr, r) {
+  const val = (n) => tr.querySelector(`[name=${n}]`)?.value;
+  tr.querySelector('[data-cancel]').onclick = () => route();
+  tr.querySelector('[data-save]').onclick = async () => {
+    const body = { side: r.side, date: val('date'), kind: val('kind'), item: val('item'), amount: val('amount'), kdv: val('kdv'), formality: val('formality'), ...(r.side === 'gider' ? { stopaj: val('stopaj') } : {}) };
+    if (r.id) await api('/ledger/' + r.id, { method: 'PUT', body }); else await api('/ledger', { body });
+    toast('Kaydedildi'); route();
+  };
+  const del = tr.querySelector('[data-del]'); if (del) del.onclick = async () => { if (!confirm(r.source === 'parasut' ? 'Bu satır defterden gizlensin mi? (Paraşüt’teki hareket silinmez)' : 'Satır silinsin mi?')) return; await api('/ledger/' + r.id, { method: 'DELETE' }); toast('Silindi'); route(); };
+}
+A.ledEdit = (id) => { const r = LED.rows.find((x) => x.id === id); const tr = document.querySelector(`tr[data-id="${id}"]`); if (!r || !tr) return; tr.innerHTML = ledForm(r); ledBind(tr, r); tr.querySelector('[name=item]').focus(); };
+A.ledAdd = (side) => {
+  const t = $(side === 'gider' ? '#ledG' : '#ledI'); const tr = document.createElement('tr'); const r = { side, date: LED.month === new Date().toISOString().slice(0, 7) ? new Date().toISOString().slice(0, 10) : LED.month + '-01', kind: side === 'gider' ? 'İM' : 'İM' };
+  tr.innerHTML = ledForm(r); t.rows[0].after(tr); ledBind(tr, r); tr.querySelector('[name=item]').focus();
+};
+A.ledImport = async (input) => {
+  const f = input.files[0]; if (!f) return;
+  if (LED.imported && !confirm(`Önceki e-tablo aktarımı (${LED.imported} satır) silinip bu dosyayla yeniden yüklenecek. Excel satırlarında panelde yaptığın düzeltmeler de yenilenir. Devam edilsin mi?`)) { input.value = ''; return; }
+  toast('E-tablo okunuyor…');
+  const r = await api('/ledger/import', { body: { filename: f.name, data: await fileB64(f) } });
+  toast(`${r.rows} satır aktarıldı (${r.sheets.length} sayfa) · ${new Date(r.cutoff + 'T12:00:00Z').toLocaleDateString('tr-TR')} sonrası Paraşüt’ten`, 8000); route();
+};
 // ---- Kasa ve Bankalar (Paraşüt › Nakit): bakiyeler, hareketler, eşleştirme. Paraşüt'e yazılmaz. ----
 const CASH_TABS = [['oneri', 'Öneriler'], ['acik', 'Eşleşmemiş'], ['eslesti', 'Eşleşen'], ['yok', 'Yok sayılan'], ['', 'Tümü']];
 async function cashPage(_a, _b, qs = {}) {

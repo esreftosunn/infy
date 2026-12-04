@@ -451,3 +451,9 @@ img.avprev{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px 
 .modal-ov{position:fixed;inset:0;background:rgba(35,19,29,.45);display:flex;align-items:center;justify-content:center;z-index:200;padding:16px}
 .modal{max-width:520px;width:100%;max-height:90vh;overflow:auto;display:grid;gap:10px}
 .modal label{display:grid;gap:4px}
+
+.ledgrid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+@media (max-width:1200px){.ledgrid{grid-template-columns:1fr}}
+.ledt td,.ledt th{font-size:13px}
+tr.tot td{font-weight:700;border-top:2px solid var(--t,#db0175)}
+tr.sel td{background:#fde8f3}

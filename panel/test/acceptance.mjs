@@ -10,6 +10,7 @@ import { addMonths } from '../lib/features.js';
 import { callClaude, sanitizeSchema, toClaudeMessages } from '../lib/ai.js';
 import { assertPublicHttps, sniffImage, cleanLink } from '../lib/security.js';
 import { payBreakdown, methodFromTaxStatus } from '../lib/payment_methods.js';
+import { parseLedgerWorkbook, money as ledMoney, xDate } from '../lib/ledger.js';
 // Sahte Claude Messages API — gerçek ağa çıkılmaz
 const claudeReqs = [];
 const claudeMock = http.createServer((req, res) => {
@@ -574,6 +575,20 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     b = payBreakdown(null, 5000); assert.equal(b.to_influencer, 5000); assert.equal(b.to_state, 0);
     assert.equal(methodFromTaxStatus('ARTI %20 KDV'), 'fatura'); assert.equal(methodFromTaxStatus('ARTI %15 STOPAJ'), 'istisna'); assert.equal(methodFromTaxStatus('Tevkifatlı fatura'), 'tevkifatli');
     assert.equal(methodFromTaxStatus('gider pusulası'), 'gider_pusulasi'); assert.equal(methodFromTaxStatus('ARTI %20 KDV , ARTI 15 STOPAJ'), null); assert.equal(methodFromTaxStatus(''), null); }
+  { // e-tablo ayrıştırıcı: 2026 aylık düzen, "İşlem Kayıtları", 2025 eski düzen (Stopaj/KDV ayrı satır)
+    assert.equal(ledMoney('₺15.174,00'), 15174); assert.equal(ledMoney('18.000TL'), 18000); assert.equal(ledMoney('=SUM(A1)'), null); assert.equal(xDate('46359'), '2026-12-03'); assert.equal(xDate('03.12.2026'), '2026-12-03');
+    const { rows, report } = parseLedgerWorkbook([
+      { name: 'Aralık 2026', rows: [['', 'GİDER', '', '', '', '', '', '', 'GELİR'], ['TARİH', 'TÜR', 'KALEM', 'TUTAR', 'KDV', 'STOPAJ', 'RESMİYET', 'TARİH', 'TÜR', 'KALEM', 'TUTAR', 'KDV', 'RESMİYET'],
+        ['46359', 'İM', 'Esraco - Tavuk Dünyası', '18000', '', '3200', 'İstisna', '46357', 'IM', 'Çardak Döner', '75000', '15000', 'Fatura Tevkifatlı'], ['', 'Genel', 'Multisport', '100', '20', '', 'Fatura', '', '', '', '1234', '', '']] },
+      { name: 'İşlem Kayıtları', rows: [['Tarih', 'Tür (Gelir/Gider)', 'Alt Tür', 'Tutar', 'Müşteri / Influencer', 'Açıklama', 'KDV 1', 'KDV 2', 'Stopaj', ' ', 'Belge (Fatura / İstisna / Yok)', 'Resmi / Gayriresmi'],
+        ['45809', 'Gelir', 'Kasa Açılış', '27310', '', 'Haziran Kasa Açılış', '0', '0', '0', 'Enpara', 'Yok', ''], ['45813', 'Gelir', 'IM', '40000', 'The Hunger MOİ', '', '8000', '0', '0', 'Enpara', 'Fatura', 'Resmi']] },
+      { name: 'MART 2025', rows: [['GİDER', '', '', '', 'GELİR'], ['TÜR', 'KALEM', 'TARİH', 'TUTAR', 'TÜR', 'KALEM', 'TARİH', 'TUTAR'], ['Influencer', 'gezyedoy', '45723', '35000', 'IM', 'Tencere Ankara', '45722', '65000'], ['Stopaj', 'gezyedoy', '45723', '5000', 'KDV', 'Tencere Ankara', '45722', '13000']] },
+      { name: 'P&L', rows: [['Kategori', 'Ocak']] }]);
+    assert.equal(report.length, 3); assert.equal(rows.length, 6, 'toplam satırı, kasa açılışı ve P&L alınmaz; Stopaj/KDV satırları üstteki kaleme katlanır');
+    const es = rows.find((r) => r.item === 'Esraco - Tavuk Dünyası'); assert.deepEqual([es.date, es.side, es.kind, es.amount, es.stopaj, es.formality], ['2026-12-03', 'gider', 'İM', 18000, 3200, 'İstisna']);
+    assert.equal(rows.find((r) => r.item === 'Multisport').date, '2026-12-03', 'tarihsiz satır önceki tarihi alır');
+    assert.equal(rows.find((r) => r.item === 'The Hunger MOİ').kdv, 8000);
+    const gz = rows.find((r) => r.item === 'gezyedoy'); assert.equal(gz.stopaj, 5000); assert.equal(rows.find((r) => r.item === 'Tencere Ankara').kdv, 13000); }
   assert.equal((await call('own', '/influencers/' + five[1], { payment_method: 'nakit' }, 'PUT')).s, 400);
   assert.equal((await call('own', '/influencers/' + five[1], { payment_method: 'istisna' }, 'PUT')).s, 200);
   assert.equal((await call('pm', '/influencers/' + five[1])).d.payment_method, 'istisna');
@@ -1423,6 +1438,21 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       // Aynı tutarda elle girilmiş çıkış varsa (t3: 15,5 TL, 2026-12-04) yeni kayıt açılmaz, ona bağlanır; virman (t4) aday değildir
       const n0 = POSTED.length; const pl3 = await c6(`/payables/${py3}/pay`, { date: '2026-12-05', parasut: { account_id: 'a1', description: 'esraco' } }); assert.equal(pl3.s, 200, JSON.stringify(pl3.d));
       assert.equal(pl3.d.parasut.linked, true); assert.equal(POSTED.length, n0, 'mevcut çıkışa bağlanınca Paraşüt’e yazılmaz');
+      // Gelir / Gider defteri: Paraşüt hareketlerinden kendiliğinden satır (eşleşmeden KDV/stopaj/resmiyet), elle ekle/düzelt/gizle
+      { const lg = await c6('/ledger?month=2026-12'); assert.equal(lg.s, 200, JSON.stringify(lg.d)); const R = lg.d.rows;
+        const gi = R.find((r) => r.side === 'gelir' && r.amount === 9900); assert.ok(gi, 'tahsilat fatura oranıyla KDV hariç'); assert.equal(gi.kdv, 1980); assert.equal(gi.formality, 'Fatura'); assert.equal(gi.source, 'parasut');
+        const fa = R.find((r) => r.side === 'gider' && r.kind === 'İM' && r.amount === 10000); assert.ok(fa); assert.equal(fa.kdv, 2000); assert.equal(fa.formality, 'Fatura');
+        const is = R.find((r) => r.side === 'gider' && r.formality === 'İstisna'); assert.ok(is); assert.equal(is.amount, 20000); assert.equal(is.stopaj, 3529.41);
+        assert.ok(!R.some((r) => /Garanti TL > Merkez Kasa/.test(r.item)), 'virman deftere girmez');
+        assert.equal((await c6('/ledger', { side: 'gider', date: '2026-12-04', kind: 'İM', item: 'oubai - çardak', amount: 9000, formality: 'Elden' })).s, 200);
+        assert.equal((await c6('/ledger', { side: 'gider', date: 'dün', amount: 5 })).s, 400);
+        const r2c = async (id, b, m) => { const r = await fetch('http://localhost:3992/api/ledger/' + id, { method: m, headers: { 'Content-Type': 'application/json', cookie: ck }, body: b ? JSON.stringify(b) : undefined }); return r.status; };
+        assert.equal(await r2c(is.id, { amount: 20000, stopaj: 3500, formality: 'İstisna' }, 'PUT'), 200);
+        assert.equal(await r2c(fa.id, null, 'DELETE'), 200);
+        const lg2 = (await c6('/ledger?month=2026-12')).d.rows; assert.equal(lg2.find((r) => r.id === is.id).stopaj, 3500, 'elle düzeltilen satır ezilmez'); assert.ok(!lg2.some((r) => r.id === fa.id), 'gizlenen Paraşüt satırı yeniden oluşmaz');
+        assert.ok(lg2.some((r) => r.source === 'manuel' && r.formality === 'Elden'));
+        const yr = (await c6('/ledger/year?year=2026')).d; assert.equal(yr.months.length, 12); assert.ok(yr.months[11].gelir >= 9900);
+        assert.equal((await c6('/ledger/import', { filename: 'x.csv', data: 'YQ==' })).s, 400); }
     }
   } finally { ps.kill(); pmock.close(); }
   ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), kasa/banka bakiyeleri ve hareket eşleştirme (tahsilat ↔ fatura, çıkış ↔ influencer ödemesi, yok say, geri al), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma; influencer listesi (bağlantılı kullanıcı adı, 400K/oran/Barter, kara liste, tekrar aktarımda güncelleme); seç ve sil (geçmişi bozan kayıtlar atlanır), bağlantıdan görsel (iç ağ engeli)');
