@@ -75,6 +75,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!ucols.has('totp_secret_enc')) db.exec('ALTER TABLE users ADD COLUMN totp_secret_enc TEXT');
   if (!ucols.has('totp_enabled')) db.exec('ALTER TABLE users ADD COLUMN totp_enabled INTEGER DEFAULT 0');
   if (!ucols.has('disabled')) db.exec('ALTER TABLE users ADD COLUMN disabled INTEGER DEFAULT 0');
+  if (!ucols.has('mail_signature_img')) db.exec('ALTER TABLE users ADD COLUMN mail_signature_img TEXT'); // Gmail imzası yoksa muhasebe e-postasına eklenecek imza görseli (/uploads/…)
   NEW_PW_COLUMN = !ucols.has('must_change_pw');
 }
 var NEW_PW_COLUMN;
@@ -3694,7 +3695,7 @@ R('POST', '/api/client/:token/deliverables/:id/decision', ({ p, body }) => {
 const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
 registerFeatures(FEAT);
 { const CASH = registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll }); FEAT.parasutCashOut = CASH.cashOut; }
-{ const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, getGmailAccessToken }); }
+{ const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, UPLOADS_DIR, getGmailAccessToken }); }
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);
 const SHOOTS = { ...FEAT, CANVA };

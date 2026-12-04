@@ -25,12 +25,16 @@ const MIME = { '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.jpeg': 'image/
 // RFC 2047 başlık ve RFC 2231 dosya adı (Türkçe karakterler için)
 const encWord = (s) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`;
 const b64lines = (buf) => buf.toString('base64').replace(/.{1,76}/g, '$&\r\n');
-export function buildMime({ from, to, cc, subject, text, html, attachments }) {
-  const b1 = 'mix_' + crypto.randomBytes(12).toString('hex'), b2 = 'alt_' + crypto.randomBytes(12).toString('hex');
+export function buildMime({ from, to, cc, subject, text, html, attachments, inline = [] }) {
+  const b1 = 'mix_' + crypto.randomBytes(12).toString('hex'), b2 = 'alt_' + crypto.randomBytes(12).toString('hex'), b3 = 'rel_' + crypto.randomBytes(12).toString('hex');
   const head = [`From: ${from}`, `To: ${to.join(', ')}`, ...(cc.length ? [`Cc: ${cc.join(', ')}`] : []), `Subject: ${encWord(subject)}`, `Date: ${new Date().toUTCString()}`, `Message-ID: <${crypto.randomUUID()}@infy-panel>`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${b1}"`, '', ''].join('\r\n');
-  let body = `--${b1}\r\nContent-Type: multipart/alternative; boundary="${b2}"\r\n\r\n`
+  const alt = `Content-Type: multipart/alternative; boundary="${b2}"\r\n\r\n`
     + `--${b2}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64lines(Buffer.from(text, 'utf8'))}`
     + `--${b2}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64lines(Buffer.from(html, 'utf8'))}--${b2}--\r\n`;
+  // İmza görseli gibi gövdeye gömülü resimler: multipart/related + Content-ID (cid:)
+  let body = !inline.length ? `--${b1}\r\n${alt}`
+    : `--${b1}\r\nContent-Type: multipart/related; boundary="${b3}"\r\n\r\n--${b3}\r\n${alt}`
+      + inline.map((im) => `--${b3}\r\nContent-Type: ${im.type}\r\nContent-ID: <${im.cid}>\r\nContent-Disposition: inline; filename="${im.filename}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64lines(im.data)}`).join('') + `--${b3}--\r\n`;
   for (const a of attachments) {
     const fn = a.filename.replace(/["\r\n\\]/g, '_'); const ascii = fn.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7e]/g, '_');
     body += `--${b1}\r\nContent-Type: ${a.type}; name="${ascii}"\r\nContent-Disposition: attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fn)}\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64lines(a.data)}`;
@@ -39,9 +43,37 @@ export function buildMime({ from, to, cc, subject, text, html, attachments }) {
 }
 
 export function registerLedgerMail(ctx) {
-  const { R, all, one, run, now, r2, need, audit, HttpErr, DOCS_DIR, getGmailAccessToken, LEDGER } = ctx;
+  const { R, all, one, run, now, r2, need, audit, HttpErr, DOCS_DIR, UPLOADS_DIR, getGmailAccessToken, LEDGER } = ctx;
   const needW = (u) => { need(u, 'finance.w'); need(u, 'inf.cost'); };
   run(`CREATE TABLE IF NOT EXISTS ledger_mails(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, month TEXT, kind TEXT, to_addr TEXT, cc TEXT, subject TEXT, row_ids TEXT, attachments TEXT, via TEXT, gmail_id TEXT, sent_by INTEGER, sent_at TEXT)`);
+  // Gmail API ile gönderilen iletiye Gmail imzası kendiliğinden eklenmez; imza Gmail ayarlarından okunur (sendAs, gmail.readonly yeterli)
+  // ve iletinin sonuna eklenir. Gmail'de imza yoksa kullanıcının panelde yüklediği imza görseli kullanılır.
+  const sigCache = new Map();
+  const cleanSig = (h) => String(h || '').replace(/<(script|style|iframe|object|embed|form)[\s\S]*?<\/\1>/gi, '').replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/javascript:/gi, '');
+  const sigText = (h) => String(h || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|tr)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&quot;/g, (m) => (m === '&quot;' ? '"' : "'")).replace(/\n{3,}/g, '\n\n').trim();
+  async function gmailSignature(u) {
+    const g = one('SELECT email FROM gmail_connections WHERE user_id=?', u.id); if (!g) return null;
+    const c = sigCache.get(u.id); if (c && c.t > Date.now() - 10 * 60e3) return c.v;
+    let v = null;
+    try {
+      const { access } = await getGmailAccessToken(u.id);
+      const r = await fetch((process.env.GMAIL_API_BASE || 'https://gmail.googleapis.com/gmail/v1') + '/users/me/settings/sendAs', { headers: { Authorization: 'Bearer ' + access } });
+      const d = await r.json().catch(() => ({}));
+      const sa = (d.sendAs || []).find((x) => x.sendAsEmail?.toLowerCase() === g.email.toLowerCase()) || (d.sendAs || []).find((x) => x.isDefault) || (d.sendAs || [])[0];
+      if (r.ok && sa?.signature?.trim()) v = cleanSig(sa.signature);
+    } catch { v = null; }
+    sigCache.set(u.id, { t: Date.now(), v }); return v;
+  }
+  function signatureImg(u) {
+    const p0 = one('SELECT mail_signature_img FROM users WHERE id=?', u.id)?.mail_signature_img; if (!p0 || !p0.startsWith('/uploads/')) return null;
+    const f = path.join(UPLOADS_DIR, path.basename(p0)); if (!f.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(f)) return null;
+    const ext = path.extname(f).toLowerCase(); return { url: p0, data: fs.readFileSync(f), type: MIME[ext] || 'image/png', filename: 'imza' + ext, cid: 'imza@infy-panel' };
+  }
+  async function signatureOf(u) { const html = await gmailSignature(u); if (html) return { source: 'gmail', html }; const img = signatureImg(u); return img ? { source: 'gorsel', img } : { source: null }; }
+  R('PUT', '/api/me/mail-signature', ({ u, body }) => {
+    const v = body.url ? String(body.url) : null; if (v && !/^\/uploads\/[\w.-]+\.(png|jpe?g|webp)$/i.test(v)) throw new HttpErr(400, 'İmza görseli PNG/JPG/WEBP olarak yüklenmeli');
+    run('UPDATE users SET mail_signature_img=? WHERE id=?', v, u.id); return { ok: true, url: v };
+  });
   const gmailInfo = (u) => { const g = one('SELECT email, scope FROM gmail_connections WHERE user_id=?', u.id); return { connected: !!g, email: g?.email || null, can_send: !!g && String(g.scope || '').includes(GMAIL_SEND) }; };
 
   function load(u, ws, body) {
@@ -64,21 +96,20 @@ export function registerLedgerMail(ctx) {
     const subject = `${mn} ${K.subject}`;
     const lines = d.rows.map((r) => { const brut = r2((r.amount || 0) + (r.stopaj || 0)); return { date: trDate(r.date), item: r.item, net: r.amount, stopaj: r.stopaj, brut, form: canonForm(r.formality) }; });
     const tot = lines.reduce((a, l) => ({ net: a.net + (l.net || 0), stopaj: a.stopaj + (l.stopaj || 0), brut: a.brut + l.brut }), { net: 0, stopaj: 0, brut: 0 });
-    const signer = one('SELECT name FROM users WHERE id=?', u.id)?.name || '';
-    const text = `Merhaba,\n\n${mn} ayında ${K.intro}\n\n${lines.map((l) => `${l.date} · ${l.item} · Net ${tl(l.net)}${l.stopaj ? ` · Stopaj ${tl(l.stopaj)} · Brüt ${tl(l.brut)}` : ''}${d.kind === 'diger' && l.form ? ` · ${l.form}` : ''}`).join('\n')}\n\nToplam: Net ${tl(tot.net)}${tot.stopaj ? ` · Stopaj ${tl(tot.stopaj)} · Brüt ${tl(tot.brut)}` : ''} (${lines.length} ödeme)\n\nİyi çalışmalar,\n${signer}`;
+    const text = `Merhaba,\n\n${mn} ayında ${K.intro}\n\n${lines.map((l) => `${l.date} · ${l.item} · Net ${tl(l.net)}${l.stopaj ? ` · Stopaj ${tl(l.stopaj)} · Brüt ${tl(l.brut)}` : ''}${d.kind === 'diger' && l.form ? ` · ${l.form}` : ''}`).join('\n')}\n\nToplam: Net ${tl(tot.net)}${tot.stopaj ? ` · Stopaj ${tl(tot.stopaj)} · Brüt ${tl(tot.brut)}` : ''} (${lines.length} ödeme)\n\nİyi çalışmalar,`;
     return { subject, text, lines, total: { net: r2(tot.net), stopaj: r2(tot.stopaj), brut: r2(tot.brut) } };
   }
-  const htmlOf = (text, c) => `<div style="font-family:Arial,sans-serif;font-size:14px;color:#23131d">${esc(text.split('\n\n')[0])}<br><br>${esc(text.split('\n\n')[1] || '')}<br><br>
+  const htmlOf = (text, c, sig) => `<div style="font-family:Arial,sans-serif;font-size:14px;color:#23131d">${esc(text.split('\n\n')[0])}<br><br>${esc(text.split('\n\n')[1] || '')}<br><br>
     <table cellpadding="6" style="border-collapse:collapse;font-size:13px"><tr style="background:#fde8f3"><th align="left">Tarih</th><th align="left">Kalem</th><th align="right">Net</th><th align="right">Stopaj</th><th align="right">Brüt</th></tr>
     ${c.lines.map((l) => `<tr style="border-top:1px solid #eee"><td>${esc(l.date)}</td><td>${esc(l.item)}</td><td align="right">${tl(l.net)}</td><td align="right">${l.stopaj ? tl(l.stopaj) : ''}</td><td align="right">${tl(l.brut)}</td></tr>`).join('')}
     <tr style="border-top:2px solid #db0175;font-weight:bold"><td colspan="2">Toplam (${c.lines.length} ödeme)</td><td align="right">${tl(c.total.net)}</td><td align="right">${c.total.stopaj ? tl(c.total.stopaj) : ''}</td><td align="right">${tl(c.total.brut)}</td></tr></table><br>
-    ${esc(text.split('\n\n').slice(-1)[0]).replace(/\n/g, '<br>')}</div>`;
+    ${esc(text.split('\n\n').slice(-1)[0]).replace(/\n/g, '<br>')}${sig?.source === 'gmail' ? `<br><br><div class="gmail_signature">${sig.html}</div>` : sig?.source === 'gorsel' ? `<br><br><img src="cid:${sig.img.cid}" alt="İmza" style="max-width:480px;height:auto">` : ''}</div>`;
 
-  R('POST', '/api/ledger/mail/prepare', ({ u, ws, body }) => {
-    needW(u); const d = load(u, ws, body); const c = compose(u, d);
+  R('POST', '/api/ledger/mail/prepare', async ({ u, ws, body }) => {
+    needW(u); const d = load(u, ws, body); const c = compose(u, d); const sig = await signatureOf(u);
     const recent = all('SELECT to_addr, MAX(sent_at) t FROM ledger_mails WHERE ws=? GROUP BY to_addr ORDER BY t DESC LIMIT 6', ws).map((x) => x.to_addr);
     const sent = all("SELECT subject, to_addr, sent_at, via FROM ledger_mails WHERE ws=? AND month=? AND kind=? ORDER BY sent_at DESC LIMIT 5", ws, d.month, d.kind);
-    return { kind: d.kind, month: d.month, forms: d.forms, rows: d.rows, docs: d.docs.map((x) => ({ id: x.id, influencer: x.inf, name: x.name, size: x.size })), missing: d.missing, subject: c.subject, body: c.text, total: c.total, gmail: gmailInfo(u), recent, sent };
+    return { kind: d.kind, month: d.month, forms: d.forms, rows: d.rows, docs: d.docs.map((x) => ({ id: x.id, influencer: x.inf, name: x.name, size: x.size })), missing: d.missing, subject: c.subject, body: c.text, total: c.total, gmail: gmailInfo(u), recent, sent, signature: { source: sig.source, html: sig.source === 'gmail' ? sig.html : null, img: sig.source === 'gorsel' ? sig.img.url : one('SELECT mail_signature_img FROM users WHERE id=?', u.id)?.mail_signature_img || null } };
   });
 
   R('POST', '/api/ledger/mail/send', async ({ u, ws, body }) => {
@@ -110,7 +141,9 @@ export function registerLedgerMail(ctx) {
     if (size > MAX_ATTACH) throw new HttpErr(400, `Ekler toplamı ${(size / 1e6).toFixed(1)} MB; Gmail sınırı 25 MB. Bazı dekontları ayrı e-postayla gönderin.`);
     const g = gmailInfo(u); const mode = body.mode === 'eml' ? 'eml' : 'gmail';
     const from = g.email || one('SELECT email FROM users WHERE id=?', u.id)?.email || 'panel@infy.com.tr';
-    const mime = buildMime({ from, to, cc, subject, text, html: htmlOf(text, c), attachments });
+    const sig = await signatureOf(u);
+    const textS = sig.source === 'gmail' ? `${text}\n\n-- \n${sigText(sig.html)}` : text;
+    const mime = buildMime({ from, to, cc, subject, text: textS, html: htmlOf(text, c, sig), attachments, inline: sig.source === 'gorsel' ? [sig.img] : [] });
     const log = (via, gid) => run('INSERT INTO ledger_mails(ws,month,kind,to_addr,cc,subject,row_ids,attachments,via,gmail_id,sent_by,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
       ws, d.month, d.kind, to.join(', '), cc.join(', '), subject, JSON.stringify(d.rows.map((r) => r.id)), JSON.stringify(attachments.map((a) => a.filename)), via, gid, u.id, now());
     if (mode === 'eml') {
