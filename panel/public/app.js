@@ -1837,16 +1837,17 @@ const PAYM = {
 const rr2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 function payCalc(method, net) {
   const n = rr2(net); const m = PAYM[method];
-  const o = { net: n, kdv: 0, tevkifat: 0, stopaj: 0, gross: n, to_influencer: n, to_state: 0, cost: n, cash: n };
+  const o = { net: n, kdv: 0, tevkifat: 0, stopaj: 0, gross: n, to_influencer: n, to_state: 0, bank_withholding: 0, bank_out: n, cost: n, cash: n };
   if (!m || !(n > 0)) return o;
-  if (m.kdv) { o.kdv = rr2(n * m.kdv); o.tevkifat = rr2(o.kdv * (m.tevkifat || 0)); o.to_influencer = rr2(n + o.kdv - o.tevkifat); o.to_state = o.tevkifat; o.cash = rr2(n + o.kdv); o.gross = o.cash; }
-  else { o.gross = rr2(n / (1 - m.stopaj)); o.stopaj = rr2(o.gross - n); o.to_state = o.stopaj; o.cost = o.gross; o.cash = o.gross; }
+  if (m.kdv) { o.kdv = rr2(n * m.kdv); o.tevkifat = rr2(o.kdv * (m.tevkifat || 0)); o.to_influencer = rr2(n + o.kdv - o.tevkifat); o.bank_out = o.to_influencer; o.to_state = o.tevkifat; o.cash = rr2(n + o.kdv); o.gross = o.cash; }
+  else { o.gross = rr2(n / (1 - m.stopaj)); o.stopaj = rr2(o.gross - n); o.cost = o.gross; o.cash = o.gross; if (method === 'istisna') { o.bank_out = o.gross; o.bank_withholding = o.stopaj; } else { o.bank_out = n; o.to_state = o.stopaj; } }
   return o;
 }
 function payCalcHtml(method, net, cur = 'TRY') {
   const m = PAYM[method]; if (!m) return '<span class="muted">Ödeme yöntemi seçilmedi.</span>'; const b = payCalc(method, net); if (!(b.net > 0)) return '';
   if (m.kdv) return `Net ${money(b.net, cur)} + KDV ${money(b.kdv, cur)}${b.tevkifat ? ` − tevkifat ${money(b.tevkifat, cur)}` : ''} → <b>influencer’a ${money(b.to_influencer, cur)}</b>${b.tevkifat ? ` · vergi dairesine ${money(b.tevkifat, cur)} (KDV tevkifatı)` : ''} <span class="muted">· KDV indirilir, gider ${money(b.cost, cur)}</span>`;
-  return `Brüt ${money(b.gross, cur)} − %${m.stopaj * 100} stopaj ${money(b.stopaj, cur)} → <b>influencer’a ${money(b.to_influencer, cur)}</b> · vergi dairesine ${money(b.stopaj, cur)} <span class="muted">· ajansa toplam gider ${money(b.cost, cur)}</span>`;
+  if (method === 'istisna') return `İstisna hesabına <b>brüt ${money(b.gross, cur)}</b> gönderilir → banka %15 stopajı (${money(b.stopaj, cur)}) keser → influencer’a net ${money(b.net, cur)} geçer <span class="muted">· ajansa gider ${money(b.cost, cur)}, ayrıca vergi ödemesi yok</span>`;
+  return `Influencer’a <b>net ${money(b.net, cur)}</b> ödenir · %${m.stopaj * 100} stopaj ${money(b.stopaj, cur)} muhtasarla vergi dairesine <span class="muted">· ajansa toplam gider ${money(b.cost, cur)}</span>`;
 }
 const payExtra = (method, net) => { const b = payCalc(method, net); return rr2(b.cost - b.net); };
 // ---- Kasa ve Bankalar (Paraşüt › Nakit): bakiyeler, hareketler, eşleştirme. Paraşüt'e yazılmaz. ----
@@ -1901,10 +1902,11 @@ A.cashManual = async (id, incoming, btn) => {
   } else box.innerHTML = '<span class="muted">Çıkışları influencer ödemeleriyle eşlemek için alış yetkisi gerekir.</span>';
   btn.disabled = true;
 };
+const PAYROWS = {};
 function payablesTable(rows, { showCampaign = true } = {}) {
-  const w = can('finance.w');
+  const w = can('finance.w'); for (const r of rows) PAYROWS[r.id] = r;
   return `<div class="scroll"><table><tr><th>Üretici</th>${showCampaign ? '<th>Kampanya</th>' : ''}<th class="n">Tutar (net)</th><th>Ödeme yöntemi</th><th>Vade</th><th>Belge</th><th>Durum</th><th></th></tr>
-  ${rows.map((p) => `<tr><td>${esc(p.influencer)}</td>${showCampaign ? `<td><a href="#/campaign/${p.campaign_id}/finance">${esc(p.brand)} · ${esc(p.campaign)}</a></td>` : ''}<td class="n">${money(p.amount, p.currency)}${p.breakdown && p.breakdown.to_influencer !== p.amount ? `<div class="muted">influencer’a ${money(p.breakdown.to_influencer, p.currency)}</div>` : ''}${p.breakdown?.to_state ? `<div class="muted">vergi dairesine ${money(p.breakdown.to_state, p.currency)}</div>` : ''}</td>
+  ${rows.map((p) => `<tr><td>${esc(p.influencer)}</td>${showCampaign ? `<td><a href="#/campaign/${p.campaign_id}/finance">${esc(p.brand)} · ${esc(p.campaign)}</a></td>` : ''}<td class="n">${money(p.amount, p.currency)}${p.breakdown && p.breakdown.bank_out !== p.amount ? `<div class="muted">hesaptan çıkacak ${money(p.breakdown.bank_out, p.currency)}</div>` : ''}${p.breakdown?.bank_withholding ? `<div class="muted">stopajı banka keser ${money(p.breakdown.bank_withholding, p.currency)}</div>` : ''}${p.breakdown?.to_state ? `<div class="muted">muhtasar/KDV ile ${money(p.breakdown.to_state, p.currency)}</div>` : ''}${p.parasut_tx_ext ? '<div><span class="pill g">Paraşüt’te</span></div>' : ''}</td>
   <td>${w && p.status === 'bekliyor' ? `<select onchange="A.payUpd(${p.id},{payment_method:this.value},true)" aria-label="Ödeme yöntemi"><option value="">— yöntem —</option>${Object.entries(PAYM).map(([k, v]) => `<option value="${k}" ${k === p.payment_method ? 'selected' : ''}>${v.short}</option>`).join('')}</select>` : esc(PAYM[p.payment_method]?.short || '—')}</td>
   <td>${w && p.status === 'bekliyor' ? `<input type="date" value="${esc(p.due_date || '')}" onchange="A.payUpd(${p.id},{due_date:this.value})">` : esc(p.due_date || '—')}${p.overdue ? ' <span class="pill r">gecikti</span>' : ''}</td>
   <td>${w && p.status === 'bekliyor' ? `<select onchange="A.payUpd(${p.id},{doc_type:this.value})">${Object.entries(PDOC_TR).map(([k, v]) => `<option value="${k}" ${k === p.doc_type ? 'selected' : ''}>${v}</option>`).join('')}</select> <label><input type="checkbox" ${p.doc_received ? 'checked' : ''} onchange="A.payUpd(${p.id},{doc_received:this.checked})"> geldi</label> <input placeholder="belge no" size="9" value="${esc(p.doc_no || '')}" onchange="A.payUpd(${p.id},{doc_no:this.value})">` : `${PDOC_TR[p.doc_type]}${p.doc_no ? ' · ' + esc(p.doc_no) : ''}`}${p.doc_missing ? ' <span class="pill w">belge yok</span>' : ''}</td>
@@ -1919,10 +1921,33 @@ async function payablesPage(_id, _sub, qs = {}) {
   <div class="row">${f('', 'Tümü')}${f('bekliyor', 'Bekleyen')}${f('odendi', 'Ödenen')}${f('iptal', 'İptal')}</div>${payablesTable(d.rows)}`);
 }
 A.payUpd = async (id, patch, reload) => { await api('/payables/' + id, { method: 'PUT', body: patch }); toast('Güncellendi'); if (reload || patch.doc_received !== undefined || patch.doc_type) route(); };
+// "Ödendi": tarih, Paraşüt hesabı ve açıklama sorulur; istenirse ödeme Paraşüt'e para çıkışı olarak işlenir
 A.payDo = async (id, docMissing) => {
-  if (docMissing && !confirm('Fatura/makbuz henüz gelmedi. Yine de ödendi olarak işaretlensin mi?')) return;
-  if (!docMissing && !confirm('Ödeme yapıldı olarak işaretlenecek ve finansa fiilî ödeme kaydı eklenecek. Devam edilsin mi?')) return;
-  await api(`/payables/${id}/pay`, { body: { confirm_no_doc: !!docMissing } }); toast('Ödeme kaydedildi'); route();
+  const p = PAYROWS[id]; if (!p) return;
+  const cash = await api('/cash').catch(() => null); const accs = (cash?.accounts || []).filter((a) => !a.archived);
+  const bd = p.breakdown || { bank_out: p.amount }; const inf = await api('/influencers/' + p.influencer_id).catch(() => null);
+  const handle = inf?.accounts?.find((a) => a.platform === 'instagram')?.handle || inf?.accounts?.[0]?.handle || p.influencer;
+  const last = localStorage.getItem('payAcc') || ''; const today = new Date().toISOString().slice(0, 10);
+  const ov = document.createElement('div'); ov.className = 'modal-ov';
+  ov.innerHTML = `<form class="card modal" role="dialog" aria-label="Ödemeyi kaydet"><h2 style="margin-top:0">Ödendi olarak kaydet</h2>
+    <p><b>${esc(p.influencer)}</b> · ${esc(p.brand || '')}${p.campaign ? ' / ' + esc(p.campaign) : ''}<br>${esc(PAYM[p.payment_method]?.label || 'Ödeme yöntemi seçilmemiş')}</p>
+    <div class="kpi"><div>Hesaptan çıkan<b>${money(bd.bank_out, p.currency)}</b></div>${bd.bank_withholding ? `<div>Banka stopajı<b>${money(bd.bank_withholding, p.currency)}</b><span class="muted">influencer’a net ${money(bd.net, p.currency)}</span></div>` : ''}${bd.to_state ? `<div>Ayrıca beyan<b>${money(bd.to_state, p.currency)}</b><span class="muted">${bd.stopaj ? 'stopaj (muhtasar)' : 'KDV tevkifatı'}</span></div>` : ''}</div>
+    <label>Ödeme tarihi<input type="date" name="date" value="${today}" required></label>
+    ${accs.length ? `<label><input type="checkbox" name="ps" checked> Paraşüt’e para çıkışı olarak işle</label>
+    <label>Paraşüt hesabı<select name="acc">${accs.map((a) => `<option value="${esc(a.id)}" ${a.id === last ? 'selected' : ''}>${esc(a.name)} · ${money(a.balance, a.currency)}</option>`).join('')}</select></label>
+    <label>Paraşüt açıklaması<input name="desc" value="${esc(handle + ' - ' + (p.brand || ''))}" maxlength="200"></label>
+    <p class="muted" style="margin:0">Aynı hesapta aynı tutarda (±7 gün) elle girilmiş bir çıkış varsa yeni kayıt açılmaz, ona bağlanır.</p>` : '<p class="muted">Paraşüt kasa/banka hesapları çekilmemiş; ödeme yalnızca panelde kaydedilir.</p>'}
+    ${docMissing ? '<label><input type="checkbox" name="nodoc" required> Fatura/belge henüz gelmedi, yine de ödendi olarak kaydet</label>' : ''}
+    <div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-x>Vazgeç</button><button class="btn p">Ödendi olarak kaydet</button></div></form>`;
+  document.body.appendChild(ov); const f = ov.querySelector('form'); const close = () => ov.remove();
+  ov.querySelector('[data-x]').onclick = close; ov.onclick = (e) => { if (e.target === ov) close(); }; f.date.focus();
+  f.onsubmit = async (e) => {
+    e.preventDefault(); const b = f.querySelector('button.p'); b.disabled = true; b.textContent = 'Kaydediliyor…';
+    const body = { date: f.date.value, confirm_no_doc: !!docMissing };
+    if (f.ps?.checked) { body.parasut = { account_id: f.acc.value, description: f.desc.value }; localStorage.setItem('payAcc', f.acc.value); }
+    try { const r = await api(`/payables/${id}/pay`, { body }); close(); toast(r.parasut ? (r.parasut.linked ? 'Ödendi · Paraşüt’teki mevcut çıkışa bağlandı' : 'Ödendi · Paraşüt’e para çıkışı işlendi') : 'Ödeme kaydedildi', 6000); route(); }
+    catch { b.disabled = false; b.textContent = 'Ödendi olarak kaydet'; }
+  };
 };
 A.payGen = async (cid) => { const r = await api(`/campaigns/${cid}/payables/generate`, { body: { due_days: 30 } }); toast(`${r.created} ödeme kaydı oluşturuldu${r.skipped ? `, ${r.skipped} zaten vardı` : ''} · vade ${r.due_date}`); route(); };
 

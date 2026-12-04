@@ -447,3 +447,7 @@ img.avprev{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px 
 .igref{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
 .igref .grow{flex:1;min-width:200px}
 .ok{background:#ecfdf3;border:1px solid #b7ebc9;border-left:3px solid #12b76a;padding:10px 14px;border-radius:10px;margin:10px 0;color:#05603a}
+
+.modal-ov{position:fixed;inset:0;background:rgba(35,19,29,.45);display:flex;align-items:center;justify-content:center;z-index:200;padding:16px}
+.modal{max-width:520px;width:100%;max-height:90vh;overflow:auto;display:grid;gap:10px}
+.modal label{display:grid;gap:4px}

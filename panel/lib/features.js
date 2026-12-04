@@ -109,7 +109,7 @@ export function registerFeatures(ctx) {
       const k = r.currency; totals[k] ??= { bekliyor: 0, odendi: 0, geciken: 0 };
       totals[k][r.status] = r2(totals[k][r.status] + r.amount);
       if (r.overdue) totals[k].geciken = r2(totals[k].geciken + r.amount);
-      if (r.status === 'bekliyor') { totals[k].vergi_bekliyor = r2((totals[k].vergi_bekliyor || 0) + r.breakdown.to_state); totals[k].odenecek_bekliyor = r2((totals[k].odenecek_bekliyor || 0) + r.breakdown.to_influencer); }
+      if (r.status === 'bekliyor') { totals[k].vergi_bekliyor = r2((totals[k].vergi_bekliyor || 0) + r.breakdown.to_state); totals[k].odenecek_bekliyor = r2((totals[k].odenecek_bekliyor || 0) + r.breakdown.bank_out); }
     }
     return { rows, totals, doc_missing: rows.filter((r) => r.doc_missing).length };
   });
@@ -152,22 +152,33 @@ export function registerFeatures(ctx) {
     return { ok: true };
   });
   // Banka hareketi eşleştirmesi (lib/parasut_cash.js) de aynı ödeme mantığını kullanır: ctx.payPayable
-  ctx.payPayable = (u, ws, id, body = {}) => {
+  // body.parasut = { account_id, description } verilirse ödeme Paraşüt'e "para çıkışı" olarak işlenir (ctx.parasutCashOut);
+  // aynı hesapta aynı tutarda (±1 TL, ±7 gün) eşleşmemiş bir çıkış zaten varsa yeni kayıt açılmaz, ona bağlanır.
+  ctx.payPayable = async (u, ws, id, body = {}) => {
     need(u, 'finance.w'); need(u, 'inf.cost'); const r = payableRow(id, ws);
     if (r.status !== 'bekliyor') throw new HttpErr(409, 'Bu kayıt ödenmeye uygun değil (' + r.status + ')');
     if (!r.doc_received && r.doc_type !== 'yok' && !body.confirm_no_doc) throw new HttpErr(409, 'Fatura/makbuz henüz gelmedi. Belgesiz ödemek için ayrıca onay verin.');
     const date = isDate(body.date) ? body.date : today();
-    // Influencer'a giden tutar ve vergi dairesine ödenecek stopaj/tevkifat ayrı kayıtlar olarak yazılır (beklenen brüt kâr değişmez).
     const bd = payBreakdown(r.payment_method, r.amount); const pmL = PAY_METHODS[r.payment_method]?.short;
+    let px = null;
+    if (body.parasut?.account_id) {
+      if (r.parasut_tx_ext) throw new HttpErr(409, 'Bu ödeme Paraşüt’e zaten işlenmiş');
+      if (!ctx.parasutCashOut) throw new HttpErr(400, 'Paraşüt bağlantısı hazır değil');
+      px = await ctx.parasutCashOut(u, ws, { account_id: String(body.parasut.account_id), date, amount: bd.bank_out, description: String(body.parasut.description || '').slice(0, 200) || `Influencer ödemesi #${r.id}` });
+      if (payableRow(id, ws).status !== 'bekliyor') throw new HttpErr(409, 'Bu kayıt bu sırada başka bir işlemle ödendi');
+    }
+    // Hesaptan çıkan tutar (bank_out) tek kayıt; ajansın ayrıca beyan edeceği tevkifat / gider pusulası stopajı ayrı kayıt.
+    // İstisnada stopajı banka keser: ayrı vergi kaydı yoktur. Beklenen brüt kâr değişmez.
     const ins = (cat, amt, note) => run('INSERT INTO finance_entries(ws,campaign_id,kind,category,amount,currency,fx_rate,fx_date,date,status,influencer_id,note,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       ws, r.campaign_id, 'payment', cat, amt, r.currency, r.fx_rate || 1, date, date, 'gerçekleşti', r.influencer_id, note, u.id, now()).lastInsertRowid;
-    const fe = ins('Influencer', bd.to_influencer, `Influencer ödemesi #${r.id}${pmL ? ' · ' + pmL : ''}${r.doc_no ? ' · belge ' + r.doc_no : ''}`);
-    const feTax = bd.to_state > 0 ? ins(bd.stopaj ? 'Stopaj (vergi dairesi)' : 'KDV tevkifatı (vergi dairesi)', bd.to_state, `Influencer ödemesi #${r.id} · ${pmL} · vergi dairesine beyan edilecek`) : null;
-    run("UPDATE influencer_payables SET status='odendi', paid_at=?, finance_entry_id=? WHERE id=?", date, fe, r.id);
-    audit(u, ws, 'influencer ödemesi yapıldı', 'influencer ödemesi', r.id, { amount: r.amount, paid: bd.to_influencer, tax: bd.to_state, method: r.payment_method, currency: r.currency, finance_entry: fe, tax_entry: feTax, without_doc: !r.doc_received && r.doc_type !== 'yok' });
-    return { ok: true, finance_entry_id: fe, tax_entry_id: feTax, breakdown: bd };
+    const fe = ins('Influencer', bd.bank_out, `Influencer ödemesi #${r.id}${pmL ? ' · ' + pmL : ''}${bd.bank_withholding ? ' · istisna hesabına brüt, stopajı banka keser' : ''}${r.doc_no ? ' · belge ' + r.doc_no : ''}`);
+    const feTax = bd.to_state > 0 ? ins(bd.stopaj ? 'Stopaj (vergi dairesi)' : 'KDV tevkifatı (vergi dairesi)', bd.to_state, `Influencer ödemesi #${r.id} · ${pmL} · muhtasar/KDV beyannamesiyle ödenecek`) : null;
+    run("UPDATE influencer_payables SET status='odendi', paid_at=?, finance_entry_id=?, parasut_tx_ext=COALESCE(?, parasut_tx_ext), parasut_account_ext=COALESCE(?, parasut_account_ext) WHERE id=?", date, fe, px?.external_id || null, px?.account_ext_id || null, r.id);
+    if (px?.tx_id) run("UPDATE parasut_transactions SET match_kind='payable', match_id=?, match_status='eslesti', match_label=?, finance_entry_id=?, matched_by=?, matched_at=? WHERE id=?", String(r.id), `Influencer ödemesi · ${one('SELECT name FROM influencers WHERE id=?', r.influencer_id)?.name || ''}`, fe, u.id, now(), px.tx_id);
+    audit(u, ws, 'influencer ödemesi yapıldı', 'influencer ödemesi', r.id, { amount: r.amount, paid: bd.bank_out, tax: bd.to_state, bank_withholding: bd.bank_withholding, method: r.payment_method, currency: r.currency, finance_entry: fe, tax_entry: feTax, parasut: px ? { linked: px.linked, tx: px.external_id } : null, without_doc: !r.doc_received && r.doc_type !== 'yok' });
+    return { ok: true, finance_entry_id: fe, tax_entry_id: feTax, breakdown: bd, parasut: px };
   };
-  R('POST', '/api/payables/:id/pay', ({ u, ws, p, body }) => ctx.payPayable(u, ws, p.id, body));
+  R('POST', '/api/payables/:id/pay', async ({ u, ws, p, body }) => ctx.payPayable(u, ws, p.id, body));
 
   // ======================================================================
   // 3) Kampanya sonuç raporu (müşteri versiyonunda alış fiyatı/marj yok)

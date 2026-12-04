@@ -114,9 +114,9 @@ export function registerParasutCash(ctx) {
       if (t.amount < 0) for (const p of pays) {
         if (cur(p.currency) !== cur(t.currency)) continue;
         const bd = payBreakdown(p.payment_method, p.amount); let sc = 0, why = [];
-        if (near(t.amount, bd.to_influencer)) { sc += 60; why.push('ödenecek tutar'); } else if (near(t.amount, p.amount)) { sc += 50; why.push('net tutar'); }
+        if (near(t.amount, bd.bank_out)) { sc += 60; why.push('ödenecek tutar'); } else if (near(t.amount, p.amount)) { sc += 50; why.push('net tutar'); }
         const nh = nameHit(t.description, [p.influencer, ...(handles[p.influencer_id] || [])]); if (nh) { sc += nh; why.push('açıklamada ad'); }
-        if (sc >= 50) c.push({ kind: 'payable', id: String(p.id), score: sc, why: why.join(' + '), label: `${p.influencer} · ${p.brand} / ${p.campaign}`, amount: bd.to_influencer, currency: cur(p.currency), date: p.due_date, doc_missing: !p.doc_received && p.doc_type !== 'yok' });
+        if (sc >= 50) c.push({ kind: 'payable', id: String(p.id), score: sc, why: why.join(' + '), label: `${p.influencer} · ${p.brand} / ${p.campaign}`, amount: bd.bank_out, currency: cur(p.currency), date: p.due_date, doc_missing: !p.doc_received && p.doc_type !== 'yok' });
       }
       c.sort((a, b) => b.score - a.score);
       return { ...t, suggestions: c.slice(0, 3) };
@@ -155,7 +155,7 @@ export function registerParasutCash(ctx) {
     return { rows: out };
   });
 
-  R('POST', '/api/cash/transactions/:id/match', ({ u, ws, p, body }) => {
+  R('POST', '/api/cash/transactions/:id/match', async ({ u, ws, p, body }) => {
     need(u, 'finance.w');
     const t = one('SELECT * FROM parasut_transactions WHERE id=? AND ws=?', +p.id, ws); if (!t) throw new HttpErr(404, 'Hareket bulunamadı');
     if (t.match_status === 'eslesti') throw new HttpErr(409, 'Bu hareket zaten eşleştirildi');
@@ -179,7 +179,8 @@ export function registerParasutCash(ctx) {
       extra.collection_entry = feId; extra.note = v.campaign_id ? null : 'Fatura bir kampanyaya bağlı değil; yalnızca eşleşme kaydedildi';
     } else if (body.kind === 'payable') {
       if (!(t.amount < 0)) throw new HttpErr(400, 'Influencer ödemesine yalnızca para çıkışı eşlenir');
-      const res = ctx.payPayable(u, ws, +body.target_id, { date: t.date, confirm_no_doc: !!body.confirm_no_doc });
+      const res = await ctx.payPayable(u, ws, +body.target_id, { date: t.date, confirm_no_doc: !!body.confirm_no_doc });
+      run('UPDATE influencer_payables SET parasut_tx_ext=?, parasut_account_ext=? WHERE id=?', t.external_id, t.account_ext_id, +body.target_id);
       const pr = one('SELECT p.id, i.name FROM influencer_payables p LEFT JOIN influencers i ON i.id=p.influencer_id WHERE p.id=?', +body.target_id);
       label = `Influencer ödemesi · ${pr?.name || ''}`; feId = res.finance_entry_id; extra = { payment: res };
     } else throw new HttpErr(400, 'Eşleşme türü invoice ya da payable olmalı');
@@ -211,5 +212,32 @@ export function registerParasutCash(ctx) {
     return { ok: true };
   });
 
-  return { cashSync };
+  // Panelde "Ödendi" yapılan ödemeyi Paraşüt'e para çıkışı olarak işler (POST /accounts/:id/credit_transactions).
+  // Aynı hesapta ±1 TL / ±7 gün içinde eşleşmemiş bir çıkış zaten varsa (elle girilmiş olabilir) yeni kayıt açmaz, ona bağlanır.
+  async function cashOut(u, ws, { account_id, date, amount, description }) {
+    need(u, 'finance.w');
+    const acc = one('SELECT * FROM parasut_accounts WHERE ws=? AND external_id=?', ws, account_id);
+    if (!acc) throw new HttpErr(400, 'Paraşüt hesabı bulunamadı; önce Kasa ve Bankalar’dan güncelleyin');
+    if (acc.archived) throw new HttpErr(400, 'Arşivlenmiş hesaba işlem yapılamaz');
+    if (!(amount > 0)) throw new HttpErr(400, 'Tutar sıfır');
+    const d0 = new Date(date + 'T12:00:00Z'); const lo = new Date(d0 - 7 * 864e5).toISOString().slice(0, 10), hi = new Date(+d0 + 7 * 864e5).toISOString().slice(0, 10);
+    const ex = all("SELECT * FROM parasut_transactions WHERE ws=? AND account_ext_id=? AND match_status IS NULL AND amount<0 AND date BETWEEN ? AND ?", ws, account_id, lo, hi).find((x) => needsMatch(x) && near(x.amount, amount));
+    if (ex) return { linked: true, tx_id: ex.id, external_id: ex.external_id, account_ext_id: account_id, amount: ex.amount, date: ex.date, description: ex.description };
+    const { access, conn } = await getParasutAccessToken(ws); const cfg = parasutCfg();
+    const r = await fetch(`${cfg.apiBase}/${encodeURIComponent(conn.company_id)}/accounts/${encodeURIComponent(account_id)}/credit_transactions`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + access, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: { type: 'transactions', attributes: { date, amount: r2(amount), description } } }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.data?.id) throw new HttpErr(502, `Paraşüt para çıkışı oluşturulamadı (${r.status})${d?.errors?.[0]?.detail || d?.errors?.[0]?.title ? ' — ' + (d.errors[0].detail || d.errors[0].title) : ''}`);
+    const a = d.data.attributes || {}; const ts = now();
+    const ins = run(`INSERT INTO parasut_transactions(ws,external_id,account_ext_id,date,amount,currency,description,tx_type,raw,synced_at) VALUES(?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(ws,external_id,account_ext_id) DO UPDATE SET synced_at=excluded.synced_at`, ws, String(d.data.id), account_id, String(a.date || date).slice(0, 10), -r2(amount), acc.currency || 'TRL', description, a.transaction_type || 'account_credit', JSON.stringify({ attributes: a, relationships: d.data.relationships || {} }), ts);
+    const txId = one('SELECT id FROM parasut_transactions WHERE ws=? AND external_id=? AND account_ext_id=?', ws, String(d.data.id), account_id)?.id ?? Number(ins.lastInsertRowid);
+    run('UPDATE parasut_accounts SET balance=COALESCE(balance,0)-? WHERE ws=? AND external_id=?', r2(amount), ws, account_id);
+    audit(u, ws, 'paraşüt para çıkışı', 'entegrasyon', txId, { account: acc.name, amount: r2(amount), date, description });
+    return { linked: false, tx_id: txId, external_id: String(d.data.id), account_ext_id: account_id, amount: -r2(amount), date, description };
+  }
+
+  return { cashSync, cashOut };
 }

@@ -4,8 +4,11 @@
 //  - tevkifatli:     625 Ticari reklam hizmetleri, KDV'nin 3/10'u ajans tarafından tevkif edilip vergi dairesine ödenir;
 //                    influencer'a net + KDV'nin 7/10'u ödenir. Gider = net.
 //  - istisna:        Sosyal içerik üreticiliği istisnası, %15 stopaj. Brüt = net / 0,85 (ör. 20.000 → 23.529,41; stopaj 3.529,41).
-//                    Influencer'a net ödenir, stopaj vergi dairesine; gider = brüt.
-//  - gider_pusulasi: %10 stopaj, aynı brütleştirme: brüt = net / 0,90.
+//                    Ajans brütü influencer'ın İSTİSNA HESABINA gönderir; stopajı BANKA keser ve vergi dairesine yatırır,
+//                    influencer'ın eline net geçer. Ajansın hesabından çıkan = brüt; ayrıca vergi ödemesi yoktur. Gider = brüt.
+//  - gider_pusulasi: %10 stopaj, aynı brütleştirme: brüt = net / 0,90. Influencer'a net ödenir, stopajı ajans muhtasarla beyan eder.
+// Alanlar: bank_out = ajansın hesabından bu ödeme için çıkan tutar; to_state = ajansın AYRICA beyan edip ödeyeceği vergi
+// (tevkifat / gider pusulası stopajı); bank_withholding = bankanın kestiği stopaj (istisna); to_influencer = influencer'ın eline geçen.
 export const PAY_METHODS = {
   fatura: { label: 'Fatura (+%20 KDV)', short: 'Fatura', kdv: 0.20 },
   tevkifatli: { label: 'Tevkifatlı fatura (625 Ticari reklam, 3/10)', short: 'Tevkifatlı fatura', kdv: 0.20, tevkifat: 0.3 },
@@ -16,14 +19,15 @@ const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 export function payBreakdown(method, net) {
   const n = r2(net); const m = PAY_METHODS[method];
-  const out = { method: m ? method : null, net: n, kdv: 0, tevkifat: 0, stopaj: 0, gross: n, to_influencer: n, to_state: 0, cost: n, cash: n };
+  const out = { method: m ? method : null, net: n, kdv: 0, tevkifat: 0, stopaj: 0, gross: n, to_influencer: n, to_state: 0, bank_withholding: 0, bank_out: n, cost: n, cash: n };
   if (!m || !(n > 0)) return out;
   if (m.kdv) {
     out.kdv = r2(n * m.kdv); out.tevkifat = r2(out.kdv * (m.tevkifat || 0));
-    out.to_influencer = r2(n + out.kdv - out.tevkifat); out.to_state = out.tevkifat; out.cash = r2(n + out.kdv); out.gross = out.cash;
+    out.to_influencer = r2(n + out.kdv - out.tevkifat); out.bank_out = out.to_influencer; out.to_state = out.tevkifat; out.cash = r2(n + out.kdv); out.gross = out.cash;
   } else if (m.stopaj) {
-    out.gross = r2(n / (1 - m.stopaj)); out.stopaj = r2(out.gross - n);
-    out.to_state = out.stopaj; out.cost = out.gross; out.cash = out.gross;
+    out.gross = r2(n / (1 - m.stopaj)); out.stopaj = r2(out.gross - n); out.cost = out.gross; out.cash = out.gross;
+    if (method === 'istisna') { out.bank_out = out.gross; out.bank_withholding = out.stopaj; }
+    else { out.bank_out = n; out.to_state = out.stopaj; }
   }
   return out;
 }

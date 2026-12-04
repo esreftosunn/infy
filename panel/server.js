@@ -63,7 +63,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!cols('accounts').has('avg_views')) db.exec('ALTER TABLE accounts ADD COLUMN avg_views INTEGER');
   { const ic = cols('influencers'); for (const [c, t] of [['gender', 'TEXT'], ['nationality', 'TEXT'], ['agency', 'TEXT'], ['tax_status', 'TEXT'], ['list_budget', 'REAL'], ['barter', 'INTEGER DEFAULT 0'], ['blacklisted', 'INTEGER DEFAULT 0'], ['blacklist_reason', 'TEXT'], ['payment_method', 'TEXT']]) if (!ic.has(c)) db.exec(`ALTER TABLE influencers ADD COLUMN ${c} ${t}`);
     if (!ic.has('payment_method')) for (const r of db.prepare("SELECT id, tax_status FROM influencers WHERE COALESCE(tax_status,'')<>''").all()) { const m = methodFromTaxStatus(r.tax_status); if (m) db.prepare('UPDATE influencers SET payment_method=? WHERE id=?').run(m, r.id); } }
-  if (!cols('influencer_payables').has('payment_method')) db.exec('ALTER TABLE influencer_payables ADD COLUMN payment_method TEXT');
+  { const pc = cols('influencer_payables'); for (const [c, t] of [['payment_method', 'TEXT'], ['parasut_tx_ext', 'TEXT'], ['parasut_account_ext', 'TEXT']]) if (!pc.has(c)) db.exec(`ALTER TABLE influencer_payables ADD COLUMN ${c} ${t}`); }
   if (!cols('deliverables').has('delivered_at')) db.exec('ALTER TABLE deliverables ADD COLUMN delivered_at TEXT');
   if (!cols('proposals').has('quote_id')) db.exec('ALTER TABLE proposals ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE SET NULL');
   if (!cols('canva_designs').has('quote_id')) db.exec('ALTER TABLE canva_designs ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE CASCADE');
@@ -3689,7 +3689,7 @@ R('POST', '/api/client/:token/deliverables/:id/decision', ({ p, body }) => {
 // ---------- Kampanya sonrası özellikler (lib/features.js) ----------
 const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
 registerFeatures(FEAT);
-registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll });
+{ const CASH = registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll }); FEAT.parasutCashOut = CASH.cashOut; }
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);
 const SHOOTS = { ...FEAT, CANVA };

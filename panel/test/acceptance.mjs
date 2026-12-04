@@ -566,7 +566,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   ok('Influencer ödemeleri: tekliften 5 kayıt (120.000 TL), tekrar üretimde mükerrer yok, belgesiz ödeme engellendi, ödeme sonrası brüt kâr 60.000 TL kaldı, PM göremiyor');
 
   // 12b. Ödeme yöntemi ve vergi hesabı (net tutardan brütleştirme)
-  { let b = payBreakdown('istisna', 20000); assert.equal(b.gross, 23529.41); assert.equal(b.stopaj, 3529.41); assert.equal(b.to_influencer, 20000); assert.equal(b.cost, 23529.41);
+  { let b = payBreakdown('istisna', 20000); assert.equal(b.gross, 23529.41); assert.equal(b.stopaj, 3529.41); assert.equal(b.to_influencer, 20000); assert.equal(b.cost, 23529.41); assert.equal(b.bank_out, 23529.41); assert.equal(b.to_state, 0);
     assert.equal(+(b.gross * 0.85).toFixed(2), 20000);
     b = payBreakdown('gider_pusulasi', 18000); assert.equal(b.gross, 20000); assert.equal(b.stopaj, 2000); assert.equal(b.to_state, 2000);
     b = payBreakdown('fatura', 10000); assert.equal(b.kdv, 2000); assert.equal(b.to_influencer, 12000); assert.equal(b.to_state, 0); assert.equal(b.cost, 10000);
@@ -584,14 +584,14 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal((await call('fin', '/payables/' + p1.id, { payment_method: 'yanlis' }, 'PUT')).s, 400);
     assert.equal((await call('fin', '/payables/' + p1.id, { payment_method: 'istisna' }, 'PUT')).s, 200);
     const pl = (await call('fin', '/payables')).d; const p1b = pl.rows.find((x) => x.id === p1.id);
-    assert.equal(p1b.breakdown.to_influencer, 24000); assert.equal(p1b.breakdown.to_state, 4235.29); assert.equal(pl.totals.TRY.vergi_bekliyor, 4235.29);
-    const pr = (await call('fin', `/payables/${p1.id}/pay`, { confirm_no_doc: true })).d; assert.ok(pr.tax_entry_id);
+    assert.equal(p1b.breakdown.to_influencer, 24000); assert.equal(p1b.breakdown.bank_out, 28235.29); assert.equal(p1b.breakdown.bank_withholding, 4235.29); assert.equal(p1b.breakdown.to_state, 0); assert.equal(pl.totals.TRY.vergi_bekliyor, 0);
+    const pr = (await call('fin', `/payables/${p1.id}/pay`, { confirm_no_doc: true })).d; assert.equal(pr.tax_entry_id, null, 'istisnada stopajı banka keser; ayrı vergi kaydı yok');
     const fes = (await call('fin', '/campaigns/' + camp)).d.finance.entries.filter((e) => e.note && e.note.includes('#' + p1.id));
-    assert.deepEqual(fes.map((e) => [e.category, e.amount]).sort(), [['Influencer', 24000], ['Stopaj (vergi dairesi)', 4235.29]]);
+    assert.deepEqual(fes.map((e) => [e.category, e.amount]), [['Influencer', 28235.29]]);
     assert.equal((await call('fin', '/payables/' + p1.id, { payment_method: 'fatura' }, 'PUT')).s, 409); }
   assert.equal((await call('own', '/influencers/' + five[1], { payment_method: '' }, 'PUT')).s, 200);
   assert.equal((await call('fin', '/campaigns/' + camp)).d.finance.gross_profit, 60000);
-  ok('Ödeme yöntemi: istisna 20.000 net → 23.529,41 brüt / 3.529,41 stopaj; gider pusulası %10; fatura +%20 KDV; tevkifat 3/10; stopaj kampanya marjına gider olarak yansır, ödemede vergi dairesi kaydı ayrı, PM stopaj/marj göremez');
+  ok('Ödeme yöntemi: istisna 20.000 net → istisna hesabına 23.529,41 brüt (3.529,41 stopajı banka keser); gider pusulası %10; fatura +%20 KDV; tevkifat 3/10; stopaj kampanya marjına gider olarak yansır, ödemede vergi dairesi kaydı ayrı, PM stopaj/marj göremez');
 
   // 12c. Influencer belgeleri (istisna belgesi): özel klasör, yetkili indirme, dosya adından eşleştirme
   { const inf2 = (await call('own', '/influencers/' + five[2])).d; const h2 = inf2.accounts[0].handle; assert.ok(!inf2.payment_method && Array.isArray(inf2.files) && inf2.files.length === 0);
@@ -1193,6 +1193,10 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       { id: 't4', type: 'transactions', attributes: { date: '2026-12-02', transaction_type: 'money_transfer', description: null, auto_description: 'Garanti TL > Merkez Kasa', debit_amount: '500.0', credit_amount: '500.0', debit_currency: 'TRL', credit_currency: 'TRL' }, relationships: { debit_account: {}, credit_account: {} } },
       { id: 't3', type: 'transactions', attributes: { date: '2026-12-04', transaction_type: 'bank_fee', description: 'EFT masrafı', debit_amount: null, credit_amount: '15.5', credit_currency: 'TRL' }, relationships: {} }], meta: { total_pages: 1 } });
     if (u.pathname === '/v4/777/accounts/a2/transactions') return send(200, { data: [], meta: { total_pages: 1 } });
+    if (u.pathname === '/v4/777/accounts/a1/credit_transactions' && req.method === 'POST') {
+      let raw = ''; req.on('data', (c) => (raw += c)); req.on('end', () => { const b = JSON.parse(raw); POSTED.push({ credit: b }); send(201, { data: { id: 'ct' + POSTED.length, type: 'transactions', attributes: { ...b.data.attributes, transaction_type: 'account_credit', credit_amount: String(b.data.attributes.amount) } } }); });
+      return;
+    }
     if (u.pathname === '/v4/777/sales_invoices') {
       if (first429 && page === 2) { first429 = false; return send(429, { errors: [{ title: 'Too many' }] }, { 'Retry-After': '1' }); }
       const total = 30, pages = 2;
@@ -1402,7 +1406,23 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       assert.equal((await c6(`/cash/transactions/${T('masrafı').id}/ignore`, { reason: 'Banka masrafı' })).s, 200); assert.equal((await c6(`/cash/transactions/${T('Garanti TL').id}/ignore`, { reason: 'Virman' })).s, 200);
       assert.equal((await c6('/cash/transactions?status=acik')).d.rows.length, 0); assert.equal((await c6('/cash/transactions?status=eslesti')).d.rows.length, 2);
       assert.equal((await c6('/cash/sync', {})).s, 200); tx = (await c6('/cash/transactions')).d.rows; assert.equal(tx.length, 4); assert.equal(tx.filter((x) => x.match_status === 'eslesti').length, 2, 'yeniden eşitleme eşleşmeleri korur');
-      assert.equal(POSTED.length, posts0, 'kasa/banka işlemleri Paraşüt’e yazmaz');
+      assert.equal(POSTED.length, posts0, 'eşitleme ve eşleştirme Paraşüt’e yazmaz');
+      // "Ödendi" + Paraşüt'e işle: istisna → hesaptan brüt çıkar, Paraşüt'e para çıkışı açılır; ikinci kez işlenmez
+      const tdd = new DatabaseSync(PD + '/infy.db');
+      const i3 = tdd.prepare("INSERT INTO influencers(ws,name,payment_method) VALUES(1,'esraco','istisna')").run().lastInsertRowid;
+      const py2 = tdd.prepare("INSERT INTO influencer_payables(ws,campaign_id,influencer_id,source,amount,currency,fx_rate,doc_type,doc_received,status,payment_method,created_at) VALUES(1,?,?,'manuel',20000,'TRY',1,'yok',0,'bekliyor','istisna',?)").run(cid, i3, new Date().toISOString()).lastInsertRowid;
+      const py3 = tdd.prepare("INSERT INTO influencer_payables(ws,campaign_id,influencer_id,source,amount,currency,fx_rate,doc_type,doc_received,status,payment_method,created_at) VALUES(1,?,?,'manuel',15.5,'TRY',1,'yok',0,'bekliyor',NULL,?)").run(cid, i3, new Date().toISOString()).lastInsertRowid;
+      tdd.prepare("UPDATE parasut_transactions SET match_status=NULL, match_label=NULL WHERE external_id IN ('t3','t4')").run();
+      tdd.close();
+      const bad = await c6(`/payables/${py2}/pay`, { date: '2026-12-04', parasut: { account_id: 'yok', description: 'x' } }); assert.equal(bad.s, 400);
+      const pp = await c6(`/payables/${py2}/pay`, { date: '2026-12-04', parasut: { account_id: 'a1', description: 'esraco - Cari 7 Gıda' } }); assert.equal(pp.s, 200, JSON.stringify(pp.d));
+      assert.equal(pp.d.parasut.linked, false); const ct = POSTED.at(-1).credit.data.attributes; assert.deepEqual(ct, { date: '2026-12-04', amount: 23529.41, description: 'esraco - Cari 7 Gıda' });
+      const pdb7 = new DatabaseSync(PD + '/infy.db'); const prow = pdb7.prepare('SELECT status, parasut_tx_ext FROM influencer_payables WHERE id=?').get(py2); assert.equal(prow.status, 'odendi'); assert.ok(prow.parasut_tx_ext);
+      const ptx = pdb7.prepare('SELECT amount, match_status, match_kind FROM parasut_transactions WHERE external_id=?').get(prow.parasut_tx_ext); assert.equal(ptx.amount, -23529.41); assert.equal(ptx.match_status, 'eslesti'); assert.equal(ptx.match_kind, 'payable'); pdb7.close();
+      assert.equal((await c6(`/payables/${py2}/pay`, { parasut: { account_id: 'a1' } })).s, 409);
+      // Aynı tutarda elle girilmiş çıkış varsa (t3: 15,5 TL, 2026-12-04) yeni kayıt açılmaz, ona bağlanır; virman (t4) aday değildir
+      const n0 = POSTED.length; const pl3 = await c6(`/payables/${py3}/pay`, { date: '2026-12-05', parasut: { account_id: 'a1', description: 'esraco' } }); assert.equal(pl3.s, 200, JSON.stringify(pl3.d));
+      assert.equal(pl3.d.parasut.linked, true); assert.equal(POSTED.length, n0, 'mevcut çıkışa bağlanınca Paraşüt’e yazılmaz');
     }
   } finally { ps.kill(); pmock.close(); }
   ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), kasa/banka bakiyeleri ve hareket eşleştirme (tahsilat ↔ fatura, çıkış ↔ influencer ödemesi, yok say, geri al), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma; influencer listesi (bağlantılı kullanıcı adı, 400K/oran/Barter, kara liste, tekrar aktarımda güncelleme); seç ve sil (geçmişi bozan kayıtlar atlanır), bağlantıdan görsel (iç ağ engeli)');
