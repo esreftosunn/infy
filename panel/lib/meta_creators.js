@@ -74,6 +74,9 @@ export function registerMetaCreators(ctx) {
     try { const j = await graph(`/${encodeURIComponent(c.ig_user_id)}/creator_marketplace_creators`, params, decryptToken(c.page_token_enc)); run('UPDATE meta_connections SET last_error=NULL, last_ok_at=? WHERE ws=?', now(), ws); return j; }
     catch (e) { throw metaErr(ws, e); }
   }
+  // Standart erişimde Meta sahte (mocked_…) üretici döndürür: bu veri profillere asla yazılmaz
+  const isMock = (c) => !!c && (/^mocked_/i.test(String(c.username || '')) || (Array.isArray(c.badges) ? c.badges : c.badges?.data || []).some((b) => /mocked/i.test(typeof b === 'string' ? b : b?.name || '')));
+  const MOCK_MSG = 'Meta şu an yalnızca test verisi döndürüyor (uygulamanın “instagram_creator_marketplace_discovery” izni için Gelişmiş erişim / App Review onayı henüz yok). Profil verileri değiştirilmedi.';
   const first = (j) => (Array.isArray(j?.data) ? j.data[0] : j?.id || j?.username ? j : null);
 
   // ---- Yanıt ayrıştırma (Meta biçimi esnek okunur) ----
@@ -114,6 +117,7 @@ export function registerMetaCreators(ctx) {
     if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz Instagram kullanıcı adı: ' + handle);
     const base = first(await cm(ws, { username: h, fields: LOOKUP_FIELDS }));
     if (!base) throw new HttpErr(404, `@${h} Meta üretici pazar yerinde bulunamadı (hesap işletme/içerik üreticisi hesabı değil ya da pazar yerinde listelenmiyor)`);
+    if (isMock(base) || (base.username && String(base.username).toLowerCase() !== h)) throw new HttpErr(409, MOCK_MSG, { meta_test_data: true });
     const warnings = []; const ins = {};
     const tryIns = async (key, fields) => { try { ins[key] = insArr(await cm(ws, { username: h, fields })); } catch (e) { if (e.status === 401 || e.status === 429) throw e; ins[key] = []; warnings.push(e.message); } };
     await tryIns('fol', FOLLOWERS_INS);
@@ -275,7 +279,7 @@ export function registerMetaCreators(ctx) {
     const res = { ok: 0, failed: [], next_after: infs.at(-1)?.id ?? after, remaining, done: !infs.length || remaining === 0 };
     for (const i of infs) {
       try { await refreshInfluencer(ws, i); res.ok++; }
-      catch (e) { if ([401, 403, 429].includes(e.status)) { res.done = true; res.stopped = e.message; break; } res.failed.push({ id: i.id, name: i.name, error: e.message }); }
+      catch (e) { if ([401, 403, 409, 429].includes(e.status)) { res.done = true; res.stopped = e.message; break; } res.failed.push({ id: i.id, name: i.name, error: e.message }); }
     }
     if (res.ok || res.failed.length) audit(u, ws, 'meta toplu güncelle', 'influencer', null, { ok: res.ok, failed: res.failed.length });
     return res;
@@ -313,15 +317,16 @@ export function registerMetaCreators(ctx) {
       id: c.id, username: c.username || null, page_name: c.page_name || null, category: c.category || null, country: c.country || null, biography: c.biography ? String(c.biography).slice(0, 300) : null,
       picture: c.profile_picture_url || null, verified: !!c.is_account_verified, onboarded: c.onboarded_status ?? null,
       badges: Array.isArray(c.badges) ? c.badges : c.badges?.data || [], followers: metric(c.insights?.data || [], 'total_followers'),
-      in_pool: c.username ? pool.get(String(c.username).toLowerCase()) || null : null,
+      in_pool: c.username ? pool.get(String(c.username).toLowerCase()) || null : null, test: isMock(c),
     }));
-    return { rows, after: j.paging?.cursors?.after && j.paging?.next ? j.paging.cursors.after : null };
+    return { rows, test_data: rows.some((r) => r.test), after: j.paging?.cursors?.after && j.paging?.next ? j.paging.cursors.after : null };
   });
   R('POST', '/api/meta/creators/add', async ({ u, ws, body }) => {
     need(u, 'inf.w'); ready(ws);
     const h = String(body?.username || '').replace(/^@/, '').trim().toLowerCase();
     if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz kullanıcı adı');
     const ex = poolMap(ws).get(h); if (ex) return { id: ex, existed: true };
+    if (/^mocked_/.test(h)) throw new HttpErr(409, MOCK_MSG.replace('Profil verileri değiştirilmedi.', 'Test hesapları havuza eklenmez.'), { meta_test_data: true });
     const ts = now();
     const id = run('INSERT INTO influencers(ws,name,categories,created_at) VALUES(?,?,?,?)', ws, String(body?.name || h).slice(0, 120), body?.category ? String(body.category).slice(0, 120) : null, ts).lastInsertRowid;
     run('INSERT INTO accounts(influencer_id,platform,handle,url) VALUES(?,?,?,?)', id, 'instagram', h, 'https://instagram.com/' + h);

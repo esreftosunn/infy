@@ -93,6 +93,7 @@ const MC_CREATORS = {
   metatest: { id: 'c1', username: 'metatest', category: 'Yemek', country: 'TR', is_account_verified: true, onboarded_status: 'onboarded', badges: ['strong_hooks'], past_brand_partnership_partners: { data: [{ username: 'markax' }] },
     recent_media: { data: [{ media_type: 'VIDEO', product_type: 'REELS', views: 10000, likes: 500, comments: 20, permalink: 'https://www.instagram.com/reel/abc/' }, { media_type: 'VIDEO', product_type: 'REELS', views: 20000 }, { media_type: 'IMAGE', likes: 100 }] } },
   yenifenomen: { id: 'c2', username: 'yenifenomen', category: 'Kahve', country: 'TR' },
+  sahtehesap: { id: 'c9', username: 'mocked_username_1', country: 'IN', badges: ['Mocked Badge'] },
 };
 const bd = (rows) => ({ breakdowns: [{ dimension_keys: ['x'], results: rows.map(([k, v]) => ({ dimension_values: [k], value: v })) }] });
 function mcInsights(h, f) {
@@ -1779,6 +1780,10 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   const yi = (await call('own', '/influencers', { name: 'Yasak Hesap', platform: 'instagram', handle: 'yasak' })).d.id;
   const ye = await call('own', `/influencers/${yi}/meta-refresh`, {}); assert.equal(ye.s, 403); assert.match(ye.d.error, /App Review/);
   assert.equal((await call('fin', `/influencers/${mi}/meta-refresh`, {})).s, 403);
+  const si = (await call('own', '/influencers', { name: 'Sahte Test', platform: 'instagram', handle: 'sahtehesap' })).d.id;
+  const se = await call('own', `/influencers/${si}/meta-refresh`, {}); assert.equal(se.s, 409, 'Meta test verisi profile yazılmaz'); assert.match(se.d.error, /test verisi/);
+  assert.equal((await call('own', '/influencers/' + si)).d.accounts[0].meta_data, null); assert.equal((await call('own', '/meta/creators/add', { username: 'mocked_username_2' })).s, 409);
+  await call('own', '/bulk-delete', { items: [{ kind: 'influencer', id: si }] });
   const sr = await call('own', '/meta/creators?q=kahve&country=tr&min=10000&rec=high_ad_performance&similar='); assert.equal(sr.s, 200, JSON.stringify(sr.d));
   assert.equal(MCLAST.get('creator_countries'), '["TR"]'); assert.equal(MCLAST.get('creator_min_followers'), '10000'); assert.equal(MCLAST.get('query'), 'kahve'); assert.equal(MCLAST.get('recommendation_type'), 'high_ad_performance');
   assert.equal(sr.d.rows.find((x) => x.username === 'metatest').in_pool, mi); const yf = sr.d.rows.find((x) => x.username === 'yenifenomen'); assert.equal(yf.followers, 52000); assert.equal(yf.in_pool, null); assert.equal(sr.d.after, 'AF');
