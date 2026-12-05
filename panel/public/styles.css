@@ -500,3 +500,10 @@ tr.sel td{background:#fde8f3}
 .pbar span.neg { background: #b0162f; }
 .neg { color: #b0162f; font-weight: 600; }
 .warnc { color: #9a5b00; }
+/* Aranabilir + listeden seçilebilir influencer seçici */
+.infpick { margin: 8px 0 12px; }
+.spres.inline { position: static; display: block; width: 100%; max-height: 300px; box-shadow: none; border-radius: 10px; }
+.spres.inline .spi { border-bottom: 1px solid #f4e6ee; }
+.spi .spadd { font-size: 13px; font-weight: 600; color: #db0175; white-space: nowrap; }
+.spi.on { opacity: .6; cursor: default; background: #fbf4f8; }
+.spi.on .spadd { color: #3d7a3d; }

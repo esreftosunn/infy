@@ -1270,6 +1270,7 @@ async function proposalPage(id) {
   if (!can('quote.w')) return shell('quotes', '<h1>PDF sunum teklifi</h1><div class="warn">Teklif oluşturma yetkiniz yok.</div>');
   const [brandsL, infsL, existing] = await Promise.all([api('/brands'), api('/influencers'), id && id !== 'new' ? api('/proposals/' + id) : Promise.resolve(null)]);
   const defPay = 'İletilen fiyatlar peşin ödeme fiyatlarıdır. Vadeli ödemede toplam fiyata +%20 uygulanır.\nPeşin ödeme proje başlamadan temin edilmektedir.\nVadeli ödemede; ödemenin yarısı proje başlamadan, kalan kısmı ise proje ortasında.';
+  PICK.prop = { q: '', scroll: 0 };
   PROP_STATE = {
     id: existing?.id || null,
     group_id: existing?.group_id || null,
@@ -1332,7 +1333,7 @@ function renderProposalEditor() {
   <div class="card" style="margin-top:12px">
     <div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">2. Influencer Seçimi ve Kişi Bazında Teslimatlar</h3>
     </div>
-    ${infSearchBox('prop', 'Influencer ara ve ekle: ad, @kullanıcı adı, şehir ya da kategori')}
+    ${infSearchBox('prop', 'Ara: ad, @kullanıcı adı, şehir ya da kategori — ya da aşağıdaki listeden seç')}
     <table>
       <tr><th>Influencer</th><th class="n">Reels</th><th class="n">Story</th><th class="n">TikTok</th><th class="n">YouTube</th><th class="n">Satış fiyatı (${esc(S.currency)})</th>${sc ? `<th class="n">Alış fiyatı (iç)</th>` : ''}<th></th></tr>
       ${S.items.length ? S.items.map((it, idx) => {
@@ -1382,43 +1383,35 @@ function renderProposalEditor() {
   <div id="propWarn"></div>
   <div id="propPreview"></div>`);
   window.PROP_STATE = PROP_STATE;
-  bindInfSearch('prop', S.infsL, () => new Set(S.items.map((x) => Number(x.influencer_id))), (id) => { A.propAddInf(id); document.querySelector('.infpick[data-pick="prop"] input')?.focus({ preventScroll: true }); });
+  bindInfSearch('prop', S.infsL, () => new Set(S.items.map((x) => Number(x.influencer_id))), (id) => { const y = window.scrollY; A.propAddInf(id); window.scrollTo(0, y); document.querySelector('.infpick[data-pick="prop"] input')?.focus({ preventScroll: true }); });
 }
-// Aranabilir influencer seçici (yaz → listeden tıkla/Enter → eklenir). Tüm havuz yerine ilk 8 eşleşme gösterilir.
+// Aranabilir influencer seçici: üstte arama, altında her zaman açık liste (yazdıkça süzülür). Tıkla/Enter → eklenir; eklenenler ✓ ile işaretli kalır.
+const PICK = {}; // seçici başına arama metni ve kaydırma konumu (sayfa yeniden çizilince korunur)
 function infSearchBox(key, placeholder) {
-  return `<div class="spsearch infpick" data-pick="${esc(key)}"><label>Influencer ara<input type="search" placeholder="${esc(placeholder || 'Ad ya da @kullanıcı adı yaz')}" autocomplete="off"></label><div class="spres" role="listbox"></div></div>`;
+  return `<div class="infpick" data-pick="${esc(key)}"><div class="row" style="margin:0 0 6px;gap:8px;align-items:center"><input type="search" class="grow" placeholder="${esc(placeholder || 'Ad ya da @kullanıcı adı yaz')}" autocomplete="off" aria-label="Influencer ara"><span class="muted" data-cnt></span></div><div class="spres inline" role="listbox" aria-label="Influencer listesi"></div></div>`;
 }
 function bindInfSearch(key, infs, taken, onPick) {
   const box = document.querySelector(`.infpick[data-pick="${key}"]`); if (!box) return;
-  const inp = box.querySelector('input'), res = box.querySelector('.spres');
-  const draw = () => {
-    const q = trNorm(inp.value.replace(/^@/, '')); if (!q) { res.innerHTML = ''; return; }
-    const tk = taken();
-    const hits = infs.filter((i) => !tk.has(i.id) && trNorm([i.name, i.city, i.categories, ...(i.accounts || []).map((a) => a.handle)].join(' ')).includes(q)).slice(0, 8);
-    res.innerHTML = hits.length ? hits.map((i) => { const f = Math.max(0, ...(i.accounts || []).map((a) => a.followers || 0)); return `<button type="button" class="spi" role="option" data-i="${i.id}">${avatar(i)}<span><b>${esc(i.name)}</b> ${i.accounts?.[0]?.handle ? `<span class="muted">@${esc(i.accounts[0].handle)}</span>` : ''}<span class="muted">${[i.city, f ? numf(f) + ' takipçi' : ''].filter(Boolean).map((x) => ' · ' + esc(x)).join('')}</span> ${blPill(i)}</span></button>`; }).join('') : '<div class="muted" style="padding:6px">Bulunamadı</div>';
-    res.querySelectorAll('[data-i]').forEach((b) => b.onclick = () => { inp.value = ''; res.innerHTML = ''; onPick(+b.dataset.i); });
+  const inp = box.querySelector('input'), res = box.querySelector('.spres'), cnt = box.querySelector('[data-cnt]');
+  const st = (PICK[key] ||= { q: '', scroll: 0 }); inp.value = st.q;
+  const sorted = [...infs].sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  const draw = (keepScroll) => {
+    const q = trNorm(inp.value.replace(/^@/, '')); const tk = taken();
+    const hits = q ? sorted.filter((i) => trNorm([i.name, i.city, i.categories, ...(i.accounts || []).map((a) => a.handle)].join(' ')).includes(q)) : sorted;
+    const shown = hits.slice(0, 300);
+    cnt.textContent = `${q ? `${hits.length} eşleşme` : `${infs.length} influencer`} · ${tk.size} eklendi`;
+    res.innerHTML = shown.length ? shown.map((i) => { const f = Math.max(0, ...(i.accounts || []).map((a) => a.followers || 0)); const on = tk.has(i.id);
+      return `<button type="button" class="spi${on ? ' on' : ''}" role="option" aria-selected="${on}" data-i="${i.id}" ${on ? 'disabled' : ''}>${avatar(i)}<span class="grow"><b>${esc(i.name)}</b> ${i.accounts?.[0]?.handle ? `<span class="muted">@${esc(i.accounts[0].handle)}</span>` : ''}<span class="muted">${[i.city, f ? numf(f) + ' takipçi' : ''].filter(Boolean).map((x) => ' · ' + esc(x)).join('')}</span> ${blPill(i)}</span><span class="spadd">${on ? '✓ Eklendi' : '+ Ekle'}</span></button>`; }).join('')
+      + (hits.length > shown.length ? `<div class="muted" style="padding:6px 10px">İlk ${shown.length} gösteriliyor; daraltmak için aramaya yaz.</div>` : '')
+      : '<div class="muted" style="padding:8px 10px">Bulunamadı</div>';
+    res.scrollTop = keepScroll ? st.scroll : 0;
+    res.querySelectorAll('[data-i]:not([disabled])').forEach((b) => b.onclick = () => { st.scroll = res.scrollTop; onPick(+b.dataset.i); });
   };
-  inp.oninput = draw;
-  inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const b = res.querySelector('[data-i]'); if (b) b.click(); } else if (e.key === 'Escape') { inp.value = ''; res.innerHTML = ''; } };
+  inp.oninput = () => { st.q = inp.value; st.scroll = 0; draw(); };
+  res.onscroll = () => { st.scroll = res.scrollTop; };
+  inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const b = res.querySelector('[data-i]:not([disabled])'); if (b) b.click(); } else if (e.key === 'Escape') { inp.value = ''; st.q = ''; draw(); } };
+  draw(true);
 }
-
-A.propPickBrand = (bid) => {
-  PROP_STATE.brand_id = bid ? +bid : '';
-  const b = PROP_STATE.brandsL.find((x) => String(x.id) === String(bid));
-  if (b) {
-    PROP_STATE.brand_name = b.name;
-    if (!PROP_STATE.title) PROP_STATE.title = `${b.name} Influencer Teklifi`;
-    if (b.logo_url) PROP_STATE.brand_logo_url = b.logo_url;
-    if (b.currency) PROP_STATE.currency = b.currency;
-  }
-  renderProposalEditor();
-};
-A.propUploadLogo = async (inp) => {
-  const f = inp.files[0]; if (!f) return;
-  PROP_STATE.brand_logo_url = await uploadImageFile(f);
-  toast('Marka logosu yüklendi');
-  renderProposalEditor();
-};
 A.propAddInf = (id) => {
   if (!id) return toast('Önce bir influencer seçin');
   if (PROP_STATE.items.some((x) => Number(x.influencer_id) === +id)) return toast('Bu influencer zaten listede');
