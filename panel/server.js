@@ -23,6 +23,7 @@ import { registerReceivables } from './lib/receivables.js';
 import { registerProfit } from './lib/profit.js';
 import { registerPerformance } from './lib/performance.js';
 import { registerAssistant } from './lib/assistant.js';
+import { registerMetaCreators } from './lib/meta_creators.js';
 import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, safeFetchImage, findPageImage } from './lib/security.js';
 
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
@@ -67,6 +68,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!icols.has('photo_url')) db.exec('ALTER TABLE influencers ADD COLUMN photo_url TEXT');
   if (!icols.has('demographics')) db.exec('ALTER TABLE influencers ADD COLUMN demographics TEXT');
   if (!cols('accounts').has('avg_views')) db.exec('ALTER TABLE accounts ADD COLUMN avg_views INTEGER');
+  if (!cols('accounts').has('meta_data')) db.exec('ALTER TABLE accounts ADD COLUMN meta_data TEXT'); // Meta üretici pazar yeri ayrıntısı (JSON)
   { const ic = cols('influencers'); for (const [c, t] of [['gender', 'TEXT'], ['nationality', 'TEXT'], ['agency', 'TEXT'], ['tax_status', 'TEXT'], ['list_budget', 'REAL'], ['barter', 'INTEGER DEFAULT 0'], ['blacklisted', 'INTEGER DEFAULT 0'], ['blacklist_reason', 'TEXT'], ['payment_method', 'TEXT']]) if (!ic.has(c)) db.exec(`ALTER TABLE influencers ADD COLUMN ${c} ${t}`);
     if (!ic.has('payment_method')) for (const r of db.prepare("SELECT id, tax_status FROM influencers WHERE COALESCE(tax_status,'')<>''").all()) { const m = methodFromTaxStatus(r.tax_status); if (m) db.prepare('UPDATE influencers SET payment_method=? WHERE id=?').run(m, r.id); } }
   { const pc = cols('influencer_payables'); for (const [c, t] of [['payment_method', 'TEXT'], ['parasut_tx_ext', 'TEXT'], ['parasut_account_ext', 'TEXT']]) if (!pc.has(c)) db.exec(`ALTER TABLE influencer_payables ADD COLUMN ${c} ${t}`); }
@@ -614,7 +616,7 @@ R('GET', '/api/admin/backups/:name', ({ u, ws, p }) => {
 // Paket = gzip(JSON{ format, created_at, db: base64(VACUUM INTO kopyası), uploads: {ad: base64} }).
 // İçe aktarmada bağlantı tokenları (Gmail/Paraşüt/Canva), oturumlar, API anahtarları ve 2FA sırları taşınmaz: başka anahtarla şifrelidirler.
 const PKG_FORMAT = 'infy-tasima-1';
-const PKG_SKIP_TABLES = new Set(['sessions', 'api_tokens', 'oauth_states', 'gmail_connections', 'parasut_connections', 'canva_connections']);
+const PKG_SKIP_TABLES = new Set(['sessions', 'api_tokens', 'oauth_states', 'gmail_connections', 'parasut_connections', 'canva_connections', 'meta_connections']);
 R('GET', '/api/admin/export', ({ u, ws }) => {
   ownerOnly(u);
   const tmp = path.join(path.dirname(DB_FILE), `.export-${crypto.randomBytes(6).toString('hex')}.db`);
@@ -832,6 +834,7 @@ R('GET', '/api/influencers', ({ u, ws, query }) => {
   if (query.gender) rows = rows.filter((i) => trNorm(i.gender) === trNorm(query.gender));
   if (query.agency) rows = rows.filter((i) => (i.agency || '') === (query.agency === 'yok' ? 'yok' : i.agency && i.agency !== 'yok' ? i.agency : '__'));
   if (query.bl === 'gizle') rows = rows.filter((i) => !i.blacklisted); else if (query.bl === 'sadece') rows = rows.filter((i) => i.blacklisted);
+  for (const i of rows) for (const a of i.accounts) if (a.meta_data) { a.meta = 1; delete a.meta_data; } // ayrıntı yalnızca profilde
   return rows;
 });
 R('GET', '/api/influencers/:id', ({ u, ws, p }) => infFull(u, owned('influencers', p.id, ws)));
@@ -1382,6 +1385,7 @@ R('GET', '/api/integrations', ({ u, ws }) => {
     },
     meta: { ...(FEAT.metaStatus ? FEAT.metaStatus() : { configured: false }), status: process.env.META_ACCESS_TOKEN ? `yapılandırıldı (Marketing API ${process.env.META_API_VERSION || 'v26.0'})` : 'bağlı değil (ortam değişkeni eksik)', need: 'META_ACCESS_TOKEN (Business Manager sistem kullanıcısı, ads_read izni), META_API_VERSION (isteğe bağlı, varsayılan v26.0)' },
     canva: CANVA.canvaStatus ? CANVA.canvaStatus(ws) : { configured: false },
+    meta_creators: METACM?.metaCreatorStatus ? METACM.metaCreatorStatus(ws) : { configured: false },
     outlook: { status: 'sonraki aşama', need: 'Microsoft Entra uygulama kaydı' },
     ai: (() => {
       const a = aiInfo();
@@ -3716,6 +3720,7 @@ IFILES = registerInfluencerFiles({ ...FEAT, DOCS_DIR });
 const FININS = registerFinanceInsights({ ...FEAT });
 registerProfit({ ...FEAT });
 registerPerformance(FEAT); // FEAT.influencerPerformance
+const METACM = registerMetaCreators({ ...FEAT, encryptToken, decryptToken, safeFetchImage, sniffImage, UPLOADS_DIR, PORT });
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
 

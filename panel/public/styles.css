@@ -515,3 +515,8 @@ tr.sel td{background:#fde8f3}
 #qclist tr.sel td { background: #fdf2f8; }
 .qclogo { align-items: center; gap: 10px; margin: 6px 0; }
 .qclogo img { height: 44px; max-width: 140px; object-fit: contain; border: 1px solid #f0c9de; border-radius: 6px; padding: 3px; background: #fff; }
+/* Meta üretici pazar yeri kartı */
+.metac .mstats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 16px; margin-top: 10px; }
+.metac .mstats > div { display: flex; flex-direction: column; gap: 2px; }
+.metac .mstats b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.metac .mstats .muted { font-size: 12px; }

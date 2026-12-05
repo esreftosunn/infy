@@ -87,9 +87,52 @@ const canvaMock = http.createServer((req, res) => {
 await new Promise((r) => canvaMock.listen(3996, r));
 // Sahte Meta Marketing API (insights) — gerçek ağa çıkılmaz
 const META_TOKEN = 'test-meta-token';
-const IGDATA = {}; const IGCALLS = [];
+const IGDATA = {}; const IGCALLS = []; let MCLAST = null;
+// Sahte Instagram üretici pazar yeri (Creator Marketplace) + Facebook OAuth
+const MC_CREATORS = {
+  metatest: { id: 'c1', username: 'metatest', category: 'Yemek', country: 'TR', is_account_verified: true, onboarded_status: 'onboarded', badges: ['strong_hooks'], past_brand_partnership_partners: { data: [{ username: 'markax' }] },
+    recent_media: { data: [{ media_type: 'VIDEO', product_type: 'REELS', views: 10000, likes: 500, comments: 20, permalink: 'https://www.instagram.com/reel/abc/' }, { media_type: 'VIDEO', product_type: 'REELS', views: 20000 }, { media_type: 'IMAGE', likes: 100 }] } },
+  yenifenomen: { id: 'c2', username: 'yenifenomen', category: 'Kahve', country: 'TR' },
+};
+const bd = (rows) => ({ breakdowns: [{ dimension_keys: ['x'], results: rows.map(([k, v]) => ({ dimension_values: [k], value: v })) }] });
+function mcInsights(h, f) {
+  if (h !== 'metatest') return [];
+  if (f.includes('total_followers')) return [{ name: 'total_followers', period: 'overall', total_value: { value: 154000 } }];
+  if (f.includes('reels_interaction_rate')) return [{ name: 'reels_interaction_rate', total_value: { value: 0.042 } }, { name: 'reels_hook_rate', total_value: { value: 0.31 } }];
+  const b = /breakdown\((\w+)\)/.exec(f)?.[1];
+  if (b === 'gender') return [{ name: 'creator_engaged_accounts', total_value: { value: 1050, ...bd([['F', 620], ['M', 380], ['U', 50]]) } }];
+  if (b === 'age') return [{ name: 'creator_engaged_accounts', total_value: { value: 1000, ...bd([['18-24', 300], ['25-34', 500], ['35-44', 150], ['45-54', 50]]) } }];
+  if (b === 'top_countries') return [{ name: 'creator_engaged_accounts', total_value: { value: 1000, ...bd([['TR', 880], ['DE', 120]]) } }];
+  if (b === 'top_cities') return [{ name: 'creator_engaged_accounts', total_value: { value: 530, ...bd([['Istanbul, Istanbul Province', 410], ['Ankara, Ankara Province', 120]]) } }];
+  return [{ name: 'total_views', total_value: { value: 900000 } }, { name: 'creator_reach', total_value: { value: 300000 } }, { name: 'account_interactions', total_value: { value: 40000 } }, { name: 'creator_engaged_accounts', total_value: { value: 25000 } }];
+}
 const metaMock = http.createServer((req, res) => {
   const j = (code, d) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(d)); };
+  const mu = new URL(req.url, 'http://x'); const sp = mu.searchParams; const bearer = String(req.headers.authorization || '').replace(/^Bearer /, '');
+  if (mu.pathname === '/v26.0/oauth/access_token') {
+    if (sp.get('client_secret') !== 'test-meta-secret') return j(400, { error: { message: 'bad secret', code: 1 } });
+    if (sp.get('code') === 'good') return j(200, { access_token: 'short-tok', token_type: 'bearer' });
+    if (sp.get('grant_type') === 'fb_exchange_token' && sp.get('fb_exchange_token') === 'short-tok') return j(200, { access_token: 'long-user-tok', expires_in: 5184000 });
+    return j(400, { error: { message: 'Invalid verification code', code: 100 } });
+  }
+  if (bearer === 'long-user-tok') {
+    if (mu.pathname === '/v26.0/me') return j(200, { id: 'u1', name: 'Eşref Test' });
+    if (mu.pathname === '/v26.0/me/permissions') return j(200, { data: ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management'].map((permission) => ({ permission, status: 'granted' })) });
+    if (mu.pathname === '/v26.0/me/accounts') return j(200, { data: [{ id: 'p0', name: 'Kişisel', access_token: 'x-tok' }, { id: 'p1', name: 'Infy', access_token: 'page-tok', instagram_business_account: { id: '17841499999', username: 'infyagency' } }] });
+  }
+  if (mu.pathname === '/v26.0/17841499999/creator_marketplace_creators') {
+    if (bearer !== 'page-tok') return j(401, { error: { message: 'Invalid OAuth access token', code: 190 } });
+    if (!sp.get('appsecret_proof')) return j(400, { error: { message: 'appsecret_proof gerekli', code: 100 } });
+    const f = sp.get('fields') || ''; const h = sp.get('username');
+    if (h === 'yasak') return j(403, { error: { message: 'Permissions error', code: 10 } });
+    if (h) {
+      if (f.startsWith('insights.')) return j(200, { data: [{ id: MC_CREATORS[h]?.id, insights: { data: mcInsights(h, f) } }] });
+      return j(200, { data: MC_CREATORS[h] ? [MC_CREATORS[h]] : [] });
+    }
+    MCLAST = sp;
+    const withF = (c, n) => ({ ...c, recent_media: undefined, ...(f.includes('insights') ? { insights: { data: [{ name: 'total_followers', total_value: { value: n } }] } } : {}) });
+    return j(200, { data: [withF(MC_CREATORS.yenifenomen, 52000), withF(MC_CREATORS.metatest, 154000)], paging: { cursors: { after: 'AF' }, next: 'http://next' } });
+  }
   if (req.headers.authorization !== 'Bearer ' + META_TOKEN) return j(401, { error: { message: 'Invalid OAuth access token', code: 190 } });
   // Instagram Business Discovery (herkese açık Reels verisi); 2'şerli sayfalama
   const bdq = new URL(req.url, 'http://x');
@@ -108,9 +151,9 @@ await new Promise((r) => metaMock.listen(3998, r));
 fs.rmSync('/tmp/backups', { recursive: true, force: true });
 const DB = '/tmp/infy-test.db'; for (const s of ['', '-wal', '-shm']) fs.rmSync(DB + s, { force: true });
 const PORT = 3999, B = `http://localhost:${PORT}/api`;
-const start = () => new Promise((ok) => { const p = spawn('node', ['server.js'], { env: { ...process.env, PORT, DB_FILE: DB, PARASUT_ENV: 'staging', PARASUT_CLIENT_ID: 'test-pid', PARASUT_CLIENT_SECRET: 'test-psec', META_ACCESS_TOKEN: META_TOKEN, META_GRAPH_BASE: 'http://localhost:3998', META_IG_USER_ID: '17841400000000000', AI_PROVIDER: 'none', CANVA_CLIENT_ID: 'test-canva-id', CANVA_CLIENT_SECRET: 'test-canva-secret', CANVA_API_BASE: 'http://localhost:3996/rest', CANVA_AUTH_URL: 'http://localhost:3996/authorize', APP_URL: '' }, stdio: ['ignore', 'pipe', 'inherit'] }); p.stdout.on('data', () => ok(p)); });
+const start = () => new Promise((ok) => { const p = spawn('node', ['server.js'], { env: { ...process.env, PORT, DB_FILE: DB, PARASUT_ENV: 'staging', PARASUT_CLIENT_ID: 'test-pid', PARASUT_CLIENT_SECRET: 'test-psec', META_ACCESS_TOKEN: META_TOKEN, META_GRAPH_BASE: 'http://localhost:3998', META_IG_USER_ID: '17841400000000000', META_APP_ID: 'test-meta-app', META_APP_SECRET: 'test-meta-secret', AI_PROVIDER: 'none', CANVA_CLIENT_ID: 'test-canva-id', CANVA_CLIENT_SECRET: 'test-canva-secret', CANVA_API_BASE: 'http://localhost:3996/rest', CANVA_AUTH_URL: 'http://localhost:3996/authorize', APP_URL: '' }, stdio: ['ignore', 'pipe', 'inherit'] }); p.stdout.on('data', (d) => { if (String(d).includes('http')) ok(p); }); });
 let srv = await start();
-const bail = (e) => { console.error('\n✘ TEST BAŞARISIZ:', e?.stack || e); try { srv.kill(); metaMock.close(); claudeMock.close(); canvaMock.close(); } catch {} process.exit(1); };
+const bail = (e) => { console.error('\n✘ TEST BAŞARISIZ:', e?.stack || e, e?.cause); try { srv.kill(); metaMock.close(); claudeMock.close(); canvaMock.close(); } catch {} process.exit(1); };
 process.on('uncaughtException', bail); process.on('unhandledRejection', bail);
 const jar = {};
 const call = async (who, path, body, method) => {
@@ -821,7 +864,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   // Uçtan uca: Claude anahtarlı ikinci sunucu, Infy Asistan ve ekran görüntüsü okuma Claude'a gider
   const P2 = 3031, DB2 = '/tmp/infy-test-ai.db';
   for (const f of [DB2, DB2 + '-wal', DB2 + '-shm']) fs.rmSync(f, { force: true });
-  const s2 = await new Promise((ok) => { const p = spawn('node', ['server.js'], { env: { ...process.env, PORT: P2, DB_FILE: DB2, AI_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'test-claude-key', ANTHROPIC_BASE_URL: base, BACKUP_DISABLED: '1' }, stdio: ['ignore', 'pipe', 'inherit'] }); p.stdout.on('data', () => ok(p)); });
+  const s2 = await new Promise((ok) => { const p = spawn('node', ['server.js'], { env: { ...process.env, PORT: P2, DB_FILE: DB2, AI_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'test-claude-key', ANTHROPIC_BASE_URL: base, BACKUP_DISABLED: '1' }, stdio: ['ignore', 'pipe', 'inherit'] }); p.stdout.on('data', (d) => { if (String(d).includes('http')) ok(p); }); });
   try {
     let ck = '';
     const c2 = async (path, body, method) => { const r = await fetch(`http://localhost:${P2}/api${path}`, { method: method || (body ? 'POST' : 'GET'), headers: { 'Content-Type': 'application/json', cookie: ck }, body: body ? JSON.stringify(body) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) ck = sc.split(';')[0]; return { s: r.status, d: await r.json().catch(() => null) }; };
@@ -1081,7 +1124,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('own', '/reports?brand_id=' + rb.id)).d.length, 2);
   // Claude ile yorum: aynı veritabanında Claude anahtarlı sunucu
   srv.kill(); await new Promise((r) => setTimeout(r, 300));
-  srv = await new Promise((ok) => { const p2 = spawn('node', ['server.js'], { env: { ...process.env, PORT, DB_FILE: DB, AI_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'test-claude-key', ANTHROPIC_BASE_URL: 'http://localhost:3997', META_ACCESS_TOKEN: META_TOKEN, META_GRAPH_BASE: 'http://localhost:3998', META_IG_USER_ID: '17841400000000000', BACKUP_DISABLED: '1' }, stdio: ['ignore', 'pipe', 'inherit'] }); p2.stdout.on('data', () => ok(p2)); });
+  srv = await new Promise((ok) => { const p2 = spawn('node', ['server.js'], { env: { ...process.env, PORT, DB_FILE: DB, AI_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'test-claude-key', ANTHROPIC_BASE_URL: 'http://localhost:3997', META_ACCESS_TOKEN: META_TOKEN, META_GRAPH_BASE: 'http://localhost:3998', META_IG_USER_ID: '17841400000000000', BACKUP_DISABLED: '1' }, stdio: ['ignore', 'pipe', 'inherit'] }); p2.stdout.on('data', (d) => { if (String(d).includes('http')) ok(p2); }); });
   claudeReqs.length = 0;
   const ai = (await call('pm', `/reports/${rep.d.id}/ai`, {})); assert.equal(ai.s, 200); assert.match(ai.d.ai.ozet, /ortalamasının/); assert.equal(ai.d.ai_engine, 'claude');
   const sent = JSON.stringify(claudeReqs[0].body); assert.ok(!/buy_price|unit_cost|GIZLI-IC-NOT/.test(sent)); assert.ok(sent.includes('55000') || sent.includes('55.000') || sent.includes('105000'));
@@ -1143,7 +1186,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   for (const [path, body] of [['/briefing/ai', {}], ['/ask', { soru: 'x' }], [`/campaigns/${camp}/ideas`, {}], [`/brands/${bx.id}/digests`, {}], ['/gmail/triage', { thread_ids: ['abcdef123'] }]]) assert.equal((await call('own', path, body)).s, 503, path);
   // Claude ile: sabah notu (günde bir, önbellekli), panelde sor, içerik fikirleri, haftalık özet
   srv.kill(); await new Promise((r) => setTimeout(r, 300));
-  srv = await new Promise((ok) => { const p2 = spawn('node', ['server.js'], { env: { ...process.env, PORT, DB_FILE: DB, AI_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'test-claude-key', ANTHROPIC_BASE_URL: 'http://localhost:3997', BACKUP_DISABLED: '1', AUTO_DIGEST: '0' }, stdio: ['ignore', 'pipe', 'inherit'] }); p2.stdout.on('data', () => ok(p2)); });
+  srv = await new Promise((ok) => { const p2 = spawn('node', ['server.js'], { env: { ...process.env, PORT, DB_FILE: DB, AI_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'test-claude-key', ANTHROPIC_BASE_URL: 'http://localhost:3997', BACKUP_DISABLED: '1', AUTO_DIGEST: '0' }, stdio: ['ignore', 'pipe', 'inherit'] }); p2.stdout.on('data', (d) => { if (String(d).includes('http')) ok(p2); }); });
   claudeReqs.length = 0;
   const bn = (await call('own', '/briefing/ai', {})).d; assert.match(bn.baslik, /Günaydın/); assert.equal(claudeReqs.at(-1).body.model, 'claude-haiku-5-5');
   const n1 = claudeReqs.length; await call('own', '/briefing/ai', {}); assert.equal(claudeReqs.length, n1); // aynı gün tekrar istenmez
@@ -1709,6 +1752,51 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('own', '/influencers/' + vals[0].id)).s, 200, 'yol çakışması yok');
 }
 ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve influencer performans puanı (0–100, alış CPM yalnızca inf.cost)');
+// 27. Meta üretici pazar yeri: OAuth, profil güncelleme (metrik + demografi), arama, havuza ekleme, toplu güncelleme
+{
+  const st0 = (await call('own', '/integrations/meta')).d; assert.equal(st0.configured, true); assert.equal(st0.connected, false);
+  assert.equal((await call('own', '/meta/creators?q=x')).s, 400, 'bağlı değilken anlaşılır hata');
+  assert.equal((await call('pm', '/integrations/meta/connect', {})).s, 403, 'bağlantı yalnızca integration.w');
+  const cn = await call('own', '/integrations/meta/connect', {}); assert.equal(cn.s, 200);
+  const au = new URL(cn.d.url); assert.equal(au.searchParams.get('client_id'), 'test-meta-app'); assert.ok(au.searchParams.get('scope').split(',').includes('instagram_creator_marketplace_discovery'));
+  assert.equal(au.searchParams.get('redirect_uri'), `http://localhost:${PORT}/api/integrations/meta/callback`); assert.ok(!cn.d.url.includes('test-meta-secret'));
+  const state = au.searchParams.get('state'); const cbr = (q) => fetch(`${B}/integrations/meta/callback?${q}`, { redirect: 'manual' });
+  assert.match((await cbr('code=good&state=yanlis')).headers.get('location'), /meta=error/);
+  const okr = await cbr(`code=good&state=${state}`); assert.equal(okr.status, 302); assert.match(okr.headers.get('location'), /meta=connected/);
+  assert.match((await cbr(`code=good&state=${state}`)).headers.get('location'), /meta=error/, 'state tek kullanımlık');
+  const st = (await call('own', '/integrations/meta')).d; assert.equal(st.ready, true); assert.equal(st.ig_username, 'infyagency'); assert.equal(st.page_name, 'Infy'); assert.deepEqual(st.missing, []);
+  assert.ok(!/page-tok|long-user-tok|short-tok/.test(JSON.stringify(st)) && !/page-tok/.test(JSON.stringify((await call('own', '/integrations')).d)), 'tokenlar tarayıcıya gitmez');
+  const mi = (await call('own', '/influencers', { name: 'Meta Test', platform: 'instagram', handle: 'metatest' })).d.id;
+  const rf = await call('own', `/influencers/${mi}/meta-refresh`, {}); assert.equal(rf.s, 200, JSON.stringify(rf.d)); assert.equal(rf.d.demographics, true);
+  const pi = (await call('own', '/influencers/' + mi)).d; const pa = pi.accounts[0];
+  assert.equal(pa.followers, 154000); assert.equal(pa.er, 4.2); assert.equal(pa.avg_views, 15000); assert.match(pa.metric_source, /^Meta/);
+  const dm = JSON.parse(pi.demographics); assert.deepEqual(dm.gender, { female: 62, male: 38 }); assert.equal(dm.age['25_34'], 50); assert.equal(dm.age['45p'], 5); assert.equal(dm.age.u18, 0);
+  assert.match(pi.audience, /%62 kadın/); assert.match(pi.audience, /Türkiye %88/); assert.match(pi.audience, /Istanbul %77/); assert.equal(pi.categories, 'Yemek');
+  const md = JSON.parse(pa.meta_data); assert.equal(md.hook_rate, 31); assert.equal(md.views_month, 900000); assert.equal(md.cities[0].name, 'Istanbul'); assert.deepEqual(md.partners, ['markax']); assert.equal(md.recent.length, 3);
+  assert.ok(!('meta_data' in (await call('own', '/influencers')).d.find((x) => x.id === mi).accounts[0]), 'liste ayrıntı taşımaz');
+  await call('own', '/influencers/' + mi, { audience: 'Elle not', audience_source: 'Menajer' }, 'PUT');
+  await call('own', `/influencers/${mi}/meta-refresh`, {}); assert.equal((await call('own', '/influencers/' + mi)).d.audience, 'Elle not', 'elle yazılan kitle özeti ezilmez');
+  const yi = (await call('own', '/influencers', { name: 'Yasak Hesap', platform: 'instagram', handle: 'yasak' })).d.id;
+  const ye = await call('own', `/influencers/${yi}/meta-refresh`, {}); assert.equal(ye.s, 403); assert.match(ye.d.error, /App Review/);
+  assert.equal((await call('fin', `/influencers/${mi}/meta-refresh`, {})).s, 403);
+  const sr = await call('own', '/meta/creators?q=kahve&country=tr&min=10000&rec=high_ad_performance&similar='); assert.equal(sr.s, 200, JSON.stringify(sr.d));
+  assert.equal(MCLAST.get('creator_countries'), '["TR"]'); assert.equal(MCLAST.get('creator_min_followers'), '10000'); assert.equal(MCLAST.get('query'), 'kahve'); assert.equal(MCLAST.get('recommendation_type'), 'high_ad_performance');
+  assert.equal(sr.d.rows.find((x) => x.username === 'metatest').in_pool, mi); const yf = sr.d.rows.find((x) => x.username === 'yenifenomen'); assert.equal(yf.followers, 52000); assert.equal(yf.in_pool, null); assert.equal(sr.d.after, 'AF');
+  assert.equal((await call('own', '/meta/creators?rec=uydurma')).s, 400); assert.equal((await call('own', '/meta/creators?min=500&max=100')).s, 400);
+  assert.equal((await call('fin', '/meta/creators?q=x')).s, 403, 'arama inf.w ister');
+  const ad = await call('own', '/meta/creators/add', { username: 'yenifenomen', category: 'Kahve' }); assert.equal(ad.s, 200); assert.equal(ad.d.existed, false);
+  assert.equal((await call('own', '/influencers/' + ad.d.id)).d.accounts[0].handle, 'yenifenomen');
+  assert.equal((await call('own', '/meta/creators/add', { username: '@YeniFenomen' })).d.existed, true);
+  const yacc = (await call('own', '/influencers/' + yi)).d.accounts[0].id; await call('own', '/accounts/' + yacc, { handle: 'bilinmeyenhesap' }, 'PUT');
+  let after = 0, okN = 0; const failed = [];
+  for (let g = 0; g < 100; g++) { const b = await call('own', '/meta/refresh-batch', { after_id: after }); assert.equal(b.s, 200, JSON.stringify(b.d)); okN += b.d.ok; failed.push(...b.d.failed); after = b.d.next_after; assert.ok(!b.d.stopped); if (b.d.done) break; }
+  assert.ok(failed.some((f) => f.id === yi && /bulunamadı/.test(f.error)), 'pazar yerinde olmayan hesap nedeniyle döner'); assert.ok(!failed.some((f) => f.id === mi));
+  const bf = await call('own', '/meta/refresh-batch', { after_id: mi - 1, force: true }); assert.ok(bf.d.ok >= 1);
+  assert.equal((await call('own', '/integrations/meta/disconnect', {})).s, 200); assert.equal((await call('own', '/integrations/meta')).d.connected, false);
+  assert.equal((await call('own', `/influencers/${mi}/meta-refresh`, {})).s, 400);
+  assert.equal(JSON.parse((await call('own', '/influencers/' + mi)).d.accounts[0].meta_data).followers, 154000, 'bağlantı kesilince veriler kalır');
+}
+ok('Meta üretici pazar yeri: Facebook OAuth (state tek kullanımlık, tokenlar şifreli/tarayıcıya gitmez), profil güncelleme (takipçi, ER, izlenme, demografi, kitle özeti; elle özet korunur), izin hatası, arama filtreleri, havuza ekleme, toplu güncelleme');
 // 10. Kalıcılık
 srv.kill(); await new Promise((r) => setTimeout(r, 300)); srv = await start();
 assert.equal((await call('fin', '/campaigns/' + camp)).d.finance.gross_profit, 60000);

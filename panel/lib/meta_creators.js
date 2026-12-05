@@ -1,0 +1,335 @@
+// Infy Ajans Paneli — Meta Instagram Creator Marketplace API bağlantısı
+// Facebook ile giriş (OAuth) → uzun ömürlü kullanıcı tokenı → Instagram işletme hesabına bağlı Facebook sayfasının tokenı (şifreli saklanır).
+// Üretici pazar yerinden: kullanıcı adıyla profil + metrikler (takipçi, Reels etkileşim/hook oranı, izlenme, erişim) ve
+// etkileşen kitle demografisi (cinsiyet, yaş, ülke, şehir) havuzdaki profile yazılır; filtreli üretici araması havuza eklenebilir.
+// Kural: Meta'ya hiçbir fiyat, maliyet ya da iç not gönderilmez; yalnızca kullanıcı adı ve arama filtreleri gider.
+// Not: uygulama instagram_creator_marketplace_discovery için "Gelişmiş erişim" (App Review) alana kadar Meta test verisi döndürür.
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const META_CM_SCOPES = ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management'];
+const LOOKUP_FIELDS = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners,recent_media.limit(12){id,media_type,product_type,permalink,creation_time,likes,comments,views,shares}';
+const SEARCH_FIELDS = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges';
+const FOLLOWERS_INS = 'insights.metrics(total_followers).period(overall).time_range(lifetime)';
+// Arama filtreleri: panel adı → Meta parametresi (liste olanlar JSON dizi olarak gider)
+const SEARCH_PARAMS = {
+  q: ['query'], country: ['creator_countries', 'list'], min: ['creator_min_followers', 'int'], max: ['creator_max_followers', 'int'],
+  gender: ['creator_gender'], age: ['creator_age_bucket'], interests: ['creator_interests', 'list', 5], language: ['creator_language', 'list', 10],
+  aud_gender: ['major_audience_gender'], aud_age: ['major_audience_age_bucket'], aud_country: ['major_audience_countries', 'list'],
+  rec: ['recommendation_type'], similar: ['similar_to_creators', 'list', 5], activity: ['creator_latest_post_activity'], growth: ['creator_follower_growth'],
+  verified: ['verified_account', 'bool'], has_email: ['has_public_contact_email', 'bool'], partnership: ['featured_in_paid_ads', 'bool'],
+};
+const ENUMS = {
+  gender: ['male', 'female'], age: ['18_to_24', '25_to_34', '35_to_44', '45_to_54', '55_to_64', '65_and_above'],
+  rec: ['most_relevant_for_me', 'high_ad_performance', 'most_ads_experience', 'similar_brands', 'similar_audience', 'interested_in_collaboration'],
+  activity: ['last_7_days', 'last_30_days', 'last_90_days'], growth: ['top_10_percent', 'top_30_percent', 'top_50_percent'],
+};
+
+export function registerMetaCreators(ctx) {
+  const { R, all, one, run, now, today, need, owned, audit, HttpErr, encryptToken, decryptToken, safeFetchImage, sniffImage, UPLOADS_DIR, PORT } = ctx;
+  const cfg = () => {
+    const app = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+    const ver = process.env.META_API_VERSION || 'v26.0';
+    return {
+      appId: (process.env.META_APP_ID || '').trim(), appSecret: (process.env.META_APP_SECRET || '').trim(), ver,
+      graph: (process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, ''),
+      dialog: process.env.META_DIALOG_URL || `https://www.facebook.com/${ver}/dialog/oauth`,
+      redirectUri: process.env.META_REDIRECT_URI || `${app}/api/integrations/meta/callback`,
+      configId: (process.env.META_LOGIN_CONFIG_ID || '').trim(), appUrl: app,
+    };
+  };
+  const conn = (ws) => one('SELECT * FROM meta_connections WHERE ws=?', ws);
+  const proof = (tok) => { const s = cfg().appSecret; return s ? crypto.createHmac('sha256', s).update(tok).digest('hex') : null; };
+
+  // ---- Graph API çağrısı (anahtar başlıkta; appsecret_proof ile) ----
+  async function graph(pathname, params = {}, tok = null) {
+    const c = cfg(); const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== ''));
+    if (tok && proof(tok)) qs.set('appsecret_proof', proof(tok));
+    let r, j;
+    try { r = await fetch(`${c.graph}/${c.ver}${pathname}?${qs}`, { headers: tok ? { Authorization: 'Bearer ' + tok } : {}, signal: AbortSignal.timeout(20_000) }); j = await r.json().catch(() => ({})); }
+    catch { throw new HttpErr(503, 'Meta’ya (Facebook) şu an ulaşılamadı; biraz sonra tekrar deneyin'); }
+    if (!r.ok || j?.error) { const e = new Error(j?.error?.message || 'Meta isteği başarısız (' + r.status + ')'); e.meta = j?.error || {}; e.status = r.status; throw e; }
+    return j;
+  }
+  const metaErr = (ws, e) => {
+    if (e instanceof HttpErr) return e;
+    const code = e.meta?.code, msg = String(e.message || '').slice(0, 240);
+    if (ws) run('UPDATE meta_connections SET last_error=?, updated_at=? WHERE ws=?', `${code || e.status || ''} ${msg}`.trim(), now(), ws);
+    if (code === 190 || e.status === 401) return new HttpErr(401, 'Meta bağlantısının süresi dolmuş ya da iptal edilmiş. Ayarlar › Entegrasyonlar’dan “Meta’ya bağlan” ile yeniden bağlanın.', { meta_reconnect: true });
+    if (code === 10 || code === 200 || e.status === 403) return new HttpErr(403, 'Meta bu sorguya izin vermedi: uygulamanın “instagram_creator_marketplace_discovery” izni için Gelişmiş erişim (App Review) onayı yok, girişte bu izin verilmemiş ya da marka üretici pazar yerine uygun değil.');
+    if ([4, 17, 32, 613, 80002].includes(code) || e.status === 429) return new HttpErr(429, 'Meta saatlik sorgu sınırına ulaşıldı; biraz sonra tekrar deneyin');
+    if (code === 100 || code === 110) return new HttpErr(400, 'Meta isteği reddetti: ' + msg);
+    return new HttpErr(502, 'Meta hatası: ' + msg);
+  };
+  const ready = (ws) => {
+    const c = conn(ws);
+    if (!c) throw new HttpErr(400, 'Meta (Instagram üretici pazar yeri) bağlı değil. Ayarlar › Entegrasyonlar’dan “Meta’ya bağlan”a tıklayın.');
+    if (!c.page_token_enc || !c.ig_user_id) throw new HttpErr(400, 'Meta bağlı ama Instagram işletme hesabına bağlı bir Facebook sayfası seçilmedi. Ayarlar › Entegrasyonlar’da sayfayı seçin.');
+    return c;
+  };
+  async function cm(ws, params) {
+    const c = ready(ws);
+    try { const j = await graph(`/${encodeURIComponent(c.ig_user_id)}/creator_marketplace_creators`, params, decryptToken(c.page_token_enc)); run('UPDATE meta_connections SET last_error=NULL, last_ok_at=? WHERE ws=?', now(), ws); return j; }
+    catch (e) { throw metaErr(ws, e); }
+  }
+  const first = (j) => (Array.isArray(j?.data) ? j.data[0] : j?.id || j?.username ? j : null);
+
+  // ---- Yanıt ayrıştırma (Meta biçimi esnek okunur) ----
+  const insArr = (j) => { const c = first(j); return c?.insights?.data || j?.insights?.data || []; };
+  const numOf = (v) => (typeof v === 'number' ? v : v != null && v !== '' && Number.isFinite(+v) ? +v : null);
+  const metric = (arr, name) => { const e = arr.find((x) => x.name === name); if (!e) return null; const v = e.total_value?.value ?? e.value ?? (Array.isArray(e.values) ? e.values.at(-1)?.value : null); return numOf(v); };
+  const breakdown = (arr, name) => {
+    const e = arr.find((x) => x.name === name); const out = {};
+    for (const b of e?.total_value?.breakdowns || []) for (const r of b.results || []) { const k = (r.dimension_values || []).join('|'); out[k] = (out[k] || 0) + (numOf(r.value) || 0); }
+    if (!Object.keys(out).length) { const v = e?.total_value?.value ?? (Array.isArray(e?.values) ? e.values.at(-1)?.value : null); if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) out[k] = numOf(x) || 0; }
+    return out;
+  };
+  const pct = (x, tot) => (tot > 0 ? Math.round((x / tot) * 1000) / 10 : 0);
+  const rate = (v) => (v == null ? null : Math.round((v <= 1 ? v * 100 : v) * 100) / 100); // Meta oranı 0–1 verirse yüzdeye çevrilir
+  function genderPct(map) {
+    let f = 0, m = 0;
+    for (const [k, v] of Object.entries(map)) { const s = k.toLowerCase(); if (s === 'f' || s.startsWith('fem') || s === 'kadin') f += v; else if (s === 'm' || s === 'male' || s === 'erkek') m += v; }
+    return f + m > 0 ? { female: Math.round(pct(f, f + m)), male: Math.round(100 - pct(f, f + m)) } : null;
+  }
+  function agePct(map) {
+    const b = { u18: 0, '18_24': 0, '25_34': 0, '35_44': 0, '45p': 0 }; let tot = 0;
+    for (const [k0, v] of Object.entries(map)) {
+      const k = k0.toLowerCase().replace(/_to_|_/g, '-').replace(/-and-above|-and-over/, '+'); const lo = parseInt(k, 10); if (!Number.isFinite(lo)) continue;
+      tot += v; if (lo < 18) b.u18 += v; else if (lo < 25) b['18_24'] += v; else if (lo < 35) b['25_34'] += v; else if (lo < 45) b['35_44'] += v; else b['45p'] += v;
+    }
+    if (!tot) return null;
+    return Object.fromEntries(Object.entries(b).map(([k, v]) => [k, Math.round(pct(v, tot))]));
+  }
+  let regionTr; try { regionTr = new Intl.DisplayNames(['tr'], { type: 'region' }); } catch { regionTr = null; }
+  const topList = (map, isCountry) => {
+    const tot = Object.values(map).reduce((a, b) => a + b, 0); if (!tot) return [];
+    return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => ({ name: isCountry && /^[A-Z]{2}$/.test(k) && regionTr ? regionTr.of(k) : k.split(',')[0], pct: pct(v, tot) }));
+  };
+
+  // ---- Bir Instagram hesabını pazar yerinden güncelle ----
+  async function fetchCreator(ws, handle) {
+    const h = String(handle || '').replace(/^@/, '').trim().toLowerCase();
+    if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz Instagram kullanıcı adı: ' + handle);
+    const base = first(await cm(ws, { username: h, fields: LOOKUP_FIELDS }));
+    if (!base) throw new HttpErr(404, `@${h} Meta üretici pazar yerinde bulunamadı (hesap işletme/içerik üreticisi hesabı değil ya da pazar yerinde listelenmiyor)`);
+    const warnings = []; const ins = {};
+    const tryIns = async (key, fields) => { try { ins[key] = insArr(await cm(ws, { username: h, fields })); } catch (e) { if (e.status === 401 || e.status === 429) throw e; ins[key] = []; warnings.push(e.message); } };
+    await tryIns('fol', FOLLOWERS_INS);
+    await tryIns('rate', 'insights.metrics(reels_interaction_rate,reels_hook_rate).period(overall).time_range(last_90_days)');
+    await tryIns('month', 'insights.metrics(total_views,creator_reach,account_interactions,creator_engaged_accounts).period(overall).time_range(this_month)');
+    for (const bd of ['gender', 'age', 'top_countries', 'top_cities']) await tryIns('bd_' + bd, `insights.metrics(creator_engaged_accounts).period(overall).time_range(this_month).breakdown(${bd})`);
+    const vids = (base.recent_media?.data || base.recent_media || []).filter((m) => numOf(m.views) != null && (/video|reel/i.test(m.media_type || '') || /reel/i.test(m.product_type || '')));
+    const avgViews = vids.length ? Math.round(vids.reduce((a, m) => a + numOf(m.views), 0) / vids.length) : null;
+    const g = genderPct(breakdown(ins.bd_gender, 'creator_engaged_accounts')); const a = agePct(breakdown(ins.bd_age, 'creator_engaged_accounts'));
+    return {
+      handle: h, id: base.id, username: base.username || h, category: base.category || null, country: base.country || null, biography: base.biography || null,
+      picture: base.profile_picture_url || null, verified: !!base.is_account_verified, onboarded: base.onboarded_status ?? null,
+      badges: Array.isArray(base.badges) ? base.badges : base.badges?.data || [], partnership: base.has_brand_partnership_experience ?? null,
+      partners: (base.past_brand_partnership_partners?.data || base.past_brand_partnership_partners || []).map((p) => (typeof p === 'string' ? p : p.username || p.name)).filter(Boolean).slice(0, 12),
+      followers: metric(ins.fol, 'total_followers'), interaction_rate: rate(metric(ins.rate, 'reels_interaction_rate')), hook_rate: rate(metric(ins.rate, 'reels_hook_rate')),
+      views_month: metric(ins.month, 'total_views'), reach_month: metric(ins.month, 'creator_reach'), interactions_month: metric(ins.month, 'account_interactions'), engaged_month: metric(ins.month, 'creator_engaged_accounts'),
+      avg_views: avgViews, gender: g, age: a,
+      countries: topList(breakdown(ins.bd_top_countries, 'creator_engaged_accounts'), true), cities: topList(breakdown(ins.bd_top_cities, 'creator_engaged_accounts'), false),
+      recent: (base.recent_media?.data || base.recent_media || []).slice(0, 12).map((m) => ({ permalink: m.permalink || null, type: m.product_type || m.media_type || null, date: m.creation_time || null, views: numOf(m.views), likes: numOf(m.likes), comments: numOf(m.comments) })),
+      warnings: [...new Set(warnings)],
+    };
+  }
+  const SRC = 'Meta (üretici pazar yeri)';
+  async function savePhoto(url) {
+    const img = await safeFetchImage(url, { maxBytes: 10e6, timeoutMs: 12_000 });
+    const ext = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/webp': '.webp' }[img.type];
+    if (!ext || !sniffImage(img.buf, ext)) throw new Error('Görsel içeriği güvenli değil ya da bozuk');
+    const fname = `${Date.now()}-${crypto.randomBytes(16).toString('hex')}${ext}`; fs.writeFileSync(path.join(UPLOADS_DIR, fname), img.buf); return '/uploads/' + fname;
+  }
+  async function refreshInfluencer(ws, inf) {
+    const accs = all("SELECT * FROM accounts WHERE influencer_id=? AND platform='instagram' ORDER BY id", inf.id);
+    if (!accs.length) throw new HttpErr(400, `${inf.name}: kayıtlı Instagram hesabı yok`);
+    const out = { accounts: [], warnings: [], demographics: false, photo: false };
+    let demo = null, d0 = null;
+    for (const acc of accs) {
+      const d = await fetchCreator(ws, acc.handle); d0 = d0 || d;
+      const metaData = { ...d, fetched_at: now() }; delete metaData.warnings;
+      run('UPDATE accounts SET followers=COALESCE(?,followers), avg_views=COALESCE(?,avg_views), er=COALESCE(?,er), metric_source=?, metric_updated=?, meta_data=? WHERE id=?',
+        d.followers, d.avg_views, d.interaction_rate, SRC, today(), JSON.stringify(metaData), acc.id);
+      out.accounts.push({ id: acc.id, handle: acc.handle, before: acc.followers, followers: d.followers ?? acc.followers, er: d.interaction_rate, avg_views: d.avg_views });
+      out.warnings.push(...d.warnings.map((w) => `@${acc.handle}: ${w}`));
+      if (!demo && (d.gender || d.age)) demo = d;
+    }
+    const cur = one('SELECT * FROM influencers WHERE id=?', inf.id); const sets = [], vals = [];
+    if (demo) {
+      let old = {}; try { old = JSON.parse(cur.demographics || '{}') || {}; } catch { /* bozuk kayıt */ }
+      sets.push('demographics=?'); vals.push(JSON.stringify({ ...old, gender: demo.gender || old.gender || null, age: demo.age || old.age || null, source: SRC, updated: today() })); out.demographics = true;
+      // Hedef kitle özeti: elle yazılmışsa ezilmez (kaynağı boş ya da Meta ise güncellenir)
+      if (!cur.audience_source || /^Meta/.test(cur.audience_source) || !cur.audience) {
+        const parts = [];
+        if (demo.gender) parts.push(`%${demo.gender.female} kadın / %${demo.gender.male} erkek`);
+        if (demo.age) { const [k, v] = Object.entries(demo.age).sort((x, y) => y[1] - x[1])[0]; parts.push(`ağırlıklı ${{ u18: '18 altı', '18_24': '18-24', '25_34': '25-34', '35_44': '35-44', '45p': '45+' }[k]} yaş (%${v})`); }
+        if (demo.countries?.length) parts.push(demo.countries.slice(0, 2).map((c) => `${c.name} %${c.pct}`).join(', '));
+        if (demo.cities?.length) parts.push(demo.cities.slice(0, 2).map((c) => `${c.name} %${c.pct}`).join(', '));
+        sets.push('audience=?', 'audience_source=?', 'audience_updated=?'); vals.push(parts.join(' · '), SRC, today());
+      }
+    }
+    if (!cur.categories && d0?.category) { sets.push('categories=?'); vals.push(d0.category); }
+    if (!cur.photo_url && d0?.picture) { try { const u = await savePhoto(d0.picture); sets.push('photo_url=?'); vals.push(u); out.photo = true; } catch (e) { out.warnings.push('Profil fotoğrafı indirilemedi: ' + e.message); } }
+    if (sets.length) run(`UPDATE influencers SET ${sets.join(', ')} WHERE id=?`, ...vals, inf.id);
+    return out;
+  }
+
+  // ---- OAuth (Facebook ile giriş) ----
+  R('POST', '/api/integrations/meta/connect', ({ u, ws }) => {
+    need(u, 'integration.w'); const c = cfg();
+    if (!c.appId || !c.appSecret) throw new HttpErr(400, 'Sunucuda META_APP_ID ve META_APP_SECRET tanımlı değil (developers.facebook.com › Uygulamam › Ayarlar › Temel)');
+    run('DELETE FROM oauth_states WHERE created_at<?', Date.now() - 600_000);
+    const state = crypto.randomBytes(32).toString('base64url');
+    run('INSERT INTO oauth_states(state,provider,user_id,ws,code_verifier,created_at) VALUES(?,?,?,?,?,?)', state, 'meta', u.id, ws, null, Date.now());
+    const qs = new URLSearchParams({ client_id: c.appId, redirect_uri: c.redirectUri, state, response_type: 'code' });
+    if (c.configId) qs.set('config_id', c.configId); else qs.set('scope', META_CM_SCOPES.join(','));
+    return { url: `${c.dialog}?${qs}`, redirect_uri: c.redirectUri };
+  });
+  R('GET', '/api/integrations/meta/callback', async ({ query }) => {
+    const c = cfg();
+    const back = (q) => ({ __redirect: `/#/integrations?${q}` });
+    const fail = (m) => back('meta=error&msg=' + encodeURIComponent(m));
+    if (query.error) return fail('Facebook girişi iptal edildi: ' + (query.error_description || query.error_reason || query.error));
+    if (!query.code || !query.state) return fail('Eksik OAuth parametresi');
+    const st = one("SELECT * FROM oauth_states WHERE state=? AND provider='meta'", query.state);
+    run('DELETE FROM oauth_states WHERE state=?', query.state);
+    if (!st || Date.now() - st.created_at > 600_000) return fail('Yetkilendirme süresi doldu, tekrar deneyin');
+    let longTok, exp, me, perms, pages;
+    try {
+      const short = await graph('/oauth/access_token', { client_id: c.appId, redirect_uri: c.redirectUri, client_secret: c.appSecret, code: query.code });
+      const ll = await graph('/oauth/access_token', { grant_type: 'fb_exchange_token', client_id: c.appId, client_secret: c.appSecret, fb_exchange_token: short.access_token });
+      longTok = ll.access_token || short.access_token; exp = ll.expires_in ? Date.now() + ll.expires_in * 1000 : null;
+      me = await graph('/me', { fields: 'id,name' }, longTok);
+      perms = (await graph('/me/permissions', {}, longTok)).data || [];
+      pages = (await graph('/me/accounts', { fields: 'id,name,access_token,instagram_business_account{id,username}', limit: 100 }, longTok)).data || [];
+    } catch (e) { return fail('Meta bağlantısı tamamlanamadı: ' + String(e.message || '').slice(0, 200)); }
+    const granted = perms.filter((p) => p.status === 'granted').map((p) => p.permission);
+    const declined = perms.filter((p) => p.status !== 'granted').map((p) => p.permission);
+    const withIg = pages.filter((p) => p.instagram_business_account?.id && p.access_token);
+    const pick = withIg.find((p) => p.instagram_business_account.id === process.env.META_IG_USER_ID) || withIg[0] || null;
+    const ts = now();
+    run(`INSERT INTO meta_connections(ws,user_ext_id,user_name,user_token_enc,user_token_expires,pages_enc,page_id,page_name,page_token_enc,ig_user_id,ig_username,granted,declined,connected_by,connected_at,last_error,last_ok_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,?)
+      ON CONFLICT(ws) DO UPDATE SET user_ext_id=excluded.user_ext_id, user_name=excluded.user_name, user_token_enc=excluded.user_token_enc, user_token_expires=excluded.user_token_expires, pages_enc=excluded.pages_enc,
+        page_id=excluded.page_id, page_name=excluded.page_name, page_token_enc=excluded.page_token_enc, ig_user_id=excluded.ig_user_id, ig_username=excluded.ig_username, granted=excluded.granted, declined=excluded.declined,
+        connected_by=excluded.connected_by, connected_at=excluded.connected_at, last_error=NULL, updated_at=excluded.updated_at`,
+      st.ws, me?.id || null, me?.name || null, encryptToken(longTok), exp, encryptToken(JSON.stringify(withIg.map((p) => ({ id: p.id, name: p.name, token: p.access_token, ig_id: p.instagram_business_account.id, ig_username: p.instagram_business_account.username || null })))),
+      pick?.id || null, pick?.name || null, pick ? encryptToken(pick.access_token) : null, pick?.instagram_business_account.id || null, pick?.instagram_business_account.username || null,
+      granted.join(','), declined.join(','), st.user_id, ts, ts);
+    audit({ id: st.user_id }, st.ws, 'meta bağla', 'entegrasyon', null, { user: me?.name, page: pick?.name, ig: pick?.instagram_business_account.username, granted, declined });
+    if (!pick) return back('meta=nopage');
+    return back('meta=connected');
+  }, { pub: true });
+  R('PUT', '/api/integrations/meta/page', ({ u, ws, body }) => {
+    need(u, 'integration.w'); const c = conn(ws); if (!c) throw new HttpErr(400, 'Meta bağlı değil');
+    let pages = []; try { pages = JSON.parse(decryptToken(c.pages_enc)); } catch { /* boş */ }
+    const p = pages.find((x) => x.id === String(body?.page_id)); if (!p) throw new HttpErr(404, 'Sayfa bulunamadı; yeniden bağlanmayı deneyin');
+    run('UPDATE meta_connections SET page_id=?, page_name=?, page_token_enc=?, ig_user_id=?, ig_username=?, updated_at=? WHERE ws=?', p.id, p.name, encryptToken(p.token), p.ig_id, p.ig_username, now(), ws);
+    audit(u, ws, 'meta sayfa seç', 'entegrasyon', null, { page: p.name, ig: p.ig_username });
+    return { ok: true };
+  });
+  R('POST', '/api/integrations/meta/disconnect', ({ u, ws }) => {
+    need(u, 'integration.w'); const c = conn(ws);
+    run('DELETE FROM meta_connections WHERE ws=?', ws);
+    if (c) audit(u, ws, 'meta bağlantısını kes', 'entegrasyon', null, { page: c.page_name });
+    return { ok: true };
+  });
+  ctx.metaCreatorStatus = (ws) => {
+    const c = cfg(); const cn = conn(ws); let pages = [];
+    if (cn?.pages_enc) { try { pages = JSON.parse(decryptToken(cn.pages_enc)).map((p) => ({ id: p.id, name: p.name, ig_username: p.ig_username })); } catch { /* boş */ } }
+    const granted = cn?.granted ? cn.granted.split(',').filter(Boolean) : [];
+    return {
+      configured: !!(c.appId && c.appSecret), connected: !!cn, ready: !!(cn?.page_token_enc && cn?.ig_user_id),
+      user_name: cn?.user_name || null, page_id: cn?.page_id || null, page_name: cn?.page_name || null, ig_username: cn?.ig_username || null, pages,
+      granted, missing: cn ? META_CM_SCOPES.filter((s) => !granted.includes(s)) : [], connected_at: cn?.connected_at || null,
+      token_expires: cn?.user_token_expires ? new Date(cn.user_token_expires).toISOString() : null,
+      last_error: cn?.last_error || null, last_ok_at: cn?.last_ok_at || null, redirect_uri: c.redirectUri, scopes: META_CM_SCOPES, login_config: !!c.configId,
+      status: cn ? (cn.ig_user_id ? `bağlı (@${cn.ig_username || cn.ig_user_id} · ${cn.page_name || 'sayfa'})` : 'bağlı — Instagram sayfası seçilmedi') : c.appId ? 'yapılandırıldı — bağlanmaya hazır' : 'bağlı değil (ortam değişkeni eksik)',
+      need: 'META_APP_ID, META_APP_SECRET (developers.facebook.com › uygulama › Ayarlar › Temel), isteğe bağlı META_LOGIN_CONFIG_ID (Facebook Login for Business yapılandırması). Geçerli OAuth yönlendirme adresi: ' + c.redirectUri,
+    };
+  };
+  R('GET', '/api/integrations/meta', ({ ws }) => ctx.metaCreatorStatus(ws));
+
+  // ---- Profil güncelleme ----
+  const LIMIT = new Map();
+  const limited = (key, max = 120) => { const t = Date.now(), w = 10 * 60 * 1000; const a = (LIMIT.get(key) || []).filter((x) => t - x < w); if (a.length >= max) return true; a.push(t); LIMIT.set(key, a); return false; };
+  R('POST', '/api/influencers/:id/meta-refresh', async ({ u, ws, p }) => {
+    need(u, 'inf.w'); const inf = owned('influencers', p.id, ws); ready(ws);
+    if (limited('r:' + u.id)) throw new HttpErr(429, 'Çok fazla güncelleme isteği; birkaç dakika sonra tekrar deneyin');
+    const out = await refreshInfluencer(ws, inf);
+    audit(u, ws, 'meta güncelle', 'influencer', inf.id, { followers: out.accounts.map((a) => a.followers), demographics: out.demographics });
+    return out;
+  });
+  // Toplu: istemci döngüyle çağırır (8'erli), 7 gün içinde Meta'dan güncellenenler atlanır (force hariç)
+  R('POST', '/api/meta/refresh-batch', async ({ u, ws, body }) => {
+    need(u, 'inf.w'); ready(ws);
+    const after = Math.max(0, +body?.after_id || 0), force = !!body?.force, size = 8;
+    const cutoff = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+    const cond = `i.ws=? AND a.platform='instagram' AND COALESCE(a.handle,'')<>''${force ? '' : " AND NOT (COALESCE(a.metric_source,'') LIKE 'Meta (%' AND COALESCE(a.metric_updated,'')>=?)"}`;
+    const args = force ? [ws] : [ws, cutoff];
+    const infs = all(`SELECT DISTINCT i.id, i.name FROM influencers i JOIN accounts a ON a.influencer_id=i.id WHERE ${cond} AND i.id>? ORDER BY i.id LIMIT ?`, ...args, after, size);
+    const remaining = one(`SELECT COUNT(DISTINCT i.id) n FROM influencers i JOIN accounts a ON a.influencer_id=i.id WHERE ${cond} AND i.id>?`, ...args, infs.at(-1)?.id ?? after).n;
+    const res = { ok: 0, failed: [], next_after: infs.at(-1)?.id ?? after, remaining, done: !infs.length || remaining === 0 };
+    for (const i of infs) {
+      try { await refreshInfluencer(ws, i); res.ok++; }
+      catch (e) { if ([401, 403, 429].includes(e.status)) { res.done = true; res.stopped = e.message; break; } res.failed.push({ id: i.id, name: i.name, error: e.message }); }
+    }
+    if (res.ok || res.failed.length) audit(u, ws, 'meta toplu güncelle', 'influencer', null, { ok: res.ok, failed: res.failed.length });
+    return res;
+  });
+
+  // ---- Üretici arama (pazar yeri) ve havuza ekleme ----
+  const poolMap = (ws) => new Map(all("SELECT lower(replace(a.handle,'@','')) h, a.influencer_id id FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=? AND a.platform='instagram'", ws).map((r) => [r.h, r.id]));
+  R('GET', '/api/meta/creators', async ({ u, ws, query }) => {
+    need(u, 'inf.w'); ready(ws);
+    if (limited('s:' + u.id, 60)) throw new HttpErr(429, 'Çok fazla arama; birkaç dakika sonra tekrar deneyin');
+    const params = {};
+    const user = String(query.username || '').replace(/^@/, '').trim();
+    if (user) { if (!/^[\w.]{1,30}$/.test(user)) throw new HttpErr(400, 'Geçersiz kullanıcı adı'); params.username = user; }
+    else {
+      for (const [k, [mk, type, max]] of Object.entries(SEARCH_PARAMS)) {
+        const v = String(query[k] ?? '').trim(); if (!v) continue;
+        if (ENUMS[k] && !ENUMS[k].includes(v)) throw new HttpErr(400, 'Geçersiz filtre: ' + k);
+        if (k === 'aud_gender' && !ENUMS.gender.includes(v)) throw new HttpErr(400, 'Geçersiz filtre: ' + k);
+        if (k === 'aud_age' && !ENUMS.age.includes(v)) throw new HttpErr(400, 'Geçersiz filtre: ' + k);
+        if (type === 'int') { const n = parseInt(v.replace(/\D/g, ''), 10); if (Number.isFinite(n)) params[mk] = n; }
+        else if (type === 'bool') { if (v === '1' || v === 'true') params[mk] = 'true'; }
+        else if (type === 'list') { const arr = v.split(/[,\s]+/).map((x) => x.replace(/^@/, '').trim()).filter(Boolean).slice(0, max || 10); if (arr.length) params[mk] = JSON.stringify(/countr/.test(mk) ? arr.map((x) => x.toUpperCase()) : arr); }
+        else params[mk] = v.slice(0, 100);
+      }
+      if (params.similar_to_creators && params.query) delete params.query; // Meta ikisini birlikte kabul etmiyor
+      if (params.creator_min_followers && params.creator_max_followers && params.creator_min_followers > params.creator_max_followers) throw new HttpErr(400, 'En az takipçi en çoktan büyük olamaz');
+    }
+    if (query.after) params.after = String(query.after).slice(0, 400);
+    params.limit = 25;
+    let j;
+    try { j = await cm(ws, { ...params, fields: `${SEARCH_FIELDS},${FOLLOWERS_INS}` }); }
+    catch (e) { if (e.status === 400 && /insight/i.test(e.message)) j = await cm(ws, { ...params, fields: SEARCH_FIELDS }); else throw e; }
+    const pool = poolMap(ws);
+    const rows = (Array.isArray(j.data) ? j.data : first(j) ? [first(j)] : []).map((c) => ({
+      id: c.id, username: c.username || null, page_name: c.page_name || null, category: c.category || null, country: c.country || null, biography: c.biography ? String(c.biography).slice(0, 300) : null,
+      picture: c.profile_picture_url || null, verified: !!c.is_account_verified, onboarded: c.onboarded_status ?? null,
+      badges: Array.isArray(c.badges) ? c.badges : c.badges?.data || [], followers: metric(c.insights?.data || [], 'total_followers'),
+      in_pool: c.username ? pool.get(String(c.username).toLowerCase()) || null : null,
+    }));
+    return { rows, after: j.paging?.cursors?.after && j.paging?.next ? j.paging.cursors.after : null };
+  });
+  R('POST', '/api/meta/creators/add', async ({ u, ws, body }) => {
+    need(u, 'inf.w'); ready(ws);
+    const h = String(body?.username || '').replace(/^@/, '').trim().toLowerCase();
+    if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz kullanıcı adı');
+    const ex = poolMap(ws).get(h); if (ex) return { id: ex, existed: true };
+    const ts = now();
+    const id = run('INSERT INTO influencers(ws,name,categories,created_at) VALUES(?,?,?,?)', ws, String(body?.name || h).slice(0, 120), body?.category ? String(body.category).slice(0, 120) : null, ts).lastInsertRowid;
+    run('INSERT INTO accounts(influencer_id,platform,handle,url) VALUES(?,?,?,?)', id, 'instagram', h, 'https://instagram.com/' + h);
+    audit(u, ws, 'meta pazar yerinden ekle', 'influencer', Number(id), { handle: h });
+    let warning = null;
+    try { const r = await refreshInfluencer(ws, { id: Number(id), name: h }); if (r.warnings.length) warning = r.warnings[0]; } catch (e) { warning = 'Havuza eklendi ama metrikler alınamadı: ' + e.message; }
+    return { id: Number(id), existed: false, warning };
+  });
+  ctx.metaCreatorsReady = (ws) => { const c = conn(ws); return !!(c?.page_token_enc && c?.ig_user_id); };
+  return ctx;
+}
