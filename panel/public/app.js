@@ -285,9 +285,9 @@ async function shootsPage(_id, _sub, qs = {}) {
   else if (view === 'hafta') { const a = parseD(anchor); const dow = (a.getDay() + 6) % 7; from = addD(anchor, -dow); to = addD(from, 6); label = `${parseD(from).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} – ${parseD(to).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })}`; }
   else { from = anchor; to = addD(anchor, 59); label = `${parseD(from).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} – ${parseD(to).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' })}`; }
   const qp = new URLSearchParams(Object.entries({ from, to, ...f }).filter(([, v]) => v)).toString();
-  const [d, brandsL, camps, infs, team] = await Promise.all([api('/shoots?' + qp), api('/brands'), api('/campaigns'), api('/influencers'), api('/team')]);
-  SH_CTX = { rows: d.rows, brandsL, camps, infs, team, from, to, f };
   const W = can('campaign.w') || can('deliv.w');
+  const [d, brandsL, camps, infs, team, ctpl, cdes] = await Promise.all([api('/shoots?' + qp), api('/brands'), api('/campaigns'), api('/influencers'), api('/team'), W ? api('/shoots/canva/template').catch(() => null) : null, W ? api('/shoots/canva/designs').catch(() => []) : []]);
+  SH_CTX = { rows: d.rows, brandsL, camps, infs, team, from, to, f };
   const opt = (list, sel, lab = (x) => x.name) => list.map((x) => `<option value="${x.id}" ${String(sel) === String(x.id) ? 'selected' : ''}>${esc(lab(x))}</option>`).join('');
   const handle = (s) => hlink(s);
   const place = (s) => s.location || s.address ? (s.maps_url ? `<a href="${esc(safeUrl(s.maps_url))}" target="_blank" rel="noopener">${esc(s.location || s.address)}</a>` : esc(s.location || s.address)) : '';
@@ -325,8 +325,52 @@ async function shootsPage(_id, _sub, qs = {}) {
   <div class="card plancard"><h3>Çekim planı (Infy şablonu)</h3>
     <p class="muted">${planReady ? `Bu görünümdeki çekimlerden Canva'daki “Çekim Planı” düzeninde sunum hazırlanır: kapak (marka logosu), Çekim Tarihleri, takipçi · kullanıcı adı · tarih · saat tablosu, Teşekkürler. Fiyat ve iç not girmez.` : 'Çekim planı hazırlamak için yukarıdan bir marka ya da kampanya seçin.'}</p>
     ${planReady ? `<div class="row"><a class="btn" href="/api/shoots/plan?${planQs}" target="_blank" rel="noopener">Önizle</a><a class="btn p" href="/api/shoots/plan/pdf?${planQs}">PDF indir</a>${W ? `<button class="btn" onclick="A.shootCanva(this)">Canva'da düzenle</button>` : ''}<button class="btn" onclick="A.shootCopy()">Tabloyu kopyala</button></div>
-    <p class="muted" style="margin:4px 0 0">“Canva'da düzenle”, sunumu Canva hesabınıza düzenlenebilir tasarım olarak aktarır; düzenleyip Canva'dan paylaşabilirsiniz (Canva bağlantısı gerekir). “Tabloyu kopyala” satırları Canva'daki mevcut tablonuza yapıştırmak içindir.</p>` : ''}</div>`);
+    <p class="muted" style="margin:4px 0 0">“Canva'da düzenle”, sunumu Canva hesabınıza düzenlenebilir tasarım olarak aktarır; düzenleyip Canva'dan paylaşabilirsiniz (Canva bağlantısı gerekir). “Tabloyu kopyala” satırları Canva'daki mevcut tablonuza yapıştırmak içindir.</p>` : ''}</div>
+  ${W ? shootCanvaTplCard(ctpl, cdes, planReady) : ''}`);
 }
+// Çekim planı · Canva marka şablonuyla (Autofill): şablon seç, alanları eşle, seçili marka/kampanyanın çekimleriyle doldur
+function shootCanvaTplCard(ct, designs, planReady) {
+  const t = ct?.template;
+  const st = (x) => `<span class="pill ${x.status === 'success' ? 'g' : x.status === 'failed' ? 'r' : 'w'}">${x.status === 'success' ? 'Hazır' : x.status === 'failed' ? 'Başarısız' : 'Hazırlanıyor'}</span>`;
+  return `<div class="card plancard"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Çekim planı · Canva şablonuyla</h3>
+    ${!ct?.connected ? '<a class="btn" href="#/integrations">Canva’yı bağla</a>' : `${t ? `<button class="btn p" ${planReady ? '' : 'disabled'} onclick="A.shootTplFill(this)">Canva şablonuyla oluştur</button>` : ''}<button class="btn" onclick="A.shootTplPick()">${t ? 'Şablonu değiştir' : 'Canva şablonu seç'}</button>`}</div>
+    <p class="muted" style="margin:6px 0">${!ct?.connected ? 'Canva bağlandığında kendi Canva çekim planı şablonunu seçip panelden doldurabilirsin.'
+      : t ? `Şablon: <b>${esc(t.title || t.id)}</b> · ${t.mapped} alan eşli · ${t.slots ? `sayfa başına ${t.slots} çekim (fazlası ayrı tasarım olur)` : 'yalnızca genel alanlar'}. ${planReady ? 'Yukarıda seçili marka/kampanya ve bu görünümdeki tarihlerin çekimleri doldurulur.' : 'Oluşturmak için yukarıdan marka ya da kampanya seç.'} Fiyat ve iç not gönderilmez.`
+      : 'Canva’daki çekim planını <b>marka şablonu</b> olarak kaydet; metin ve görselleri veri alanı olarak adlandır: <code>marka</code>, <code>logo</code>, <code>donem</code>, <code>cekim1_kullanici</code>, <code>cekim1_takipci</code>, <code>cekim1_tarih</code>, <code>cekim1_saat</code>, <code>cekim1_mekan</code>, <code>cekim1_foto</code>, <code>cekim2_…</code>. Adlar böyleyse eşleme kendiliğinden olur.'}</p>
+    <div id="shtpl"></div>
+    ${designs?.length ? `<table><tr><th>Tasarım</th><th>Durum</th><th>Oluşturan</th><th></th></tr>${designs.map((x) => `<tr><td>${esc(x.title || 'Çekim planı')}${x.parts > 1 ? ` <span class="pill">${x.part}/${x.parts}</span>` : ''}</td><td>${st(x)}${x.error ? `<div class="muted">${esc(x.error)}</div>` : ''}</td><td class="muted">${esc(x.created_by_name || '')} · ${new Date(x.created_at).toLocaleString('tr-TR')}</td><td>${x.edit_url ? `<a class="btn s p" href="${esc(safeUrl(x.edit_url))}" target="_blank" rel="noopener">Canva’da aç</a>` : x.status === 'in_progress' ? '<button class="btn s" onclick="route()">Yenile</button>' : ''}</td></tr>`).join('')}</table>` : ''}</div>`;
+}
+A.shootTplPick = async (q = '') => {
+  const el = $('#shtpl'); el.innerHTML = '<p class="muted">Canva marka şablonları yükleniyor…</p>';
+  try {
+    const r = await api('/canva/brand-templates' + (q ? '?query=' + encodeURIComponent(q) : ''));
+    el.innerHTML = `<form class="row" onsubmit="event.preventDefault();A.shootTplPick(this.q.value)"><input name="q" placeholder="Şablon ara (ör. çekim planı)" value="${esc(q)}" class="grow"><button class="btn s">Ara</button><button type="button" class="btn s" onclick="$('#shtpl').innerHTML=''">Kapat</button></form>
+      ${r.items.length ? `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">${r.items.map((t) => `<button type="button" class="card" style="text-align:left;cursor:pointer;padding:8px" onclick='A.shootTplMap(${jsAttr(t.id)},${jsAttr(t.title || '')})'>${t.thumbnail ? `<img src="${esc(safeUrl(t.thumbnail))}" alt="" style="width:100%;border-radius:8px;aspect-ratio:16/9;object-fit:cover">` : ''}<div style="font-weight:600;margin-top:4px">${esc(t.title || 'Adsız şablon')}</div></button>`).join('')}</div>`
+        : '<div class="warn">Doldurulabilir alanı olan marka şablonu bulunamadı. Canva’da çekim planı tasarımını “Marka şablonu” olarak yayınlayıp metin/görselleri veri alanı olarak işaretle.</div>'}`;
+  } catch { el.innerHTML = ''; }
+};
+A.shootTplMap = async (id, title) => {
+  const el = $('#shtpl'); const d = await api(`/shoots/canva/templates/${encodeURIComponent(id)}/dataset`);
+  const opts = (type, cur) => {
+    const gen = d.general_keys.filter((k) => (k === 'logo') === (type === 'image')).map((k) => [k, d.labels[k]]);
+    const sl = []; for (let n = 1; n <= 12; n++) for (const k of d.slot_keys) if ((k === 'foto') === (type === 'image')) sl.push([`cekim${n}.${k}`, `${n}. çekim · ${d.labels[k]}`]);
+    return `<option value="">— Doldurma —</option>${[...gen, ...sl].map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}`;
+  };
+  el.innerHTML = `<div class="row"><b class="grow">${esc(title || id)} · alan eşleme</b><button type="button" class="btn s" onclick="$('#shtpl').innerHTML=''">Vazgeç</button></div>
+    <form id="shmapf"><table><tr><th>Canva alanı</th><th>Tür</th><th>Panel verisi</th></tr>${Object.entries(d.dataset).map(([f, def]) => `<tr><td><code>${esc(f)}</code></td><td>${def.type === 'image' ? 'Görsel' : def.type === 'text' ? 'Metin' : esc(def.type)}</td><td>${['text', 'image'].includes(def.type) ? `<select name="${esc(f)}">${opts(def.type, d.mapping[f])}</select>` : '<span class="muted">Desteklenmiyor</span>'}</td></tr>`).join('')}</table>
+    <div class="row"><button class="btn p">Eşlemeyi kaydet</button></div></form>`;
+  $('#shmapf').onsubmit = async (e) => { e.preventDefault(); const r = await api('/shoots/canva/template', { method: 'PUT', body: { brand_template_id: id, template_title: title, mapping: formData(e.target) } }); toast(`Çekim planı şablonu kaydedildi${r.slots ? ` · sayfa başına ${r.slots} çekim` : ''}`); route(); };
+};
+A.shootTplFill = async (btn) => {
+  const f = SH_CTX.f; btn.disabled = true; btn.textContent = 'Canva’da hazırlanıyor…';
+  try {
+    const r = await api('/shoots/plan/canva-template', { body: { from: SH_CTX.from, to: SH_CTX.to, brand_id: f.brand_id, campaign_id: f.campaign_id } });
+    const okd = r.designs.filter((x) => x.status === 'success');
+    toast(`${r.rows} çekimle ${r.designs.length} tasarım ${okd.length === r.designs.length ? 'hazır' : 'oluşturuldu'}`);
+    if (okd[0]?.edit_url) window.open(okd[0].edit_url, '_blank', 'noopener');
+    route();
+  } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Canva şablonuyla oluştur'; } }
+};
 A.shootNav = (dir) => {
   const view = sessionStorage.sview || (innerWidth <= 900 ? 'liste' : 'hafta'); const a = parseD(sessionStorage.sanchor || isoD(new Date()));
   if (view === 'ay') a.setMonth(a.getMonth() + dir); else a.setDate(a.getDate() + (view === 'hafta' ? 7 : 60) * dir);

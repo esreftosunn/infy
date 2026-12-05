@@ -59,7 +59,8 @@ const canvaMock = http.createServer((req, res) => {
     const tok = (req.headers.authorization || '').replace(/^Bearer /, '');
     if (!CV.access.has(tok)) return j(401, { code: 'invalid_access_token', message: 'Access token is invalid' });
     if (pth === '/rest/v1/users/me/profile') return j(200, { profile: { display_name: 'Infy Ajans' } });
-    if (pth === '/rest/v1/brand-templates') return j(200, { items: [{ id: 'BT1', title: 'Infy Teklif Sunumu', thumbnail: { url: 'https://example.com/t.png', width: 160, height: 90 } }] });
+    if (pth === '/rest/v1/brand-templates') return j(200, { items: [{ id: 'BT1', title: 'Infy Teklif Sunumu', thumbnail: { url: 'https://example.com/t.png', width: 160, height: 90 } }, { id: 'BT2', title: 'Infy Çekim Planı' }] });
+    if (pth === '/rest/v1/brand-templates/BT2/dataset') return j(200, { dataset: { Marka: { type: 'text' }, logo: { type: 'image' }, donem: { type: 'text' }, cekim1_kullanici: { type: 'text' }, cekim1_takipci: { type: 'text' }, cekim1_tarih: { type: 'text' }, cekim1_saat: { type: 'text' }, cekim1_mekan: { type: 'text' }, cekim1_foto: { type: 'image' }, 'Cekim 2 Kullanıcı adı': { type: 'text' }, tarih2: { type: 'text' }, tarih3: { type: 'text' }, fiyat1: { type: 'text' } } });
     if (pth === '/rest/v1/brand-templates/BT1/dataset') return j(200, { dataset: { marka: { type: 'text' }, Kampanya: { type: 'text' }, toplam: { type: 'text' }, inf1_ad: { type: 'text' }, inf1_takipçi: { type: 'text' }, inf1_fiyat: { type: 'text' }, inf1_foto: { type: 'image' }, inf2_ad: { type: 'text' }, inf2_foto: { type: 'image' }, logo: { type: 'image' }, grafik: { type: 'chart' } } });
     if (pth === '/rest/v1/asset-uploads' && req.method === 'POST') {
       const meta = JSON.parse(req.headers['asset-upload-metadata'] || '{}');
@@ -874,6 +875,31 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   // Kısa listeden de oluşturulabiliyor
   const slId = (await call('own', '/shortlists')).d[0].id;
   assert.ok((await call('own', `/shortlists/${slId}/canva/autofill`, {})).d.designs.length >= 1);
+  { // Çekim planı: kendi Canva marka şablonuyla (Autofill) — otomatik eşleme, gruplama, fiyat/iç not gitmez
+    const br = (await call('own', '/brands')).d[0]; const inf = (await call('own', '/influencers')).d[0];
+    assert.equal((await call('own', '/shoots/canva/template')).d.template, null);
+    assert.equal((await call('own', '/shoots/plan/canva-template', { brand_id: br.id })).s, 400, 'şablon seçilmeden olmaz');
+    const sd = (await call('own', '/shoots/canva/templates/BT2/dataset')).d;
+    assert.equal(sd.mapping.Marka, 'marka'); assert.equal(sd.mapping.donem, 'donem'); assert.equal(sd.mapping.logo, 'logo');
+    assert.equal(sd.mapping.cekim1_tarih, 'cekim1.tarih'); assert.equal(sd.mapping.cekim1_foto, 'cekim1.foto'); assert.equal(sd.mapping['Cekim 2 Kullanıcı adı'], 'cekim2.kullanici');
+    assert.equal(sd.mapping.tarih3, 'cekim3.tarih'); assert.equal(sd.mapping.fiyat1, null, 'fiyat alanı eşlenmez');
+    assert.equal((await call('fin', '/shoots/canva/template', { brand_template_id: 'BT2', mapping: sd.mapping }, 'PUT')).s, 403);
+    assert.equal((await call('own', '/shoots/canva/template', { brand_template_id: 'BT2', mapping: { x: 'unit_cost' } }, 'PUT')).s, 400);
+    assert.equal((await call('own', '/shoots/canva/template', { brand_template_id: 'BT2', template_title: 'Infy Çekim Planı', mapping: sd.mapping }, 'PUT')).d.slots, 3);
+    const tp = (await call('own', '/shoots/canva/template')).d; assert.equal(tp.connected, true); assert.equal(tp.template.slots, 3);
+    const ids = []; for (const [i, dd] of ['2027-01-10', '2027-01-11', '2027-01-12', '2027-01-13'].entries()) ids.push((await call('own', '/shoots', { date: dd, start_time: `1${i}:00`, end_time: `1${i}:30`, influencer_id: inf.id, brand_id: br.id, location: 'Moda', notes: 'GİZLİ NOT' })).d.id);
+    const n0 = CV.autofills.length;
+    const r = await call('own', '/shoots/plan/canva-template', { brand_id: br.id, from: '2027-01-01', to: '2027-01-31' });
+    assert.equal(r.s, 200, JSON.stringify(r.d)); assert.equal(r.d.rows, 4); assert.equal(r.d.designs.length, 2, '3 çekimlik şablonda 4 çekim → 2 tasarım');
+    const sent = CV.autofills.slice(n0);
+    assert.equal(sent[0].brand_template_id, 'BT2'); assert.ok(sent[0].title.includes('Çekim Planı (1/2)'));
+    assert.equal(sent[0].data.Marka.text, br.name); assert.equal(sent[0].data.cekim1_saat.text, '10:00–10:30'); assert.equal(sent[0].data.cekim1_mekan.text, 'Moda');
+    assert.ok(sent[0].data.cekim1_tarih.text.includes('Ocak')); assert.ok(sent[0].data.donem.text.includes('10 Ocak') && sent[0].data.donem.text.includes('13 Ocak'));
+    assert.equal(sent[1].data.tarih3.text, ' ', 'ikinci tasarımda boş satır temizlenir'); assert.ok(!('fiyat1' in sent[0].data));
+    assert.ok(!/GİZLİ NOT|unit_cost|buy_price/.test(JSON.stringify(sent)), 'iç not / alış Canva’ya gitmez');
+    const des = (await call('own', '/shoots/canva/designs')).d; assert.equal(des.length, 2); assert.ok(des[0].edit_url && !('job_id' in des[0]));
+    for (const id of ids) assert.equal((await call('own', '/shoots/' + id, null, 'DELETE')).s, 200);
+  }
   // Teklifler ekranından tek adımda teklif + Canva sunumu
   const brands = (await call('own', '/brands')).d; const br = brands[0];
   assert.equal((await call('pm', '/quotes/compose', { brand_id: br.id, influencer_ids: [], lines: [] })).s, 400);

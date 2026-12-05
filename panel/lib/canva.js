@@ -373,6 +373,8 @@ export function registerCanva(ctx) {
       } catch { /* sonraki listelemede tekrar denenir */ }
     }
   }
+  // Başka modüller (çekim planı) için: aynı token/hata yönetimiyle Canva çağrıları
+  ctx.canvaApi = api; ctx.canvaPoll = poll; ctx.canvaImageAsset = imageAsset; ctx.canvaRefreshPending = refreshPending;
   async function listDesigns(ws, col, id) {
     let rows = all(`SELECT d.*, us.name created_by_name FROM canva_designs d LEFT JOIN users us ON us.id=d.created_by WHERE d.ws=? AND d.${col}=? ORDER BY d.id DESC`, ws, id);
     if (rows.some((r) => r.status === 'in_progress') && conn(ws)) { await refreshPending(ws, rows); rows = all(`SELECT d.*, us.name created_by_name FROM canva_designs d LEFT JOIN users us ON us.id=d.created_by WHERE d.ws=? AND d.${col}=? ORDER BY d.id DESC`, ws, id); }

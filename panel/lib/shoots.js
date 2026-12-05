@@ -15,11 +15,50 @@ const isTime = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ''));
 const trDay = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString('tr-TR', { day: '2-digit', month: 'long', weekday: 'long', timeZone: 'UTC' }).replace(/^(\d+ \S+) (\S+)$/, '$1 $2');
 const fmtN = (n) => n == null ? '—' : Number(n).toLocaleString('tr-TR');
 
+// Canva marka şablonuyla çekim planı: şablondaki veri alanları panel değerlerine eşlenir (ör. marka, logo, donem,
+// cekim1_kullanici, cekim1_takipci, cekim1_tarih, cekim1_saat, cekim1_mekan, cekim1_foto). Şablonda kaç çekim satırı
+// varsa çekimler o sayıda gruplanıp her grup için ayrı tasarım üretilir. Fiyat, alış ve iç not hiçbir alana girmez.
+const SHOOT_GENERAL = {
+  marka: ['marka', 'markaadi', 'brand'], logo: ['logo', 'markalogo', 'markalogosu', 'brandlogo'],
+  donem: ['donem', 'tarihler', 'tarih', 'tariharaligi', 'period', 'cekimtarihleri'], baslik: ['baslik', 'title', 'planadi', 'kampanya'],
+  cekim_sayisi: ['cekimsayisi', 'kisisayisi', 'influencersayisi'], eposta: ['eposta', 'email', 'mail', 'iletisim'], web: ['web', 'website', 'site'], ajans_adres: ['ajansadresi', 'ajansadres'],
+};
+const SHOOT_SLOT = {
+  kullanici: ['kullaniciadi', 'kullanici', 'hesap', 'handle', 'username', 'instagram'], ad: ['ad', 'isim', 'name', 'adsoyad'],
+  takipci: ['takipci', 'takipcisayisi', 'followers'], tarih: ['tarih', 'date', 'gun', 'cekimtarihi'], saat: ['saat', 'time', 'cekimsaati'],
+  mekan: ['mekan', 'yer', 'konum', 'lokasyon', 'location', 'sube'], adres: ['adres', 'address'], platform: ['platform'],
+  foto: ['foto', 'fotograf', 'gorsel', 'resim', 'photo', 'image', 'profil', 'pp'],
+};
+export const SHOOT_KEY_LABELS = {
+  marka: 'Marka adı', logo: 'Marka logosu', donem: 'Tarih aralığı', baslik: 'Başlık (Marka Çekim Planı)', cekim_sayisi: 'Çekim sayısı', eposta: 'Ajans e-postası', web: 'Ajans web adresi', ajans_adres: 'Ajans adresi',
+  kullanici: '@kullanıcı adı', ad: 'Influencer adı', takipci: 'Takipçi', tarih: 'Tarih (gün adıyla)', saat: 'Saat', mekan: 'Mekan', adres: 'Adres', platform: 'Platform', foto: 'Influencer fotoğrafı',
+};
+const nrm = (x) => String(x || '').toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c').replace(/[^a-z0-9]/g, '');
+const SLOT_PREFIX = /^(cekim|satir|row|influencer|inf|kisi|c)/;
+export function suggestShootKey(field) {
+  const n = nrm(field);
+  const m = /^(?:cekim|satir|row|influencer|inf|kisi|c)?(\d{1,2})(.+)$/.exec(n) || /^(.+?)(\d{1,2})$/.exec(n);
+  if (m) {
+    const [num, rest] = /^\d/.test(m[1]) ? [m[1], m[2]] : [m[2], m[1].replace(SLOT_PREFIX, '')];
+    for (const [k, al] of Object.entries(SHOOT_SLOT)) if (al.includes(rest)) return `cekim${+num}.${k}`;
+  }
+  for (const [k, al] of Object.entries(SHOOT_GENERAL)) if (al.includes(n)) return k;
+  return null;
+}
+const shootImgKey = (k) => k === 'logo' || String(k).endsWith('.foto');
+export function shootAutoMapping(dataset) {
+  return Object.fromEntries(Object.entries(dataset || {}).map(([f, def]) => {
+    const k = suggestShootKey(f);
+    return [f, k && (def.type === 'image') === shootImgKey(k) ? k : null];
+  }));
+}
+const shootSlots = (mapping) => Math.max(0, ...Object.values(mapping || {}).filter(Boolean).map((k) => +(/^cekim(\d+)\./.exec(k)?.[1] || 0)));
+
 export function registerShoots(ctx) {
   const { R, all, one, run, now, can, owned, audit, HttpErr, renderHtmlToPdf, CANVA } = ctx;
   const needW = (u) => { if (!(can(u, 'campaign.w') || can(u, 'deliv.w'))) throw new HttpErr(403, 'Bu işlem için yetkiniz yok'); };
 
-  const SELECT = `SELECT s.*, i.name influencer, b.name brand, b.logo_url brand_logo, c.name campaign, us.name assignee,
+  const SELECT = `SELECT s.*, i.name influencer, i.photo_url influencer_photo, b.name brand, b.logo_url brand_logo, c.name campaign, us.name assignee,
       (SELECT a.handle FROM accounts a WHERE a.influencer_id=s.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC LIMIT 1) handle,
       (SELECT a.platform FROM accounts a WHERE a.influencer_id=s.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC LIMIT 1) platform,
       (SELECT a.followers FROM accounts a WHERE a.influencer_id=s.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC LIMIT 1) followers
@@ -154,9 +193,88 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td><td>$
     const { html, title, rows } = planHtml(ws, body);
     const pdf = await renderHtmlToPdf(html);
     const des = await CANVA.canvaImport(ws, pdf, title);
-    run(`INSERT INTO canva_designs(ws,campaign_id,status,design_id,title,edit_url,view_url,part,parts,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-      ws, body.campaign_id ? +body.campaign_id : null, 'success', des.id, des.title || title, des.edit_url, des.view_url, 1, 1, u.id, now(), now());
+    run(`INSERT INTO canva_designs(ws,campaign_id,status,design_id,title,edit_url,view_url,part,parts,source,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ws, body.campaign_id ? +body.campaign_id : null, 'success', des.id, des.title || title, des.edit_url, des.view_url, 1, 1, 'cekim', u.id, now(), now());
     audit(u, ws, 'çekim planını canva’ya aktar', 'çekim', null, { rows, design: des.id });
     return { ok: true, ...des };
+  });
+
+  // ---- Canva marka şablonuyla çekim planı (Autofill) ----
+  const tplRow = (ws) => one("SELECT * FROM canva_autofill_templates WHERE ws=? AND purpose='cekim'", ws);
+  R('GET', '/api/shoots/canva/template', ({ ws }) => {
+    const t = tplRow(ws); const map = t ? JSON.parse(t.mapping || '{}') : null;
+    return { connected: !!CANVA?.canvaConnected?.(ws), template: t ? { id: t.brand_template_id, title: t.template_title, mapped: Object.values(map).filter(Boolean).length, slots: shootSlots(map) } : null };
+  });
+  R('GET', '/api/shoots/canva/templates/:id/dataset', async ({ ws, p }) => {
+    const d = await CANVA.canvaApi(ws, `/v1/brand-templates/${encodeURIComponent(p.id)}/dataset`);
+    const dataset = d.dataset || {};
+    if (!Object.keys(dataset).length) throw new HttpErr(400, 'Bu şablonda doldurulabilir veri alanı yok. Canva’da şablondaki metin ve görselleri veri alanı olarak işaretleyin (ör. marka, logo, cekim1_kullanici, cekim1_tarih, cekim1_saat).');
+    const t = tplRow(ws);
+    const mapping = t?.brand_template_id === p.id ? JSON.parse(t.mapping || '{}') : shootAutoMapping(dataset);
+    return { dataset, mapping, suggested: shootAutoMapping(dataset), labels: SHOOT_KEY_LABELS, general_keys: Object.keys(SHOOT_GENERAL), slot_keys: Object.keys(SHOOT_SLOT) };
+  });
+  R('PUT', '/api/shoots/canva/template', ({ u, ws, body }) => {
+    needW(u);
+    if (!body?.brand_template_id) throw new HttpErr(400, 'Şablon seçin');
+    const valid = (k) => !k || Object.keys(SHOOT_GENERAL).includes(k) || (/^cekim([1-9]|1\d|2\d|30)\.(\w+)$/.test(k) && Object.keys(SHOOT_SLOT).includes(k.split('.')[1]));
+    const mapping = body.mapping || {};
+    for (const [f, k] of Object.entries(mapping)) if (!valid(k)) throw new HttpErr(400, `Geçersiz eşleme: ${f} → ${k}`);
+    if (!Object.values(mapping).some(Boolean)) throw new HttpErr(400, 'En az bir alanı panel verisiyle eşleyin');
+    run(`INSERT INTO canva_autofill_templates(ws,purpose,brand_template_id,template_title,mapping,updated_at) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(ws,purpose) DO UPDATE SET brand_template_id=excluded.brand_template_id, template_title=excluded.template_title, mapping=excluded.mapping, updated_at=excluded.updated_at`,
+      ws, 'cekim', String(body.brand_template_id), String(body.template_title || '').slice(0, 200), JSON.stringify(Object.fromEntries(Object.entries(mapping).map(([f, k]) => [f, k || null]))), now());
+    audit(u, ws, 'çekim planı canva şablonu ayarla', 'ayarlar', null, { template: body.brand_template_id, slots: shootSlots(mapping) });
+    return { ok: true, slots: shootSlots(mapping) };
+  });
+  R('POST', '/api/shoots/plan/canva-template', async ({ u, ws, body }) => {
+    needW(u);
+    if (!CANVA?.canvaConnected?.(ws)) throw new HttpErr(400, 'Canva bağlı değil. Ayarlar › Entegrasyonlar’dan Canva’ya bağlanın.');
+    const t = tplRow(ws); if (!t) throw new HttpErr(400, 'Önce çekim planı için bir Canva marka şablonu seçip alanları eşleyin.');
+    const mapping = JSON.parse(t.mapping || '{}');
+    const rows = planRows(ws, body);
+    const brand = body.brand_id ? one('SELECT name, logo_url FROM brands WHERE id=? AND ws=?', +body.brand_id, ws) : one('SELECT b.name, b.logo_url FROM campaigns c JOIN brands b ON b.id=c.brand_id WHERE c.id=? AND c.ws=?', +body.campaign_id, ws);
+    const dates = rows.map((r) => r.date).sort();
+    const from = isDate(body.from) && body.from > dates[0] ? body.from : dates[0]; const to = isDate(body.to) && body.to < dates.at(-1) ? body.to : dates.at(-1);
+    const general = {
+      marka: brand?.name || '—', baslik: `${brand?.name || ''} Çekim Planı`.trim(), donem: from === to ? trDay(from) : `${trDay(from)} – ${trDay(to)}`,
+      cekim_sayisi: String(rows.length), eposta: AGENCY.email, web: AGENCY.web, ajans_adres: AGENCY.address,
+    };
+    const PLAT = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' };
+    const vals = (r) => ({
+      kullanici: r.handle ? '@' + r.handle : r.influencer || r.title || '—', ad: r.influencer || r.title || '—', takipci: fmtN(r.followers), tarih: trDay(r.date),
+      saat: r.start_time ? r.start_time + (r.end_time ? '–' + r.end_time : '') : '—', mekan: r.location || '—', adres: r.address || '—', platform: PLAT[r.platform] || r.platform || '—',
+    });
+    const slots = shootSlots(mapping);
+    const groups = slots ? Array.from({ length: Math.ceil(rows.length / slots) }, (_, g) => rows.slice(g * slots, g * slots + slots)) : [rows];
+    const out = [];
+    for (let g = 0; g < groups.length; g++) {
+      const data = {};
+      for (const [field, key] of Object.entries(mapping)) {
+        if (!key) continue;
+        if (key === 'logo') { const aid = brand?.logo_url ? await CANVA.canvaImageAsset(ws, brand.logo_url, `${brand.name || 'marka'} logo`) : null; if (aid) data[field] = { type: 'image', asset_id: aid }; continue; }
+        const m = /^cekim(\d+)\.(\w+)$/.exec(key);
+        if (!m) { data[field] = { type: 'text', text: String(general[key] ?? '—') }; continue; }
+        const r = groups[g][+m[1] - 1];
+        if (m[2] === 'foto') { const aid = r?.influencer_photo ? await CANVA.canvaImageAsset(ws, r.influencer_photo, r.influencer || 'influencer') : null; if (aid) data[field] = { type: 'image', asset_id: aid }; continue; }
+        data[field] = { type: 'text', text: r ? String(vals(r)[m[2]] ?? '—') : ' ' };
+      }
+      const title = `${general.baslik}${groups.length > 1 ? ` (${g + 1}/${groups.length})` : ''}`.slice(0, 255);
+      const d = await CANVA.canvaApi(ws, '/v1/autofills', { method: 'POST', json: { brand_template_id: t.brand_template_id, title, data } });
+      let job = d.job || {};
+      if (job.status === 'in_progress') job = await CANVA.canvaPoll(ws, `/v1/autofills/${encodeURIComponent(job.id)}`);
+      const des = job.result?.design || {};
+      const id = run(`INSERT INTO canva_designs(ws,campaign_id,brand_template_id,job_id,status,design_id,title,edit_url,view_url,part,parts,error,source,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ws, body.campaign_id ? +body.campaign_id : null, t.brand_template_id, job.id || null, job.status || 'failed', des.id || null, des.title || title, des.urls?.edit_url || null, des.urls?.view_url || null,
+        g + 1, groups.length, job.error ? `${job.error.code}: ${job.error.message}` : null, 'cekim', u.id, now(), now()).lastInsertRowid;
+      out.push({ id, status: job.status || 'failed', title: des.title || title, edit_url: des.urls?.edit_url || null, error: job.error?.message || null });
+    }
+    audit(u, ws, 'çekim planı canva şablonundan oluştur', 'çekim', null, { rows: rows.length, designs: out.length, brand_id: body.brand_id || null, campaign_id: body.campaign_id || null });
+    return { designs: out, rows: rows.length };
+  });
+  R('GET', '/api/shoots/canva/designs', async ({ ws }) => {
+    const q = () => all("SELECT d.id, d.status, d.title, d.edit_url, d.view_url, d.part, d.parts, d.error, d.created_at, d.job_id, us.name created_by_name FROM canva_designs d LEFT JOIN users us ON us.id=d.created_by WHERE d.ws=? AND d.source='cekim' ORDER BY d.id DESC LIMIT 20", ws);
+    let rows = q();
+    if (rows.some((r) => r.status === 'in_progress' && r.job_id) && CANVA?.canvaConnected?.(ws)) { await CANVA.canvaRefreshPending(ws, rows); rows = q(); }
+    return rows.map(({ job_id, ...r }) => r);
   });
 }
