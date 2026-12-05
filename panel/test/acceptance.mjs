@@ -61,6 +61,7 @@ const canvaMock = http.createServer((req, res) => {
     if (pth === '/rest/v1/users/me/profile') return j(200, { profile: { display_name: 'Infy Ajans' } });
     if (pth === '/rest/v1/brand-templates') return j(200, { items: [{ id: 'BT1', title: 'Infy Teklif Sunumu', thumbnail: { url: 'https://example.com/t.png', width: 160, height: 90 } }, { id: 'BT2', title: 'Infy Çekim Planı' }] });
     if (pth === '/rest/v1/brand-templates/BT2/dataset') return j(200, { dataset: { Marka: { type: 'text' }, logo: { type: 'image' }, donem: { type: 'text' }, cekim1_kullanici: { type: 'text' }, cekim1_takipci: { type: 'text' }, cekim1_tarih: { type: 'text' }, cekim1_saat: { type: 'text' }, cekim1_mekan: { type: 'text' }, cekim1_foto: { type: 'image' }, 'Cekim 2 Kullanıcı adı': { type: 'text' }, tarih2: { type: 'text' }, tarih3: { type: 'text' }, fiyat1: { type: 'text' } } });
+    if (pth === '/rest/v1/brand-templates/BT3/dataset') return j(200, { dataset: { marka: { type: 'text' }, logo: { type: 'image' }, kosullar: { type: 'text' }, inf1_hesap: { type: 'text' }, inf1_fiyat_kisa: { type: 'text' }, inf1_foto: { type: 'image' }, inf2_hesap: { type: 'text' }, inf2_fiyat_kisa: { type: 'text' } } });
     if (pth === '/rest/v1/brand-templates/BT1/dataset') return j(200, { dataset: { marka: { type: 'text' }, Kampanya: { type: 'text' }, toplam: { type: 'text' }, inf1_ad: { type: 'text' }, inf1_takipçi: { type: 'text' }, inf1_fiyat: { type: 'text' }, inf1_foto: { type: 'image' }, inf2_ad: { type: 'text' }, inf2_foto: { type: 'image' }, logo: { type: 'image' }, grafik: { type: 'chart' }, kapsam_ozet: { type: 'text' }, toplam_metin: { type: 'text' }, kosullar: { type: 'text' }, inf1_izlenme: { type: 'text' }, inf1_takipci_kisa: { type: 'text' }, inf1_etiket: { type: 'text' } } });
     if (pth === '/rest/v1/asset-uploads' && req.method === 'POST') {
       const meta = JSON.parse(req.headers['asset-upload-metadata'] || '{}');
@@ -929,7 +930,17 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const qaf = (await call('own', `/quotes/${comp.d.id}/canva/autofill`, {})).d; assert.equal(qaf.designs.length, 1); assert.equal(qaf.designs[0].status, 'success');
   assert.ok(CV.autofills[0].title.includes('Kış Paketi v1')); assert.ok(!/unit_cost|buy_price/.test(JSON.stringify(CV.autofills)) && !JSON.stringify(CV.autofills).includes(listBuy.toLocaleString('tr-TR') + ','));
   assert.ok(JSON.stringify(CV.autofills[0].data).includes('70.000')); // 2 × 35.000 satış fiyatı
-  assert.equal((await call('own', `/quotes/${comp.d.id}/canva/designs`)).d.length, 1);
+  // Tekli bütçe şablonu: ayrı şablon, kişi başı bedel (hizmet bedeli + indirim orantılı, KDV hariç)
+  { const ds3 = (await call('own', '/canva/brand-templates/BT3/dataset?kind=tekli')).d; assert.equal(ds3.mapping.inf1_fiyat_kisa, 'inf1.fiyat_kisa');
+    assert.equal((await call('own', '/canva/settings', { brand_template_id: 'BT3', template_title: 'Infy Tekli', mapping: ds3.mapping, kind: 'tekli' }, 'PUT')).d.slots, 2);
+    const st = (await call('own', '/integrations/canva')).d; assert.equal(st.template.id, 'BT1'); assert.equal(st.template_tekli.id, 'BT3');
+    CV.autofills.length = 0; const t1 = (await call('own', `/quotes/${comp.d.id}/canva/autofill`, { tpl: 'tekli' })).d; assert.equal(t1.tpl, 'tekli'); assert.equal(t1.designs.length, 1);
+    assert.equal(CV.autofills[0].brand_template_id, 'BT3'); const prices = [CV.autofills[0].data.inf1_fiyat_kisa.text, CV.autofills[0].data.inf2_fiyat_kisa.text].sort();
+    assert.deepEqual(prices, ['13.062₺', '76.195₺']); // 70.000 ve 12.000 satış × 94.700 / 87.000
+    assert.ok(!JSON.stringify(CV.autofills[0]).includes(listBuy.toLocaleString('tr-TR')), 'alış tekli sunuma girmez');
+    CV.autofills.length = 0; await call('own', `/quotes/${comp.d.id}/canva/autofill`, {}); assert.equal(CV.autofills[0].brand_template_id, 'BT1'); // varsayılan toplu
+  }
+  assert.equal((await call('own', `/quotes/${comp.d.id}/canva/designs`)).d.length, 3); // toplu + tekli + toplu
   assert.ok(!('logo' in CV.autofills[0].data)); // markanın logosu yokken alan boş bırakılır
   // Marka logosu: yükle, doğrula, Canva sunumuna taşı
   const lg = (await call('own', '/uploads', { filename: 'logo.png', data: png.toString('base64') })).d.url;

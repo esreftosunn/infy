@@ -2502,24 +2502,24 @@ function canvaCard(cv) {
     ${cv.last_error ? `<div class="warn" style="margin-top:6px">Son hata: ${esc(cv.last_error)}</div>` : ''}
     <p class="muted">Marka şablonunu panel verileriyle doldurup Canva’da yeni sunum oluşturur; bitmiş tasarımı PDF/PPTX olarak kampanya dosyalarına alır. Alış fiyatı, marj ve iç notlar Canva’ya gönderilmez.</p>
     <p class="muted">Yönlendirme adresi (Canva Developer Portal’a birebir ekle): <code style="user-select:all">${esc(cv.redirect_uri)}</code></p>
-    ${cv.connected && cv.template ? `<p class="muted">Şablon: <b>${esc(cv.template.title || cv.template.id)}</b> · ${cv.template.mapped} alan eşli · ${cv.template.slots ? cv.template.slots + ' influencer/sayfa grubu' : 'yalnızca genel alanlar'}</p>` : ''}
+    ${cv.connected ? [['toplu', 'Toplu bütçe şablonu', cv.template], ['tekli', 'Tekli bütçe şablonu', cv.template_tekli]].map(([k, l, t]) => `<p class="muted">${l}: ${t ? `<b>${esc(t.title || t.id)}</b> · ${t.mapped} alan eşli · ${t.slots ? t.slots + ' influencer/sunum' : 'yalnızca genel alanlar'}` : 'seçilmedi'}</p>`).join('') : ''}
     <div class="row">${cv.connected
-      ? `${can('integration.w') ? `<button class="btn p" onclick="A.canvaPickTemplate()">${cv.template ? 'Şablonu değiştir / eşle' : 'Marka şablonu seç'}</button><button class="btn" onclick="A.canvaDisconnect()">Bağlantıyı kes</button>` : ''}`
+      ? `${can('integration.w') ? `<button class="btn p" onclick="A.canvaPickTemplate('','toplu')">${cv.template ? 'Toplu şablonu değiştir / eşle' : 'Toplu bütçe şablonu seç'}</button><button class="btn" onclick="A.canvaPickTemplate('','tekli')">${cv.template_tekli ? 'Tekli şablonu değiştir / eşle' : 'Tekli bütçe şablonu seç'}</button><button class="btn" onclick="A.canvaDisconnect()">Bağlantıyı kes</button>` : ''}`
       : can('integration.w') ? (cv.configured ? `<button class="btn p" onclick="A.canvaConnect()">Canva’ya bağlan</button>` : '') : '<span class="muted">Bağlantı yetkisi: Ajans sahibi</span>'}</div>
     ${!cv.configured ? `<p class="muted">Gereken ortam değişkenleri: <code>${esc(cv.need)}</code></p>` : ''}
   </div>`;
 }
 A.canvaConnect = async () => { const r = await api('/integrations/canva/connect', { body: {} }); location.href = r.url; };
 A.canvaDisconnect = async () => { if (confirm('Canva bağlantısı kesilecek ve saklanan tokenlar silinecek. Oluşturulan tasarımlar Canva’da kalır. Devam edilsin mi?')) { await api('/integrations/canva/disconnect', { body: {} }); toast('Canva bağlantısı kesildi'); route(); } };
-A.canvaPickTemplate = async (q = '') => {
+A.canvaPickTemplate = async (q = '', kind = 'toplu') => {
   const el = $('#canvatpl'); el.className = 'card'; el.style.marginBottom = '14px'; el.innerHTML = '<p class="muted">Şablonlar yükleniyor…</p>';
   const r = await api('/canva/brand-templates' + (q ? '?query=' + encodeURIComponent(q) : ''));
-  el.innerHTML = `<div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Canva marka şablonu seç</h3><button type="button" class="btn s" onclick="A.reload()">Kapat</button></div><form class="row" onsubmit="event.preventDefault();A.canvaPickTemplate(this.q.value)"><input name="q" placeholder="Şablon ara" value="${esc(q)}" class="grow"><button class="btn s">Ara</button></form>
-    ${r.items.length ? `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">${r.items.map((t) => `<button type="button" class="card" style="text-align:left;cursor:pointer;padding:8px" onclick='A.canvaMap(${jsAttr(t.id)},${jsAttr(t.title || '')})'>${t.thumbnail ? `<img src="${esc(safeUrl(t.thumbnail))}" alt="" style="width:100%;border-radius:8px;aspect-ratio:16/9;object-fit:cover">` : ''}<div style="font-weight:600;margin-top:4px">${esc(t.title || 'Adsız şablon')}</div></button>`).join('')}</div>`
+  el.innerHTML = `<div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">${kind === 'tekli' ? 'Tekli bütçe' : 'Toplu bütçe'} için Canva marka şablonu seç</h3><button type="button" class="btn s" onclick="A.reload()">Kapat</button></div><form class="row" onsubmit="event.preventDefault();A.canvaPickTemplate(this.q.value,'${kind === 'tekli' ? 'tekli' : 'toplu'}')"><input name="q" placeholder="Şablon ara" value="${esc(q)}" class="grow"><button class="btn s">Ara</button></form>
+    ${r.items.length ? `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">${r.items.map((t) => `<button type="button" class="card" style="text-align:left;cursor:pointer;padding:8px" onclick='A.canvaMap(${jsAttr(t.id)},${jsAttr(t.title || '')},${jsAttr(kind)})'>${t.thumbnail ? `<img src="${esc(safeUrl(t.thumbnail))}" alt="" style="width:100%;border-radius:8px;aspect-ratio:16/9;object-fit:cover">` : ''}<div style="font-weight:600;margin-top:4px">${esc(t.title || 'Adsız şablon')}</div></button>`).join('')}</div>`
       : '<div class="warn">Doldurulabilir alanı olan marka şablonu bulunamadı. Canva’da sunumu marka şablonu olarak kaydedip metin ve görselleri veri alanı olarak işaretle.</div>'}`;
 };
-A.canvaMap = async (id, title) => {
-  const el = $('#canvatpl'); const d = await api(`/canva/brand-templates/${encodeURIComponent(id)}/dataset`);
+A.canvaMap = async (id, title, kind = 'toplu') => {
+  const el = $('#canvatpl'); const d = await api(`/canva/brand-templates/${encodeURIComponent(id)}/dataset?kind=${kind === 'tekli' ? 'tekli' : 'toplu'}`);
   const opts = (type, cur) => {
     const gen = d.general_keys.filter((k) => (k === 'logo') === (type === 'image')).map((k) => [k, d.labels[k]]);
     const slots = []; for (let n = 1; n <= 10; n++) for (const k of d.slot_keys) if ((k === 'foto') === (type === 'image')) slots.push([`inf${n}.${k}`, `${n}. influencer · ${d.labels[k]}`]);
@@ -2529,19 +2529,20 @@ A.canvaMap = async (id, title) => {
     <p class="muted">Alan adları <code>marka</code>, <code>kampanya</code>, <code>inf1_ad</code>, <code>inf1_takipci</code>, <code>inf1_foto</code>, <code>logo</code> gibi verilirse otomatik eşlenir. Şablonda kaç influencer alanı varsa sunum o sayıya göre parçalara bölünür.</p>
     <form id="cmapf"><table><tr><th>Canva alanı</th><th>Tür</th><th>Panel verisi</th></tr>${Object.entries(d.dataset).map(([f, def]) => `<tr><td><code>${esc(f)}</code></td><td>${def.type === 'image' ? 'Görsel' : def.type === 'text' ? 'Metin' : esc(def.type)}</td><td>${['text', 'image'].includes(def.type) ? `<select name="${esc(f)}">${opts(def.type, d.mapping[f])}</select>` : '<span class="muted">Desteklenmiyor</span>'}</td></tr>`).join('')}</table>
     <div class="row"><button class="btn p">Eşlemeyi kaydet</button></div></form>`;
-  $('#cmapf').onsubmit = async (e) => { e.preventDefault(); const mapping = formData(e.target); const r = await api('/canva/settings', { method: 'PUT', body: { brand_template_id: id, template_title: title, mapping } }); toast(`Şablon kaydedildi${r.slots ? ` · ${r.slots} influencer alanı` : ''}`); route(); };
+  $('#cmapf').onsubmit = async (e) => { e.preventDefault(); const mapping = formData(e.target); const r = await api('/canva/settings', { method: 'PUT', body: { brand_template_id: id, template_title: title, mapping, kind } }); toast(`${kind === 'tekli' ? 'Tekli' : 'Toplu'} şablon kaydedildi${r.slots ? ` · ${r.slots} influencer alanı` : ''}`); route(); };
 };
 function canvaDesignsBlock(kind, id, designs, cv) {
-  const canMake = cv?.connected && cv?.template;
+  const canMake = cv?.connected && (cv?.template || cv?.template_tekli);
+  const tplBtns = [['toplu', 'Toplu bütçe sunumu', cv?.template], ['tekli', 'Tekli bütçe sunumu', cv?.template_tekli]].filter((x) => x[2]);
   return `<div class="card" style="margin-bottom:14px"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Canva’da otomatik sunum</h3>
-    ${canMake ? `<button class="btn p" onclick="A.canvaFill('${kind}',${id},this)">Canva’da sunum oluştur</button>` : cv?.connected ? '<a class="btn" href="#/integrations">Önce marka şablonu seç</a>' : '<a class="btn" href="#/integrations">Canva’yı bağla</a>'}</div>
-    <p class="muted" style="margin:6px 0">${canMake ? `Şablon: <b>${esc(cv.template.title || '')}</b>. Influencer adı, hesap, takipçi, ER, fotoğraf, tanıtım ve içerik fikri doldurulur${kind === 'campaign' ? '; fiyatlar teklifteki satış fiyatıdır' : kind === 'quote' ? '; fiyatlar bu teklif sürümündeki satış fiyatlarıdır. Bütçeyi değiştirdiysen kaydedip sunumu yeniden oluştur' : ''}.` : 'Bağlantıyı ve şablonu Ayarlar › Entegrasyonlar ekranından kur.'}</p>
+    ${canMake ? tplBtns.map(([t, l], i) => `<button class="btn ${i ? '' : 'p'}" title="${esc(cv[t === 'tekli' ? 'template_tekli' : 'template'].title || '')}" onclick="A.canvaFill('${kind}',${id},this,'${t}')">${tplBtns.length > 1 ? l : 'Canva’da sunum oluştur'}</button>`).join('') : cv?.connected ? '<a class="btn" href="#/integrations">Önce marka şablonu seç</a>' : '<a class="btn" href="#/integrations">Canva’yı bağla</a>'}</div>
+    <p class="muted" style="margin:6px 0">${canMake ? `${tplBtns.length > 1 ? 'Toplu bütçe: tek toplam fiyat sayfası · Tekli bütçe: her influencerın kendi bedeli (hizmet bedeli dahil, KDV hariç)' : `Şablon: <b>${esc(tplBtns[0][2].title || '')}</b>`}. Influencer adı, hesap, takipçi, ER, fotoğraf, tanıtım ve içerik fikri doldurulur${kind === 'campaign' ? '; fiyatlar teklifteki satış fiyatıdır' : kind === 'quote' ? '; fiyatlar bu teklif sürümündeki satış fiyatlarıdır. Bütçeyi değiştirdiysen kaydedip sunumu yeniden oluştur' : ''}.` : 'Bağlantıyı ve şablonu Ayarlar › Entegrasyonlar ekranından kur.'}</p>
     ${designs.length ? `<table><tr><th>Tasarım</th><th>Durum</th><th>Oluşturan</th><th></th></tr>${designs.map((x) => `<tr><td>${esc(x.title || 'Canva tasarımı')}${x.parts > 1 ? ` <span class="pill">${x.part}/${x.parts}</span>` : ''}</td><td><span class="pill ${x.status === 'success' ? 'g' : x.status === 'failed' ? 'r' : 'w'}">${x.status === 'success' ? 'Hazır' : x.status === 'failed' ? 'Başarısız' : 'Hazırlanıyor'}</span>${x.error ? `<div class="muted">${esc(x.error)}</div>` : ''}</td><td class="muted">${esc(x.created_by_name || '')} · ${new Date(x.created_at).toLocaleString('tr-TR')}</td><td><div class="row" style="margin:0;gap:6px;justify-content:flex-end">${x.status === 'success' ? `${x.edit_url ? `<a class="btn s p" href="${esc(safeUrl(x.edit_url))}" target="_blank" rel="noopener">Canva’da düzenle</a>` : ''}<button class="btn s" onclick="A.canvaExport(${x.id},'pdf',this)">PDF’i panele al</button><button class="btn s" onclick="A.canvaExport(${x.id},'pptx',this)">PPTX</button>` : x.status === 'in_progress' ? `<button class="btn s" onclick="A.reload()">Yenile</button>` : ''}</div></td></tr>`).join('')}</table>` : ''}
     <div id="canvaexp"></div></div>`;
 }
-A.canvaFill = async (kind, id, btn) => {
+A.canvaFill = async (kind, id, btn, tpl = 'toplu') => {
   btn.disabled = true; const old = btn.textContent; btn.textContent = 'Canva’da hazırlanıyor…';
-  try { const r = await api(`/${{ campaign: 'campaigns', shortlist: 'shortlists', quote: 'quotes' }[kind]}/${id}/canva/autofill`, { body: {} }); const ok = r.designs.filter((d) => d.status === 'success'); toast(ok.length ? `${ok.length} Canva tasarımı oluşturuldu` : 'Canva tasarımı hazırlanıyor; birazdan Yenile’ye bas'); if (ok.length === 1 && ok[0].edit_url) window.open(ok[0].edit_url, '_blank', 'noopener'); route(); }
+  try { const r = await api(`/${{ campaign: 'campaigns', shortlist: 'shortlists', quote: 'quotes' }[kind]}/${id}/canva/autofill`, { body: { tpl } }); const ok = r.designs.filter((d) => d.status === 'success'); toast(ok.length ? `${ok.length} Canva tasarımı oluşturuldu` : 'Canva tasarımı hazırlanıyor; birazdan Yenile’ye bas'); if (ok.length === 1 && ok[0].edit_url) window.open(ok[0].edit_url, '_blank', 'noopener'); route(); }
   finally { btn.disabled = false; btn.textContent = old; }
 };
 A.canvaExport = async (id, format, btn) => {
@@ -2563,7 +2564,7 @@ const qcTotals = () => {
 const qcPrice = (inf, type) => inf?.prices?.find((p) => p.item_type === type) || null;
 async function quoteComposer() {
   const [brands, infs, integ] = await Promise.all([api('/brands'), api('/influencers'), api('/integrations')]);
-  QC = { brands, infs, canva: integ.canva, step: 1, brand_id: '', selected: new Set(), types: { reels: 1, story: 0, tiktok: 0, youtube: 0 }, q: '', lines: [], service_fee_pct: 15, discount: 0, vat_pct: 20, currency: 'TRY', package_name: 'Paket A', payment_term: '30 gün', ad_usage_months: 3, target: '', client_notes: '', showCost: can('inf.cost'), makePdf: true, makeCanva: !!(integ.canva?.connected && integ.canva?.template) };
+  QC = { brands, infs, canva: integ.canva, step: 1, brand_id: '', selected: new Set(), types: { reels: 1, story: 0, tiktok: 0, youtube: 0 }, q: '', lines: [], service_fee_pct: 15, discount: 0, vat_pct: 20, currency: 'TRY', package_name: 'Paket A', payment_term: '30 gün', ad_usage_months: 3, target: '', client_notes: '', showCost: can('inf.cost'), makePdf: true, makeCanva: !!(integ.canva?.connected && (integ.canva?.template || integ.canva?.template_tekli)), canvaTpl: integ.canva?.template ? 'toplu' : 'tekli' };
   renderComposer();
 }
 function renderComposer() {
@@ -2611,7 +2612,7 @@ function renderComposer() {
   <div class="kpi" id="qctot" style="margin-top:10px">${qcTotHtml(T, cur, b)}</div>
   <label style="display:block;margin-top:10px">Müşteri notu (sunuma ve teklife yansır)<textarea oninput="A.qcF('client_notes',this.value)">${esc(QC.client_notes)}</textarea></label>
   <div class="row" style="margin-top:12px">
-    <label style="display:flex;align-items:center;gap:6px" title="${QC.canva?.connected ? (QC.canva.template ? '' : 'Önce Entegrasyonlar’da Canva şablonu seç') : 'Canva bağlı değil'}"><input type="checkbox" ${QC.makeCanva ? 'checked' : ''} ${QC.canva?.connected && QC.canva?.template ? '' : 'disabled'} onchange="A.qcF('makeCanva',this.checked)"> Kaydedince Canva şablonundan sunum oluştur${QC.canva?.template ? ` (<b>${esc(QC.canva.template.title || '')}</b>)` : ''}</label>
+    <label style="display:flex;align-items:center;gap:6px" title="${QC.canva?.connected ? (QC.canva.template || QC.canva.template_tekli ? '' : 'Önce Entegrasyonlar’da Canva şablonu seç') : 'Canva bağlı değil'}"><input type="checkbox" ${QC.makeCanva ? 'checked' : ''} ${QC.canva?.connected && (QC.canva?.template || QC.canva?.template_tekli) ? '' : 'disabled'} onchange="A.qcF('makeCanva',this.checked)"> Kaydedince Canva’da sunum oluştur</label>${QC.canva?.template && QC.canva?.template_tekli ? `<select onchange="A.qcF('canvaTpl',this.value)" style="width:auto"><option value="toplu" ${QC.canvaTpl === 'toplu' ? 'selected' : ''}>Toplu bütçe</option><option value="tekli" ${QC.canvaTpl === 'tekli' ? 'selected' : ''}>Tekli bütçe</option></select>` : ''}
     <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" ${QC.makePdf ? 'checked' : ''} onchange="A.qcF('makePdf',this.checked)"> Infy PDF sunumunu da hazırla</label>
     <span class="grow"></span><button class="btn p" id="qcsave" onclick="A.qcSave(this)">Teklifi oluştur</button></div>` : ''}`;
 }
@@ -2674,7 +2675,7 @@ A.qcSave = async (btn) => {
     toast('Teklif oluşturuldu' + (r.warnings.length ? ' · ' + r.warnings[0] : ''));
     if (QC.makeCanva) {
       btn.textContent = 'Canva’da sunum hazırlanıyor…';
-      try { const c = await api(`/quotes/${r.id}/canva/autofill`, { body: {} }); const ok = c.designs.filter((d) => d.status === 'success'); toast(ok.length ? `${ok.length} Canva sunumu oluşturuldu` : 'Canva sunumu hazırlanıyor'); }
+      try { const c = await api(`/quotes/${r.id}/canva/autofill`, { body: { tpl: QC.canvaTpl || 'toplu' } }); const ok = c.designs.filter((d) => d.status === 'success'); toast(ok.length ? `${ok.length} Canva sunumu oluşturuldu` : 'Canva sunumu hazırlanıyor'); }
       catch { /* hata mesajı api() tarafından gösterildi; teklif kaydedildi */ }
     }
     if (QC.makePdf) { try { const pr = await api(`/quotes/${r.id}/proposal`, { body: {} }); toast(`PDF sunum v${pr.version} hazır`); } catch { /* teklif kaydedildi */ } }

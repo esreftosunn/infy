@@ -45,6 +45,8 @@ const SLOT_KEYS = {
   takipci_kisa: ['takipcikisa', 'takipcik'],
   izlenme: ['izlenme', 'ortalamaizlenme', 'views', 'izlenmekisa'],
   etiket: ['etiket', 'uzmanlik', 'rozet'],
+  // Tekli bütçe teklifi: kişi başı satış bedeli (hizmet bedeli ve indirim orantılı dahil, KDV hariç) — "25.000₺"
+  fiyat_kisa: ['fiyatkisa', 'fiyattl', 'fiyatk', 'kisifiyat', 'bedel'],
 };
 export const PANEL_KEY_LABELS = {
   marka: 'Marka adı', kampanya: 'Kampanya / liste adı', tarih: 'Tarih', brief: 'Brief', kapsam: 'Kapsam (içerik adetleri)', uretici_sayisi: 'Üretici sayısı',
@@ -53,6 +55,7 @@ export const PANEL_KEY_LABELS = {
   tanitim: 'Kısa tanıtım', uygunluk: 'Markaya uygunluk', fikir: 'İçerik fikri', icerik: 'Teslimler', fiyat: 'Fiyat (KDV hariç, satış)', foto: 'Fotoğraf',
   kapsam_ozet: 'Kapsam özeti (Toplam n Influencer, içerikler)', toplam_metin: 'Toplam bütçe (60.000 TL + KDV)', kosullar: 'Teklif koşulları paragrafı',
   takipci_kisa: 'Takipçi (93 K)', izlenme: 'Ortalama izlenme (87 K)', etiket: '► Kategori İçerik Üreticisi',
+  fiyat_kisa: 'Kişi başı bedel (25.000₺, hizmet bedeli dahil)',
 };
 const norm = (s) => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c').replace(/[^a-z0-9]/g, '');
 
@@ -199,12 +202,18 @@ export function registerCanva(ctx) {
     if (cn) audit(u, ws, 'canva bağlantısını kes', 'entegrasyon', null, { display_name: cn.display_name });
     return { ok: true };
   });
+  // Teklif şablonları: toplu bütçe = canva_settings (varsayılan), tekli bütçe = canva_autofill_templates(purpose='teklif_tekli')
+  const tplKind = (k) => (k === 'tekli' ? 'tekli' : 'toplu');
+  const tplRow = (ws, kind) => (tplKind(kind) === 'tekli'
+    ? one("SELECT brand_template_id, template_title, mapping, updated_at FROM canva_autofill_templates WHERE ws=? AND purpose='teklif_tekli'", ws)
+    : one('SELECT brand_template_id, template_title, mapping, updated_at FROM canva_settings WHERE ws=?', ws));
+  const tplInfo = (s) => (s?.brand_template_id ? { id: s.brand_template_id, title: s.template_title, slots: slotCount(JSON.parse(s.mapping || '{}')), mapped: Object.values(JSON.parse(s.mapping || '{}')).filter(Boolean).length } : null);
   ctx.canvaStatus = (ws) => {
-    const c = cfg(); const cn = conn(ws); const s = one('SELECT brand_template_id, template_title, mapping, updated_at FROM canva_settings WHERE ws=?', ws);
+    const c = cfg(); const cn = conn(ws); const s = tplRow(ws, 'toplu');
     return {
       configured: !!(c.clientId && c.clientSecret), connected: !!cn, display_name: cn?.display_name || null, connected_at: cn?.connected_at || null, last_error: cn?.last_error || null,
       redirect_uri: c.redirectUri, scopes: CANVA_SCOPES,
-      template: s?.brand_template_id ? { id: s.brand_template_id, title: s.template_title, slots: slotCount(JSON.parse(s.mapping || '{}')), mapped: Object.values(JSON.parse(s.mapping || '{}')).filter(Boolean).length } : null,
+      template: tplInfo(s), template_tekli: tplInfo(tplRow(ws, 'tekli')),
       status: cn ? `bağlı${cn.display_name ? ' (' + cn.display_name + ')' : ''}` : c.clientId ? 'yapılandırıldı — bağlanmaya hazır' : 'bağlı değil (ortam değişkeni eksik)',
       need: 'CANVA_CLIENT_ID, CANVA_CLIENT_SECRET (Canva Developer Portal › Your integrations). Yönlendirme adresi: ' + c.redirectUri,
     };
@@ -232,11 +241,11 @@ export function registerCanva(ctx) {
     const d = await api(ws, '/v1/brand-templates?' + qs);
     return { items: (d.items || []).map((t) => ({ id: t.id, title: t.title, view_url: t.view_url, thumbnail: t.thumbnail?.url || null, updated_at: t.updated_at })), continuation: d.continuation || null };
   });
-  R('GET', '/api/canva/brand-templates/:id/dataset', async ({ ws, p }) => {
+  R('GET', '/api/canva/brand-templates/:id/dataset', async ({ ws, p, query }) => {
     const d = await api(ws, `/v1/brand-templates/${encodeURIComponent(p.id)}/dataset`);
     const dataset = d.dataset || {};
     if (!Object.keys(dataset).length) throw new HttpErr(400, 'Bu şablonda doldurulabilir veri alanı yok. Canva’da şablondaki metin ve görselleri veri alanı olarak işaretleyin.');
-    const saved = one('SELECT brand_template_id, mapping FROM canva_settings WHERE ws=?', ws);
+    const saved = tplRow(ws, query.kind);
     const current = saved?.brand_template_id === p.id ? JSON.parse(saved.mapping || '{}') : autoMapping(dataset);
     return { dataset, mapping: current, suggested: autoMapping(dataset), labels: PANEL_KEY_LABELS, general_keys: Object.keys(GENERAL_KEYS), slot_keys: Object.keys(SLOT_KEYS) };
   });
@@ -246,11 +255,16 @@ export function registerCanva(ctx) {
     const mapping = body.mapping || {};
     for (const [f, k] of Object.entries(mapping)) if (!valid(k)) throw new HttpErr(400, `Geçersiz eşleme: ${f} → ${k}`);
     if (!body.brand_template_id) throw new HttpErr(400, 'Şablon seçin');
-    run(`INSERT INTO canva_settings(ws,brand_template_id,template_title,mapping,updated_at) VALUES(?,?,?,?,?)
+    const kind = tplKind(body.kind);
+    const mapJson = JSON.stringify(Object.fromEntries(Object.entries(mapping).map(([f, k]) => [f, k || null])));
+    if (kind === 'tekli') run(`INSERT INTO canva_autofill_templates(ws,purpose,brand_template_id,template_title,mapping,updated_at) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(ws,purpose) DO UPDATE SET brand_template_id=excluded.brand_template_id, template_title=excluded.template_title, mapping=excluded.mapping, updated_at=excluded.updated_at`,
+      ws, 'teklif_tekli', String(body.brand_template_id), String(body.template_title || ''), mapJson, now());
+    else run(`INSERT INTO canva_settings(ws,brand_template_id,template_title,mapping,updated_at) VALUES(?,?,?,?,?)
       ON CONFLICT(ws) DO UPDATE SET brand_template_id=excluded.brand_template_id, template_title=excluded.template_title, mapping=excluded.mapping, updated_at=excluded.updated_at`,
-      ws, String(body.brand_template_id), String(body.template_title || ''), JSON.stringify(Object.fromEntries(Object.entries(mapping).map(([f, k]) => [f, k || null]))), now());
-    audit(u, ws, 'canva şablonu ayarla', 'ayarlar', null, { template: body.brand_template_id, slots: slotCount(mapping) });
-    return { ok: true, slots: slotCount(mapping) };
+      ws, String(body.brand_template_id), String(body.template_title || ''), mapJson, now());
+    audit(u, ws, 'canva şablonu ayarla', 'ayarlar', null, { template: body.brand_template_id, kind, slots: slotCount(mapping) });
+    return { ok: true, kind, slots: slotCount(mapping) };
   });
 
   // ---- Fotoğrafı Canva'ya yükle (aynı görsel bir kez yüklenir) ----
@@ -343,6 +357,9 @@ export function registerCanva(ctx) {
       const acc = all('SELECT platform, handle, followers, er, avg_views FROM accounts WHERE influencer_id=? ORDER BY followers DESC', pf.id);
       const top = acc[0] || {};
       const my = lines.filter((l) => l.influencer_id === pf.id);
+      const mySub = my.reduce((a, l) => a + l.qty * l.unit_price, 0);
+      // Kişi başı bedel: satış toplamına hizmet bedeli ve indirim orantılı dağıtılır (KDV hariç); alış hiç kullanılmaz
+      const myNet = my.length ? Math.round(t && t.subtotal ? mySub * t.net / t.subtotal : mySub) : null;
       return {
         id: pf.id, photo_url: infs.find((x) => x.id === pf.id)?.photo_url || null,
         values: {
@@ -351,6 +368,7 @@ export function registerCanva(ctx) {
           icerik: my.map((l) => `${l.qty} ${ITEM_TR[l.item_type] || l.item_type}`).join(', ') || '—',
           fiyat: my.length ? fmtMoney(my.reduce((a, l) => a + l.qty * l.unit_price, 0), q?.currency || currency) : '—',
           takipci_kisa: compactN(top.followers), izlenme: compactN(top.avg_views),
+          fiyat_kisa: myNet == null ? '—' : cur === 'TRY' ? `${myNet.toLocaleString('tr-TR')}₺` : `${myNet.toLocaleString('tr-TR')} ${cur}`,
           etiket: `► ${pf.categories ? String(pf.categories).replace(/\s*[,;]\s*/g, ', ') + ' ' : ''}İçerik Üreticisi`,
         },
       };
@@ -360,8 +378,9 @@ export function registerCanva(ctx) {
 
   // ---- Şablonu doldur ve tasarım oluştur ----
   async function createDesigns(u, ws, target) {
-    const s = one('SELECT * FROM canva_settings WHERE ws=?', ws);
-    if (!s?.brand_template_id) throw new HttpErr(400, 'Önce Ayarlar › Entegrasyonlar’da bir Canva marka şablonu seçip alanları eşleyin.');
+    const tk = tplKind(target.tpl);
+    const s = tplRow(ws, tk);
+    if (!s?.brand_template_id) throw new HttpErr(400, tk === 'tekli' ? 'Önce Ayarlar › Entegrasyonlar’da tekli bütçe şablonunu seçip alanları eşleyin.' : 'Önce Ayarlar › Entegrasyonlar’da bir Canva marka şablonu seçip alanları eşleyin.');
     const mapping = JSON.parse(s.mapping || '{}');
     if (!Object.values(mapping).some(Boolean)) throw new HttpErr(400, 'Şablon alanlarından hiçbiri panel verisiyle eşlenmemiş.');
     const data = await collect(ws, target);
@@ -384,17 +403,17 @@ export function registerCanva(ctx) {
       let job = d.job || {};
       if (job.status === 'in_progress') job = await poll(ws, `/v1/autofills/${encodeURIComponent(job.id)}`);
       const des = job.result?.design || {};
-      const id = run(`INSERT INTO canva_designs(ws,campaign_id,shortlist_id,quote_id,brand_template_id,job_id,status,design_id,title,edit_url,view_url,part,parts,error,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      const id = run(`INSERT INTO canva_designs(ws,campaign_id,shortlist_id,quote_id,brand_template_id,job_id,status,design_id,title,edit_url,view_url,part,parts,error,created_by,created_at,updated_at,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         ws, target.kind === 'campaign' ? +target.id : null, target.kind === 'shortlist' ? +target.id : null, target.kind === 'quote' ? +target.id : null, s.brand_template_id, job.id || null, job.status || 'failed',
-        des.id || null, des.title || title, des.urls?.edit_url || null, des.urls?.view_url || null, g + 1, groups.length, job.error ? `${job.error.code}: ${job.error.message}` : null, u.id, now(), now()).lastInsertRowid;
+        des.id || null, des.title || title, des.urls?.edit_url || null, des.urls?.view_url || null, g + 1, groups.length, job.error ? `${job.error.code}: ${job.error.message}` : null, u.id, now(), now(), tk === 'tekli' ? 'tekli' : null).lastInsertRowid;
       out.push({ id, status: job.status, edit_url: des.urls?.edit_url || null, error: job.error?.message || null });
     }
-    audit(u, ws, 'canva sunumu oluştur', { campaign: 'kampanya', shortlist: 'kısa liste', quote: 'teklif' }[target.kind], +target.id, { designs: out.length, engine: data.engine, people: data.people.length });
-    return { designs: out, engine: data.engine, people: data.people.length };
+    audit(u, ws, 'canva sunumu oluştur', { campaign: 'kampanya', shortlist: 'kısa liste', quote: 'teklif' }[target.kind], +target.id, { designs: out.length, tpl: tk, engine: data.engine, people: data.people.length });
+    return { designs: out, tpl: tk, engine: data.engine, people: data.people.length };
   }
-  R('POST', '/api/campaigns/:id/canva/autofill', async ({ u, ws, p }) => { need(u, 'campaign.w'); return createDesigns(u, ws, { kind: 'campaign', id: p.id }); });
-  R('POST', '/api/shortlists/:id/canva/autofill', async ({ u, ws, p }) => { need(u, 'shortlist.w'); owned('shortlists', p.id, ws); return createDesigns(u, ws, { kind: 'shortlist', id: p.id }); });
-  R('POST', '/api/quotes/:id/canva/autofill', async ({ u, ws, p }) => { need(u, 'quote.w'); owned('quotes', p.id, ws); return createDesigns(u, ws, { kind: 'quote', id: p.id }); });
+  R('POST', '/api/campaigns/:id/canva/autofill', async ({ u, ws, p, body }) => { need(u, 'campaign.w'); return createDesigns(u, ws, { kind: 'campaign', id: p.id, tpl: body?.tpl }); });
+  R('POST', '/api/shortlists/:id/canva/autofill', async ({ u, ws, p, body }) => { need(u, 'shortlist.w'); owned('shortlists', p.id, ws); return createDesigns(u, ws, { kind: 'shortlist', id: p.id, tpl: body?.tpl }); });
+  R('POST', '/api/quotes/:id/canva/autofill', async ({ u, ws, p, body }) => { need(u, 'quote.w'); owned('quotes', p.id, ws); return createDesigns(u, ws, { kind: 'quote', id: p.id, tpl: body?.tpl }); });
 
   // Bekleyen işleri tamamla ve listele
   async function refreshPending(ws, rows) {
