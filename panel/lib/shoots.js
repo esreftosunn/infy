@@ -251,7 +251,9 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td><td>$
       const data = {};
       for (const [field, key] of Object.entries(mapping)) {
         if (!key) continue;
-        if (key === 'logo') { const aid = brand?.logo_url ? await CANVA.canvaImageAsset(ws, brand.logo_url, `${brand.name || 'marka'} logo`) : null; if (aid) data[field] = { type: 'image', asset_id: aid }; continue; }
+        if (key === 'logo') { // marka logosu yoksa şablondaki örnek logo kalmasın diye Infy logosu konur
+          const app = (process.env.APP_URL || '').replace(/\/$/, ''); const src = brand?.logo_url || (/^https:\/\//.test(app) ? `${app}/infy-logo.png` : null);
+          const aid = src ? await CANVA.canvaImageAsset(ws, src, `${brand?.name || 'marka'} logo`) : null; if (aid) data[field] = { type: 'image', asset_id: aid }; continue; }
         const m = /^cekim(\d+)\.(\w+)$/.exec(key);
         if (!m) { data[field] = { type: 'text', text: String(general[key] ?? '—') }; continue; }
         const r = groups[g][+m[1] - 1];
