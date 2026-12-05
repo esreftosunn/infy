@@ -98,11 +98,44 @@ export function registerShoots(ctx) {
 
   R('GET', '/api/shoots', ({ ws, query: q }) => ({ rows: query(ws, q), statuses: STATUS }));
   R('GET', '/api/team', ({ ws }) => all('SELECT id, name FROM users WHERE COALESCE(disabled,0)=0 ORDER BY name'));
+  const insertShoot = (u, ws, d) => run(`INSERT INTO shoots(ws,${COLS.join(',')},created_by,created_at,updated_at) VALUES(?,${COLS.map(() => '?').join(',')},?,?,?)`, ws, ...COLS.map((k) => d[k]), u.id, now(), now()).lastInsertRowid;
+  const addDays = (iso, n) => { const t = new Date(iso + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+  // Çekimden paylaşım takvimine: aynı influencer + marka/kampanya, paylaşım tarihi = verilen tarih ya da çekim + N gün
+  function postDraft(ws, d, p = {}) {
+    if (!ctx.validatePost) throw new HttpErr(500, 'Paylaşım takvimi hazır değil');
+    const off = Number.isFinite(+p.offset_days) ? Math.max(0, Math.min(90, Math.round(+p.offset_days))) : 3;
+    const date = isDate(p.date) ? p.date : addDays(d.date, off);
+    if (date < d.date) throw new HttpErr(400, 'Paylaşım tarihi çekim tarihinden önce olamaz');
+    return ctx.validatePost(ws, { date, time: p.time || null, influencer_id: d.influencer_id, brand_id: d.brand_id, campaign_id: d.campaign_id, content_type: p.content_type || 'reels', platform: p.platform, assignee_id: d.assignee_id, status: 'planlandi', title: d.influencer_id ? '' : d.title });
+  }
   R('POST', '/api/shoots', ({ u, ws, body }) => {
     needW(u); const d = clean(ws, body);
-    const id = run(`INSERT INTO shoots(ws,${COLS.join(',')},created_by,created_at,updated_at) VALUES(?,${COLS.map(() => '?').join(',')},?,?,?)`, ws, ...COLS.map((k) => d[k]), u.id, now(), now()).lastInsertRowid;
-    audit(u, ws, 'oluştur', 'çekim', id, { date: d.date, influencer_id: d.influencer_id, campaign_id: d.campaign_id });
-    return { id };
+    const pd = body?.post ? postDraft(ws, d, body.post) : null; // önce doğrula, sonra yaz
+    const id = insertShoot(u, ws, d);
+    const post_id = pd ? ctx.insertPost(u, ws, { ...pd, shoot_id: id }) : null;
+    audit(u, ws, 'oluştur', 'çekim', id, { date: d.date, influencer_id: d.influencer_id, campaign_id: d.campaign_id, post: pd?.date });
+    return { id, post_id };
+  });
+  // Toplu çekim planı: satır satır influencer + tarih + saat; ortak marka/kampanya/mekan/sorumlu. İsteğe bağlı paylaşım takvimine de ekler.
+  R('POST', '/api/shoots/bulk', ({ u, ws, body }) => {
+    needW(u);
+    const items = Array.isArray(body?.items) ? body.items : [];
+    if (!items.length) throw new HttpErr(400, 'En az bir influencer seçip tarih verin');
+    if (items.length > 200) throw new HttpErr(400, 'Tek seferde en fazla 200 çekim planlanabilir');
+    const common = ['brand_id', 'campaign_id', 'assignee_id', 'status', 'location', 'address', 'maps_url', 'contact', 'notes', 'start_time', 'end_time'];
+    const P = body.posts && body.posts.enabled !== false ? body.posts : null;
+    const rows = items.map((it, i) => {
+      try {
+        const b = { ...Object.fromEntries(common.map((k) => [k, body[k]])), ...Object.fromEntries(Object.entries(it || {}).filter(([, v]) => v !== '' && v != null)) };
+        const d = clean(ws, b);
+        const pd = P && it?.post !== false ? postDraft(ws, d, { ...P, date: it?.post_date, time: it?.post_time }) : null;
+        return { d, pd };
+      } catch (e) { throw new HttpErr(e.status || 400, `${i + 1}. satır: ${e.message}`); }
+    });
+    const ids = []; const postIds = [];
+    for (const r of rows) { const id = insertShoot(u, ws, r.d); ids.push(id); if (r.pd) postIds.push(ctx.insertPost(u, ws, { ...r.pd, shoot_id: id })); }
+    audit(u, ws, 'toplu planla', 'çekim', null, { count: ids.length, posts: postIds.length, brand_id: rows[0].d.brand_id, campaign_id: rows[0].d.campaign_id });
+    return { ok: true, created: ids.length, ids, posts: postIds.length };
   });
   R('PUT', '/api/shoots/:id', ({ u, ws, p, body }) => {
     needW(u); const cur = owned('shoots', p.id, ws); const d = clean(ws, body, cur);

@@ -33,6 +33,9 @@ export function registerPosts(ctx) {
       .map((r) => ({ ...r, type_tr: POST_TYPES[r.content_type] || r.content_type || '', platform_tr: POST_PLATFORMS[r.platform] || r.platform || '', status_tr: POST_STATUS[r.status] || r.status }));
   }
   ctx.listPosts = (ws, q) => query(ws, q);
+  // Çekim takviminden gelen paylaşımlar: önce hepsi doğrulanır (validate), sonra yazılır (insert)
+  ctx.validatePost = (ws, b) => clean(ws, b);
+  ctx.insertPost = (u, ws, d) => insert(u, ws, d);
 
   function deliverableOf(id, ws) {
     const d = one('SELECT d.id, d.campaign_id, d.influencer_id, d.type, c.brand_id FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id WHERE d.id=? AND c.ws=?', +id, ws);
@@ -62,9 +65,10 @@ export function registerPosts(ctx) {
     const status = POST_STATUS[v('status')] ? v('status') : 'planlandi';
     if (!influencer_id && !t('title', 160)) throw new HttpErr(400, 'Influencer seçin ya da paylaşıma bir başlık yazın');
     const link = t('link', 500); if (link && !/^https:\/\//i.test(link)) throw new HttpErr(400, 'Paylaşım bağlantısı https:// ile başlamalı');
-    return { date, time, influencer_id, brand_id, campaign_id, deliverable_id, platform, content_type, status, assignee_id, title: t('title', 160), link, notes: t('notes', 2000) };
+    const shoot_id = v('shoot_id') ? +v('shoot_id') : null; if (shoot_id) owned('shoots', shoot_id, ws);
+    return { date, time, influencer_id, brand_id, campaign_id, deliverable_id, platform, content_type, status, assignee_id, title: t('title', 160), link, notes: t('notes', 2000), shoot_id };
   }
-  const COLS = ['date', 'time', 'influencer_id', 'brand_id', 'campaign_id', 'deliverable_id', 'platform', 'content_type', 'status', 'assignee_id', 'title', 'link', 'notes'];
+  const COLS = ['date', 'time', 'influencer_id', 'brand_id', 'campaign_id', 'deliverable_id', 'platform', 'content_type', 'status', 'assignee_id', 'title', 'link', 'notes', 'shoot_id'];
   const insert = (u, ws, d) => run(`INSERT INTO posts(ws,${COLS.join(',')},created_by,created_at,updated_at) VALUES(?,${COLS.map(() => '?').join(',')},?,?,?)`, ws, ...COLS.map((k) => d[k]), u.id, now(), now()).lastInsertRowid;
 
   R('GET', '/api/posts', ({ ws, query: q }) => ({ rows: query(ws, q), statuses: POST_STATUS, types: POST_TYPES, platforms: POST_PLATFORMS }));

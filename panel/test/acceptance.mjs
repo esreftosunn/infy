@@ -303,8 +303,30 @@ ok('Yapılacaklar: 3 bölüm, alt maddeler, düzenleme/silme, 7 gün sonra otoma
   assert.equal((await call('own', '/shoots/plan?from=2026-12-01')).s, 400, 'marka/kampanya seçilmeden plan yok');
   assert.equal((await call('own', '/shoots/' + s1, null, 'DELETE')).s, 200);
   assert.equal((await call('own', '/shoots/' + s2, null, 'DELETE')).s, 200);
+  // Toplu çekim planı: satır satır influencer + tarih + saat, ortak marka/mekan; paylaşım takvimine otomatik düşer
+  { const infsAll = (await call('own', '/influencers')).d; const [ia, ib] = [infsAll[0], infsAll[1]];
+    assert.equal((await call('own', '/shoots/bulk', { items: [] })).s, 400);
+    const bad = await call('own', '/shoots/bulk', { brand_id: br0.id, items: [{ influencer_id: ia.id, date: '2027-01-10' }, { influencer_id: ib.id, date: '2027-01-11', start_time: '99:00' }] });
+    assert.equal(bad.s, 400); assert.match(bad.d.error, /^2\. satır/);
+    assert.equal((await call('own', '/shoots?from=2027-01-01&to=2027-01-31')).d.rows.length, 0, 'hatalı satırda hiçbiri kaydedilmez');
+    assert.equal((await call('own', '/shoots/bulk', { brand_id: br0.id, posts: { enabled: true }, items: [{ influencer_id: ia.id, date: '2027-01-10', post_date: '2027-01-09' }] })).s, 400, 'paylaşım çekimden önce olamaz');
+    assert.equal((await call('fin', '/shoots/bulk', { brand_id: br0.id, items: [{ influencer_id: ia.id, date: '2027-01-10' }] })).s, 403);
+    const bk = await call('pm', '/shoots/bulk', { brand_id: br0.id, location: 'Maltepe Piazza', posts: { enabled: true, offset_days: 3, content_type: 'reels' },
+      items: [{ influencer_id: ia.id, date: '2027-01-10', start_time: '14:00', end_time: '16:00' }, { influencer_id: ib.id, date: '2027-01-11', start_time: '12:30', post_date: '2027-01-20' }] });
+    assert.equal(bk.s, 200, JSON.stringify(bk.d)); assert.equal(bk.d.created, 2); assert.equal(bk.d.posts, 2);
+    const sh = (await call('own', '/shoots?from=2027-01-01&to=2027-01-31')).d.rows;
+    assert.deepEqual(sh.map((x) => [x.influencer_id, x.date, x.start_time, x.location, x.brand_id]), [[ia.id, '2027-01-10', '14:00', 'Maltepe Piazza', br0.id], [ib.id, '2027-01-11', '12:30', 'Maltepe Piazza', br0.id]]);
+    const po = (await call('own', '/posts?from=2027-01-01&to=2027-01-31')).d.rows;
+    assert.deepEqual(po.map((x) => [x.influencer_id, x.date, x.brand_id, x.content_type, x.status]).sort(), [[ia.id, '2027-01-13', br0.id, 'reels', 'planlandi'], [ib.id, '2027-01-20', br0.id, 'reels', 'planlandi']].sort());
+    assert.ok(po.every((x) => bk.d.ids.includes(x.shoot_id)));
+    const off = await call('own', '/shoots/bulk', { brand_id: br0.id, posts: { enabled: false }, items: [{ influencer_id: ia.id, date: '2027-02-01' }] }); assert.equal(off.d.posts, 0);
+    assert.equal((await call('own', '/posts?from=2027-02-01&to=2027-02-28')).d.rows.length, 0);
+    const one1 = await call('own', '/shoots', { date: '2027-02-05', influencer_id: ib.id, brand_id: br0.id, post: { content_type: 'story' } }); assert.ok(one1.d.post_id);
+    const p1 = (await call('own', '/posts?from=2027-02-01&to=2027-02-28')).d.rows; assert.equal(p1.length, 1); assert.equal(p1[0].date, '2027-02-08'); assert.equal(p1[0].content_type, 'story');
+    for (const id of [...bk.d.ids, ...off.d.ids, one1.d.id]) await call('own', '/shoots/' + id, null, 'DELETE');
+    for (const x of [...po, ...p1]) await call('own', '/posts/' + x.id, null, 'DELETE'); }
 }
-ok('Çekim takvimi: ekle/düzenle/sil, saat-tarih-bağlantı doğrulaması, rol yetkisi, filtre ve sıralama, Infy çekim planı sunumu (iç not yok), Canva bağlı değilken uyarı');
+ok('Çekim takvimi: ekle/düzenle/sil, toplu çekim planı (satır satır, paylaşım takvimine otomatik), saat-tarih-bağlantı doğrulaması, rol yetkisi, filtre ve sıralama, Infy çekim planı sunumu (iç not yok), Canva bağlı değilken uyarı');
 // 9c. Paraşüt OAuth2 + PKCE (S256) + mükerrer fatura/gelir engeli
 assert.equal(integ.parasut.env, 'staging');
 assert.ok(integ.parasut.redirect_uri.endsWith('/api/integrations/parasut/callback'));

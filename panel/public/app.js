@@ -310,7 +310,7 @@ async function shootsPage(_id, _sub, qs = {}) {
   }
   const planReady = f.brand_id || f.campaign_id;
   const planQs = new URLSearchParams(Object.entries({ from, to, brand_id: f.brand_id, campaign_id: f.campaign_id }).filter(([, v]) => v)).toString();
-  shell('shoots', `<div class="row"><h1 class="grow">Çekim takvimi</h1>${W ? '<button class="btn p" onclick="A.shootNew()">+ Çekim ekle</button>' : ''}</div>
+  shell('shoots', `<div class="row"><h1 class="grow">Çekim takvimi</h1>${W ? '<button class="btn p" onclick="A.shootPlan()">Toplu planla</button><button class="btn" onclick="A.shootNew()">+ Tek çekim</button>' : ''}</div>
   <div id="sform"></div>
   <div class="row shbar"><div class="seg">${[['hafta', 'Hafta'], ['ay', 'Ay'], ['liste', 'Liste']].map(([k, t]) => `<button class="btn s ${view === k ? 'p' : ''}" onclick="sessionStorage.sview='${k}';route()">${t}</button>`).join('')}</div>
     <button class="btn s" onclick="A.shootNav(-1)" aria-label="Önceki">‹</button><button class="btn s" onclick="sessionStorage.sanchor='';route()">Bugün</button><button class="btn s" onclick="A.shootNav(1)" aria-label="Sonraki">›</button><b class="grow">${esc(label)}</b><span class="muted">${d.rows.length} çekim</span></div>
@@ -397,13 +397,107 @@ A.shootForm = (s) => {
     <label>Mekanda iletişim<input name="contact" value="${esc(s.contact || '')}" placeholder="Ad, telefon"></label>
     <label>Başlık (influencer yoksa)<input name="title" value="${esc(s.title || '')}" placeholder="ör. Ürün çekimi"></label>
     <label style="grid-column:1/-1">Not<textarea name="notes" rows="2">${esc(s.notes || '')}</textarea></label>
+    ${s.id ? '' : `<div class="sppost" style="grid-column:1/-1"><label class="row" style="margin:0;gap:6px"><input type="checkbox" name="post_on" value="1" checked> Paylaşım takvimine de ekle</label><label class="row" style="margin:0;gap:6px">Paylaşım tarihi <input type="date" name="post_date"></label><label class="row" style="margin:0;gap:6px">İçerik <select name="post_type">${poTypeOpts('reels')}</select></label><span class="muted">Tarih boşsa çekimden 3 gün sonra</span></div>`}
     <div class="row" style="grid-column:1/-1;margin:0"><button class="btn p">Kaydet</button><button type="button" class="btn" onclick="$('#sform').innerHTML=''">Vazgeç</button>${s.id ? `<span class="grow"></span><button type="button" class="btn" onclick="A.shootDel(${s.id})">Sil</button>` : ''}</div></form>`;
   $('#shform').onsubmit = async (e) => {
-    e.preventDefault(); const b = formData(e.target);
-    if (s.id) await api('/shoots/' + s.id, { method: 'PUT', body: b }); else await api('/shoots', { body: b });
-    toast(s.id ? 'Çekim güncellendi' : 'Çekim eklendi'); sessionStorage.sanchor = b.date; route();
+    e.preventDefault(); const { post_on, post_date, post_type, ...b } = formData(e.target);
+    if (!s.id && post_on && (b.influencer_id || b.title)) b.post = { date: post_date || null, offset_days: 3, content_type: post_type, platform: poPlatFor(post_type) };
+    const r = s.id ? await api('/shoots/' + s.id, { method: 'PUT', body: b }) : await api('/shoots', { body: b });
+    toast(s.id ? 'Çekim güncellendi' : `Çekim eklendi${r.post_id ? ' · paylaşım takvime düştü' : ''}`); sessionStorage.sanchor = b.date; route();
   };
   $('#sform').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+};
+// Toplu çekim planı (teklif ekranındaki gibi satır satır): influencer ara → ekle → tarih → saat. İsteğe bağlı paylaşım takvimine de düşer.
+A.shootPlan = () => {
+  const { brandsL, camps, team, f } = SH_CTX;
+  const opt = (list, sel) => list.map((x) => `<option value="${x.id}" ${String(sel ?? '') === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  const SP = A._sp = { rows: [], seq: 0 };
+  $('#sform').innerHTML = `<form class="card" id="spform" autocomplete="off"><h3 style="margin:0 0 8px">Toplu çekim planı</h3>
+    <div class="form" style="padding:0;border:0;box-shadow:none">
+      <label>Marka<select name="brand_id" id="spBrand"><option value="">—</option>${opt(brandsL, f.brand_id)}</select></label>
+      <label>Kampanya<select name="campaign_id" id="spCamp"><option value="">—</option>${opt(camps, f.campaign_id)}</select></label>
+      <label>Ekipten sorumlu<select name="assignee_id"><option value="">—</option>${opt(team, ME.user.id)}</select></label>
+      <label>Mekan<input name="location" placeholder="ör. Maltepe Piazza şubesi"></label>
+      <label>Adres<input name="address"></label>
+      <label>Harita bağlantısı<input name="maps_url" placeholder="https://maps.app.goo.gl/…"></label>
+    </div>
+    <div class="spsearch"><label>Influencer ara ve ekle<input type="search" id="spQ" placeholder="Ad ya da @kullanıcı adı yaz, listeden seç" aria-controls="spRes"></label>
+      <div id="spRes" class="spres" role="listbox"></div>
+      <button type="button" class="btn s" id="spCampAdd" hidden>Kampanyadaki influencerları ekle</button></div>
+    <div id="spRows"></div>
+    <div class="row sphelp"><label class="row" style="margin:0;gap:6px">İlk gün <input type="date" id="spStart" value="${esc(isoD(new Date()))}"></label>
+      <label class="row" style="margin:0;gap:6px">Aralık <select id="spGap"><option value="0">aynı gün</option><option value="1" selected>her gün</option><option value="2">2 günde bir</option><option value="7">haftada bir</option></select></label>
+      <label class="row" style="margin:0;gap:6px">Saat <input type="time" id="spTime"></label>
+      <button type="button" class="btn s" onclick="A.spSpread()">Tarih ve saatleri sırayla doldur</button></div>
+    <div class="sppost"><label class="row" style="margin:0;gap:6px"><input type="checkbox" id="spPost" checked> Paylaşım takvimine de ekle</label>
+      <label class="row" style="margin:0;gap:6px">Paylaşım: çekimden <select id="spOff">${[0, 1, 2, 3, 4, 5, 7, 10, 14].map((n) => `<option value="${n}" ${n === 3 ? 'selected' : ''}>${n}</option>`).join('')}</select> gün sonra</label>
+      <label class="row" style="margin:0;gap:6px">İçerik <select id="spType">${poTypeOpts('reels')}</select></label></div>
+    <div class="row" style="margin:10px 0 0"><button class="btn p">Çekimleri kaydet</button><button type="button" class="btn" onclick="$('#sform').innerHTML=''">Vazgeç</button><span class="muted" id="spMsg" role="status"></span></div></form>`;
+  const infById = (id) => SH_CTX.infs.find((x) => x.id === id);
+  const postOn = () => $('#spPost').checked;
+  const autoPost = (r) => { if (!r.postTouched) r.post_date = r.date ? addD(r.date, +$('#spOff').value) : ''; };
+  const draw = (focus) => {
+    const el = $('#spRows');
+    el.innerHTML = SP.rows.length ? `<table class="sptab"><tr><th>#</th><th>Influencer</th><th>Çekim tarihi*</th><th>Başlangıç</th><th>Bitiş</th>${postOn() ? '<th>Paylaşım tarihi</th>' : ''}<th></th></tr>${SP.rows.map((r, n) => { const i = infById(r.influencer_id) || {}; return `<tr data-k="${r.k}">
+      <td class="muted">${n + 1}</td><td><div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar(i)}<div><b>${esc(i.name || '')}</b><div>${hlink(i.accounts?.[0])}</div></div></div></td>
+      <td><input type="date" data-f="date" value="${esc(r.date)}" required aria-label="${esc(i.name || '')} çekim tarihi"></td>
+      <td><input type="time" data-f="start_time" value="${esc(r.start_time)}" aria-label="Başlangıç saati"></td>
+      <td><input type="time" data-f="end_time" value="${esc(r.end_time)}" aria-label="Bitiş saati"></td>
+      ${postOn() ? `<td><input type="date" data-f="post_date" value="${esc(r.post_date)}" min="${esc(r.date)}" aria-label="Paylaşım tarihi"></td>` : ''}
+      <td><button type="button" class="btn s" data-drop aria-label="${esc(i.name || '')} satırını çıkar">×</button></td></tr>`; }).join('')}</table>`
+      : '<p class="muted">Yukarıdan influencer arayıp ekleyin. Her satırda önce tarih, sonra saat seçilir.</p>';
+    el.querySelectorAll('[data-f]').forEach((inp) => inp.onchange = () => {
+      const r = SP.rows.find((x) => String(x.k) === inp.closest('tr').dataset.k); const fk = inp.dataset.f; r[fk] = inp.value;
+      if (fk === 'post_date') r.postTouched = true;
+      if (fk === 'date') { autoPost(r); const pi = inp.closest('tr').querySelector('[data-f=post_date]'); if (pi) { pi.value = r.post_date; pi.min = r.date; } if (r.date) inp.closest('tr').querySelector('[data-f=start_time]').focus(); }
+      if (fk === 'start_time' && r.start_time && !r.end_time) inp.closest('tr').querySelector('[data-f=end_time]').focus();
+    });
+    el.querySelectorAll('[data-drop]').forEach((b) => b.onclick = () => { const k = b.closest('tr').dataset.k; SP.rows = SP.rows.filter((x) => String(x.k) !== k); draw(); res(); });
+    if (focus) { const d = el.querySelector(`tr[data-k="${focus}"] [data-f=date]`); if (d) { d.focus(); try { d.showPicker?.(); } catch { /* bazı tarayıcılar izin vermez */ } } }
+  };
+  A._spDraw = draw;
+  const add = (id) => {
+    if (SP.rows.some((r) => r.influencer_id === id)) return toast('Bu influencer zaten listede');
+    const k = ++SP.seq; SP.rows.push({ k, influencer_id: id, date: '', start_time: $('#spTime').value || '', end_time: '', post_date: '', postTouched: false });
+    $('#spQ').value = ''; res(); draw(k);
+  };
+  const res = () => {
+    const q = trNorm($('#spQ').value.replace(/^@/, '')); const box = $('#spRes');
+    if (!q) { box.innerHTML = ''; return; }
+    const taken = new Set(SP.rows.map((r) => r.influencer_id));
+    const hits = SH_CTX.infs.filter((i) => !taken.has(i.id) && trNorm([i.name, ...(i.accounts || []).map((a) => a.handle)].join(' ')).includes(q)).slice(0, 8);
+    box.innerHTML = hits.length ? hits.map((i) => `<button type="button" class="spi" role="option" data-i="${i.id}">${avatar(i)}<span><b>${esc(i.name)}</b> ${i.accounts?.[0]?.handle ? `<span class="muted">@${esc(i.accounts[0].handle)}</span>` : ''}${i.city ? ` <span class="muted">· ${esc(i.city)}</span>` : ''}</span></button>`).join('') : '<div class="muted" style="padding:6px">Bulunamadı</div>';
+    box.querySelectorAll('[data-i]').forEach((b) => b.onclick = () => add(+b.dataset.i));
+  };
+  $('#spQ').oninput = res;
+  $('#spQ').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const b = $('#spRes [data-i]'); if (b) add(+b.dataset.i); } };
+  const campBtn = () => { $('#spCampAdd').hidden = !$('#spCamp').value; };
+  $('#spCamp').onchange = () => { const c = camps.find((x) => String(x.id) === $('#spCamp').value); if (c?.brand_id) $('#spBrand').value = c.brand_id; campBtn(); };
+  $('#spCampAdd').onclick = async () => {
+    const c = await api(`/campaigns/${$('#spCamp').value}/post-candidates`); let n = 0;
+    for (const r of c.rows) if (r.influencer_id && !SP.rows.some((x) => x.influencer_id === r.influencer_id)) { SP.rows.push({ k: ++SP.seq, influencer_id: r.influencer_id, date: '', start_time: $('#spTime').value || '', end_time: '', post_date: '', postTouched: false }); n++; }
+    draw(); toast(n ? `${n} influencer eklendi` : 'Eklenecek yeni influencer yok');
+  };
+  $('#spPost').onchange = () => draw();
+  $('#spOff').onchange = () => { SP.rows.forEach(autoPost); draw(); };
+  $('#spform').onsubmit = async (e) => {
+    e.preventDefault(); const msg = $('#spMsg');
+    if (!SP.rows.length) { msg.textContent = 'En az bir influencer ekleyin'; $('#spQ').focus(); return; }
+    const miss = SP.rows.findIndex((r) => !r.date); if (miss >= 0) { msg.textContent = `${miss + 1}. satıra çekim tarihi verin`; $(`#spRows tr[data-k="${SP.rows[miss].k}"] [data-f=date]`).focus(); return; }
+    const b = formData(e.target); const P = postOn();
+    const r = await api('/shoots/bulk', { body: { brand_id: b.brand_id, campaign_id: b.campaign_id, assignee_id: b.assignee_id, location: b.location, address: b.address, maps_url: b.maps_url,
+      posts: P ? { enabled: true, offset_days: +$('#spOff').value, content_type: $('#spType').value, platform: poPlatFor($('#spType').value) } : { enabled: false },
+      items: SP.rows.map((x) => ({ influencer_id: x.influencer_id, date: x.date, start_time: x.start_time || null, end_time: x.end_time || null, post_date: P ? x.post_date || null : null })) } });
+    toast(`${r.created} çekim eklendi${r.posts ? ` · ${r.posts} paylaşım takvime düştü` : ''}`); sessionStorage.sanchor = SP.rows.map((x) => x.date).sort()[0]; route();
+  };
+  campBtn(); draw();
+  $('#sform').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  $('#spQ').focus({ preventScroll: true });
+};
+A.spSpread = () => {
+  const start = $('#spStart').value; if (!start) return; const gap = +$('#spGap').value; const t = $('#spTime').value;
+  A._sp.rows.forEach((r, i) => { r.date = addD(start, i * gap); if (t && !r.start_time) r.start_time = t; if (!r.postTouched) r.post_date = addD(r.date, +$('#spOff').value); });
+  A._spDraw();
 };
 A.shootDel = async (id) => { if (!confirm('Çekim silinsin mi?')) return; await api('/shoots/' + id, { method: 'DELETE' }); toast('Çekim silindi'); route(); };
 A.shootCopy = async () => {
