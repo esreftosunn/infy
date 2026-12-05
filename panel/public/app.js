@@ -2802,6 +2802,7 @@ function renderComposer() {
 
   <h3 style="margin-top:16px">İçerik üreticileri <span class="pill">${QC.selected.size} seçili</span></h3>
   <div class="row"><input placeholder="Ad, şehir, kategori veya @hesap ara" value="${esc(QC.q)}" oninput="A.qcF('q',this.value);A.qcList()" class="grow" id="qcq"><label class="row" style="margin:0;gap:6px">Sırala <select onchange="A.qcF('sort',this.value);A.qcList()" aria-label="Sıralama">${Object.entries(PERF_SORT).map(([k, t]) => `<option value="${k}" ${QC.sort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+  <div class="qcsel" aria-live="polite">${qcSelHtml()}</div>
   <div id="qclist" class="scroll" style="max-height:300px">${qcListHtml(list)}</div>
 
   <h3 style="margin-top:16px">İçerikler (üretici başına adet)</h3>
@@ -2835,12 +2836,19 @@ function renderComposer() {
     <span class="grow"></span><button class="btn p" id="qcsave" onclick="A.qcSave(this)">Teklifi oluştur</button></div>` : ''}`;
 }
 const trLower = (s) => String(s || '').toLocaleLowerCase('tr');
+// Seçilen üreticiler: listenin üstünde her zaman görünen şerit (× ile çıkarılır)
+function qcSelHtml() {
+  if (!QC.selected.size) return '<span class="muted">Henüz seçim yok: aşağıdaki listeden işaretle ya da arayıp seç.</span>';
+  return [...QC.selected].map((id) => { const i = QC.infs.find((x) => x.id === id); if (!i) return '';
+    return `<span class="qchip">${avatar(i)}<span><b>${esc(i.name)}</b>${i.accounts?.[0]?.handle ? ` <span class="muted">@${esc(i.accounts[0].handle)}</span>` : ''}</span><button type="button" onclick="A.qcSel(${i.id},false)" aria-label="${esc(i.name)} seçimini kaldır" title="Seçimden çıkar">×</button></span>`; }).join('');
+}
 function qcListHtml(list) {
   if (!list.length) return '<p class="muted">Eşleşen üretici yok.</p>';
   list = perfSort(list, QC.perf, QC.sort);
+  list = [...list.filter((i) => QC.selected.has(i.id)), ...list.filter((i) => !QC.selected.has(i.id))]; // seçilenler en üstte
   return `<table><tr><th></th><th>Üretici</th><th>Şehir</th><th class="n">Takipçi</th><th class="n" title="Performans puanı: izlenme oranı, etkileşim ve 1.000 izlenme başına fiyat">Puan</th>${['reels', 'story'].map((k) => `<th class="n">${ITEMS[k]}</th>`).join('')}</tr>${list.map((i) => {
     const f = Math.max(0, ...i.accounts.map((a) => a.followers || 0));
-    return `<tr><td><input type="checkbox" ${QC.selected.has(i.id) ? 'checked' : ''} onchange="A.qcSel(${i.id},this.checked)" aria-label="${esc(i.name)} seç"></td><td>${esc(i.name)} ${blPill(i)}<div class="muted">${i.accounts.map(hlink).join(' ')}</div></td><td>${esc(i.city || '')}</td><td class="n">${f ? numf(f) : '—'}</td><td class="n">${perfPill(QC.perf?.[i.id])}</td>${['reels', 'story'].map((k) => `<td class="n">${qcPrice(i, k)?.sell_price ? money(qcPrice(i, k).sell_price, qcPrice(i, k).currency) : '—'}</td>`).join('')}</tr>`;
+    return `<tr${QC.selected.has(i.id) ? ' class="sel"' : ''}><td><input type="checkbox" ${QC.selected.has(i.id) ? 'checked' : ''} onchange="A.qcSel(${i.id},this.checked)" aria-label="${esc(i.name)} seç"></td><td>${esc(i.name)} ${blPill(i)}<div class="muted">${i.accounts.map(hlink).join(' ')}</div></td><td>${esc(i.city || '')}</td><td class="n">${f ? numf(f) : '—'}</td><td class="n">${perfPill(QC.perf?.[i.id])}</td>${['reels', 'story'].map((k) => `<td class="n">${qcPrice(i, k)?.sell_price ? money(qcPrice(i, k).sell_price, qcPrice(i, k).currency) : '—'}</td>`).join('')}</tr>`;
   }).join('')}</table>`;
 }
 function qcTotHtml(T, cur, b) {
@@ -2860,7 +2868,7 @@ A.qcOpen = () => { $('#qcomp').style.display = ''; quoteComposer(); };
 A.qcClose = () => { QC = null; $('#qcomp').style.display = 'none'; $('#qcomp').innerHTML = ''; };
 A.qcBrand = (v) => { QC.brand_id = v; const b = QC.brands.find((x) => x.id === +QC.brand_id); if (b?.currency) QC.currency = b.currency; if (b?.est_budget && !QC.target) QC.target = b.est_budget; renderComposer(); };
 A.qcList = () => { const qn = trLower(QC.q); $('#qclist').innerHTML = qcListHtml(QC.infs.filter((i) => !qn || trLower([i.name, i.city, i.categories, ...i.accounts.map((a) => a.handle)].join(' ')).includes(qn))); };
-A.qcSel = (id, on) => { const bi = on && QC.infs.find((x) => x.id === id && x.blacklisted); if (bi && !confirm(`${bi.name} kara listede (${bi.blacklist_reason || 'sebep yok'}). Yine de eklensin mi?`)) { renderComposer(); return; } on ? QC.selected.add(id) : QC.selected.delete(id); const keep = $('#qcq')?.value; renderComposer(); const q = $('#qcq'); if (q) { q.value = keep; } };
+A.qcSel = (id, on) => { const bi = on && QC.infs.find((x) => x.id === id && x.blacklisted); if (bi && !confirm(`${bi.name} kara listede (${bi.blacklist_reason || 'sebep yok'}). Yine de eklensin mi?`)) { renderComposer(); return; } on ? QC.selected.add(id) : QC.selected.delete(id); const keep = $('#qcq')?.value; const y = window.scrollY; renderComposer(); const q = $('#qcq'); if (q) { q.value = keep; } window.scrollTo(0, y); };
 A.qcBuild = () => {
   const old = new Map(QC.lines.filter((l) => l.influencer_id).map((l) => [l.influencer_id + ':' + l.item_type, l]));
   const general = QC.lines.filter((l) => !l.influencer_id);
