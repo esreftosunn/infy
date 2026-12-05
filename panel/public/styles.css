@@ -457,3 +457,17 @@ img.avprev{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px 
 .ledt td,.ledt th{font-size:13px}
 tr.tot td{font-weight:700;border-top:2px solid var(--t,#db0175)}
 tr.sel td{background:#fde8f3}
+/* İçerik takvimi: çekim / paylaşım / yayın / teslim ayrımı (renk + simge; renk tek başına anlam taşımaz) */
+.cal a.pill{display:block;text-decoration:none;margin:2px 0;border-left:3px solid transparent}
+.cal .ck-shoot{background:#efe9f6;color:#3d2760;border-left-color:#6b4bb3}
+.cal .ck-post{background:var(--l);color:var(--pd);border-left-color:var(--p)}
+.cal .ck-due{border-left-color:#c9b8c4}
+.cal .ck-pub{border-left-color:var(--ink)}
+.cal .pill.r{border-left-color:#b0162f}.cal .pill.g{border-left-color:#2e9a5e}
+.agenda .agl{padding:5px 0;border-top:1px dashed var(--line);line-height:1.45}
+.agenda .row + .agl,.agenda h4 + .agl{border-top:0}
+.ckt{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:#fff;font-size:12.5px;cursor:pointer}
+.shoot.post.st-paylasildi{border-left-color:#2e9a5e}
+.pplist{display:flex;flex-wrap:wrap;gap:4px 14px;max-height:220px;overflow:auto;padding:6px 0}
+.ppi{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+#ppRows table input,#ppRows table select{min-width:0}

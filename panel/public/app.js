@@ -60,7 +60,7 @@ function shell(active, html) {
   const G = [
     ['Günlük iş', [['today', 'Bugün'], ['ask', 'Infy’ye sor'], ['tasks', 'Yapılacaklar'], ['calendar', 'İçerik takvimi'], ['mail', 'Mail']]],
     ['Satış', [['brands', 'Markalar'], ['influencers', 'Influencer havuzu'], ['shortlists', 'Kısa listeler'], ['quotes', 'Teklifler'], ['assistant', 'Infy Asistan'], ['import', 'Excel/CSV aktar']]],
-    ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['reports', 'Raporlar'], ['rights', 'Kullanım hakları']]],
+    ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['posts', 'Paylaşım takvimi'], ['reports', 'Raporlar'], ['rights', 'Kullanım hakları']]],
     ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('finance.r') ? [['cash', 'Kasa ve Bankalar']] : []), ...(can('finance.r') && can('inf.cost') ? [['ledger', 'Gelir / Gider']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
     ['Ayarlar', [['integrations', 'Entegrasyonlar'], ['claude', 'Claude bağlantısı'], ['security', 'Güvenlik'], ...(can('team.view') ? [['audit', 'İşlem geçmişi']] : [])]],
   ];
@@ -109,7 +109,7 @@ async function route() {
   const [hashPath, hashQs] = location.hash.split('?');
   const [, page, id, sub] = hashPath.split('/');
   const qs = Object.fromEntries(new URLSearchParams(hashQs || ''));
-  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
+  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
   try { await (P[page] || today)(id, sub, qs); } catch (e) { console.error(e); }
 }
 
@@ -247,7 +247,7 @@ async function today() {
   <h2>Yapılacaklar panosu</h2>
   ${renderTaskBoard(d.tasks_todo || [], d.tasks_in_progress || [], d.tasks_done || [])}
   <h2>Günlük özet</h2>
-  <div class="cards">${list('Yaklaşan çekimler (7 gün)', d.shoots, (s) => `<div class="row" style="margin:4px 0"><span class="nw"><b>${esc(shootDay(s.date, true))}</b> ${esc(s.start_time || '')}</span><span class="grow">${esc(s.handle ? '@' + s.handle : s.influencer || s.title || '')}${s.brand ? ' · ' + esc(s.brand) : ''}${s.location ? ` <span class="muted">${esc(s.location)}</span>` : ''}</span></div>`, 'Önümüzdeki 7 günde çekim yok')}${list('Bugün son gün', d.due_today, task)}${list('Geciken görevler', d.overdue, task)}
+  <div class="cards">${list('Yaklaşan paylaşımlar (7 gün)', d.posts || [], (p) => `<div class="row" style="margin:4px 0"><span class="nw"><b>${esc(shootDay(p.date, true))}</b> ${esc(p.time || '')}</span><span class="grow">${esc(p.handle ? '@' + p.handle : p.influencer || p.title || '')} · ${esc(p.type_tr)}${p.brand ? ' · ' + esc(p.brand) : ''}</span></div>`, 'Önümüzdeki 7 günde planlı paylaşım yok')}${list('Yaklaşan çekimler (7 gün)', d.shoots, (s) => `<div class="row" style="margin:4px 0"><span class="nw"><b>${esc(shootDay(s.date, true))}</b> ${esc(s.start_time || '')}</span><span class="grow">${esc(s.handle ? '@' + s.handle : s.influencer || s.title || '')}${s.brand ? ' · ' + esc(s.brand) : ''}${s.location ? ` <span class="muted">${esc(s.location)}</span>` : ''}</span></div>`, 'Önümüzdeki 7 günde çekim yok')}${list('Bugün son gün', d.due_today, task)}${list('Geciken görevler', d.overdue, task)}
   <div class="card"><h3>Cevap bekleyen mailler</h3>${d.mail.connected ? `<p><span class="pill g">Bağlı</span> ${esc(d.mail.email)}</p><a class="btn p s" href="#/mail">Son 10 mail zincirini aç</a>` : `<div class="warn">${esc(d.mail.message)}</div><a href="#/integrations">Ayarlar › Entegrasyonlar</a>`}</div>
   ${list('Onay bekleyen içerikler', d.awaiting_approval, del)}${list('Yaklaşan yayınlar (7 gün)', d.upcoming_publish, del)}
   ${list('Kullanım hakkı bitiyor (14 gün)', d.rights_expiring, del)}${list('Geciken içerikler', d.late_deliverables, (x) => `<div><a href="#/campaign/${x.campaign_id}/deliv">${esc(x.influencer)} · ${ITEMS[x.type] || x.type}</a> <span class="pill r">${STAT[x.status]}</span> <span class="muted">${esc(x.campaign)} ${esc(x.due_date || x.publish_date || '')}</span></div>`, 'Geciken içerik yok')}
@@ -371,6 +371,169 @@ A.shootCanva = async (btn) => {
   const f = SH_CTX.f; btn.disabled = true; btn.textContent = 'Canva’ya aktarılıyor…';
   try { const r = await api('/shoots/plan/canva', { body: { from: SH_CTX.from, to: SH_CTX.to, brand_id: f.brand_id, campaign_id: f.campaign_id } }); toast('Çekim planı Canva’da açılıyor'); if (r.edit_url) window.open(r.edit_url, '_blank', 'noopener'); }
   finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Canva’da düzenle'; } }
+};
+
+// ---------- Paylaşım takvimi: seçilen influencerların hangi gün, hangi platformda ne paylaşacağı ----------
+const PO_ST = { planlandi: ['Planlandı', ''], onaylandi: ['Onaylandı', 'g'], paylasildi: ['Paylaşıldı', 'g'], ertelendi: ['Ertelendi', 'w'], iptal: ['İptal', 'r'] };
+const PO_TYPES = { reels: 'Reels', story: 'Story', post: 'Gönderi', carousel: 'Kaydırmalı gönderi', collab: 'Collab paylaşım', tiktok: 'TikTok video', youtube: 'YouTube video', shorts: 'YouTube Shorts', diger: 'Diğer' };
+const PO_PLAT = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube', diger: 'Diğer' };
+let PO_CTX = null;
+async function postsPage(_id, _sub, qs = {}) {
+  const view = sessionStorage.pview || (innerWidth <= 900 ? 'liste' : 'hafta');
+  const f = JSON.parse(sessionStorage.pf || '{}');
+  if (qs.kampanya) { f.campaign_id = qs.kampanya; sessionStorage.pf = JSON.stringify(f); }
+  const anchor = sessionStorage.panchor || isoD(new Date());
+  let from, to, label;
+  if (view === 'ay') { const a = parseD(anchor); from = isoD(new Date(a.getFullYear(), a.getMonth(), 1)); to = isoD(new Date(a.getFullYear(), a.getMonth() + 1, 0)); label = a.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' }); }
+  else if (view === 'hafta') { const a = parseD(anchor); const dow = (a.getDay() + 6) % 7; from = addD(anchor, -dow); to = addD(from, 6); label = `${parseD(from).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} – ${parseD(to).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })}`; }
+  else { from = anchor; to = addD(anchor, 59); label = `${parseD(from).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} – ${parseD(to).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' })}`; }
+  const qp = new URLSearchParams(Object.entries({ from, to, ...f }).filter(([, v]) => v)).toString();
+  const [d, brandsL, camps, infs, team] = await Promise.all([api('/posts?' + qp), api('/brands'), api('/campaigns'), api('/influencers'), api('/team')]);
+  PO_CTX = { rows: d.rows, brandsL, camps, infs, team, from, to, f };
+  const W = can('campaign.w') || can('deliv.w');
+  const opt = (list, sel) => list.map((x) => `<option value="${x.id}" ${String(sel) === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  const st = (p) => { const [t, c] = PO_ST[p.status] || [p.status, '']; return `<span class="pill ${c}">${t}</span>`; };
+  const item = (p) => `<div class="shoot post st-${esc(p.status)}" ${W ? `role="button" tabindex="0" onclick="if(!event.target.closest('a,button'))A.postEdit(${p.id})" onkeydown="if(event.key==='Enter'&&event.target===this)A.postEdit(${p.id})"` : ''}>
+    <div class="row" style="margin:0"><b class="grow">${esc(p.time || 'Saat yok')}</b>${st(p)}</div>
+    <div><b>${esc(p.influencer || p.title || '')}</b> ${hlink({ handle: p.handle, platform: p.handle_platform })}</div>
+    <div>${esc(p.platform_tr)} · ${esc(p.type_tr)}</div>
+    ${p.brand || p.campaign ? `<div class="muted">${esc([p.brand, p.campaign].filter(Boolean).join(' · '))}</div>` : ''}
+    ${p.link ? `<div><a href="${esc(safeUrl(p.link))}" target="_blank" rel="noopener">Paylaşımı aç</a></div>` : ''}
+    ${W && !['paylasildi', 'iptal'].includes(p.status) ? `<div><button type="button" class="btn s" onclick="A.postDone(${p.id})">✓ Paylaşıldı</button></div>` : ''}</div>`;
+  const byDay = {}; for (const p of d.rows) (byDay[p.date] ||= []).push(p);
+  const todayIso = isoD(new Date());
+  let body = '';
+  if (view === 'hafta') {
+    body = `<div class="week">${Array.from({ length: 7 }, (_, i) => { const day = addD(from, i); return `<div class="wday ${day === todayIso ? 'today' : ''}"><h4>${esc(shootDay(day, true))}</h4>${(byDay[day] || []).map(item).join('') || '<div class="muted">—</div>'}${W ? `<button class="btn s wadd" onclick="A.postNew('${day}')" aria-label="${esc(shootDay(day))} için paylaşım ekle">+</button>` : ''}</div>`; }).join('')}</div>`;
+  } else if (view === 'ay') {
+    const first = (parseD(from).getDay() + 6) % 7; const days = parseD(to).getDate();
+    body = `<div class="cal">${['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'].map((x) => `<b>${x}</b>`).join('')}${'<div></div>'.repeat(first)}${Array.from({ length: days }, (_, i) => { const day = addD(from, i); return `<div class="${day === todayIso ? 'today' : ''}"><b>${i + 1}</b>${(byDay[day] || []).map((p) => `<span class="pill ${PO_ST[p.status]?.[1] || ''}" ${W ? `role="button" tabindex="0" onclick="A.postEdit(${p.id})"` : ''} title="${esc([p.time, p.influencer, p.type_tr, p.brand].filter(Boolean).join(' · '))}">${esc(p.time || '')} ${esc(p.handle ? '@' + p.handle : p.influencer || p.title || '')} · ${esc(p.type_tr)}</span>`).join('')}</div>`; }).join('')}</div>`;
+  } else {
+    body = Object.keys(byDay).length ? Object.entries(byDay).map(([day, list]) => `<h3 class="dayh ${day === todayIso ? 'today' : ''}">${esc(shootDay(day))}</h3><div class="shootlist">${list.map(item).join('')}</div>`).join('') : '<div class="card muted">Bu aralıkta paylaşım yok. “Toplu planla” ile seçtiğin influencerlara gün atayabilirsin.</div>';
+  }
+  shell('posts', `<div class="row"><h1 class="grow">Paylaşım takvimi</h1>${W ? '<button class="btn p" onclick="A.postPlan()">Toplu planla</button><button class="btn" onclick="A.postNew()">+ Paylaşım ekle</button>' : ''}</div>
+  <p class="muted">Kim, hangi gün, hangi platformda ne paylaşacak. Kayıtlar <a href="#/calendar">İçerik takviminde</a> çekimlerle birlikte görünür.</p>
+  <div id="pform"></div>
+  <div class="row shbar"><div class="seg">${[['hafta', 'Hafta'], ['ay', 'Ay'], ['liste', 'Liste']].map(([k, t]) => `<button class="btn s ${view === k ? 'p' : ''}" onclick="sessionStorage.pview='${k}';route()">${t}</button>`).join('')}</div>
+    <button class="btn s" onclick="A.postNav(-1)" aria-label="Önceki">‹</button><button class="btn s" onclick="sessionStorage.panchor='';route()">Bugün</button><button class="btn s" onclick="A.postNav(1)" aria-label="Sonraki">›</button><b class="grow">${esc(label)}</b><span class="muted">${d.rows.length} paylaşım</span></div>
+  <form class="row" onchange="A.postFilter(this)">
+    <select name="brand_id"><option value="">Tüm markalar</option>${opt(brandsL, f.brand_id)}</select>
+    <select name="campaign_id"><option value="">Tüm kampanyalar</option>${opt(camps, f.campaign_id)}</select>
+    <select name="influencer_id"><option value="">Tüm influencerlar</option>${opt(infs, f.influencer_id)}</select>
+    <select name="platform"><option value="">Tüm platformlar</option>${Object.entries(PO_PLAT).map(([k, t]) => `<option value="${k}" ${f.platform === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+  </form>
+  ${body}`);
+}
+A.postNav = (dir) => {
+  const view = sessionStorage.pview || (innerWidth <= 900 ? 'liste' : 'hafta'); const a = parseD(sessionStorage.panchor || isoD(new Date()));
+  if (view === 'ay') a.setMonth(a.getMonth() + dir); else a.setDate(a.getDate() + (view === 'hafta' ? 7 : 60) * dir);
+  sessionStorage.panchor = isoD(a); route();
+};
+A.postFilter = (form) => { sessionStorage.pf = JSON.stringify(Object.fromEntries(Object.entries(formData(form)).filter(([, v]) => v))); route(); };
+const poScroll = () => $('#pform').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+const poTypeOpts = (sel) => Object.entries(PO_TYPES).map(([k, t]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${t}</option>`).join('');
+const poPlatOpts = (sel) => Object.entries(PO_PLAT).map(([k, t]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${t}</option>`).join('');
+const poPlatFor = (type) => (type === 'tiktok' ? 'tiktok' : type === 'youtube' || type === 'shorts' ? 'youtube' : 'instagram');
+A.poPlat = (sel) => { sel.form.platform.value = poPlatFor(sel.value); };
+A.postNew = (date) => A.postForm({ date: date || isoD(new Date()), status: 'planlandi', content_type: 'reels', platform: 'instagram', brand_id: PO_CTX?.f.brand_id, campaign_id: PO_CTX?.f.campaign_id, assignee_id: ME.user.id });
+A.postEdit = (id) => A.postForm(PO_CTX.rows.find((x) => x.id === id));
+A.postForm = (p) => {
+  const { brandsL, camps, infs, team } = PO_CTX;
+  const opt = (list, sel) => list.map((x) => `<option value="${x.id}" ${String(sel ?? '') === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  $('#pform').innerHTML = `<form class="card form" id="poform"><h3 style="grid-column:1/-1;margin:0">${p.id ? 'Paylaşımı düzenle' : 'Yeni paylaşım'}</h3>
+    <label>Tarih*<input type="date" name="date" value="${esc(p.date || '')}" required></label>
+    <label>Saat<input type="time" name="time" value="${esc(p.time || '')}"></label>
+    <label>Durum<select name="status">${Object.entries(PO_ST).map(([k, [t]]) => `<option value="${k}" ${p.status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label>Influencer<select name="influencer_id"><option value="">Seçin…</option>${opt(infs, p.influencer_id)}</select></label>
+    <label>İçerik türü<select name="content_type" onchange="A.poPlat(this)">${poTypeOpts(p.content_type)}</select></label>
+    <label>Platform<select name="platform">${poPlatOpts(p.platform)}</select></label>
+    <label>Marka<select name="brand_id"><option value="">—</option>${opt(brandsL, p.brand_id)}</select></label>
+    <label>Kampanya<select name="campaign_id"><option value="">—</option>${opt(camps, p.campaign_id)}</select></label>
+    <label>Ekipten sorumlu<select name="assignee_id"><option value="">—</option>${opt(team, p.assignee_id)}</select></label>
+    <label>Paylaşım bağlantısı<input name="link" value="${esc(p.link || '')}" placeholder="https://www.instagram.com/reel/…"></label>
+    <label>Başlık (influencer yoksa)<input name="title" value="${esc(p.title || '')}"></label>
+    <label style="grid-column:1/-1">Not<textarea name="notes" rows="2">${esc(p.notes || '')}</textarea></label>
+    ${p.deliverable_id ? `<input type="hidden" name="deliverable_id" value="${esc(p.deliverable_id)}"><p class="muted" style="grid-column:1/-1;margin:0">Kampanya içeriğine bağlı: ${esc(PO_TYPES[p.deliverable_type] || p.deliverable_type || '')}</p>` : ''}
+    <div class="row" style="grid-column:1/-1;margin:0"><button class="btn p">Kaydet</button><button type="button" class="btn" onclick="$('#pform').innerHTML=''">Vazgeç</button>${p.id ? `<span class="grow"></span><button type="button" class="btn" onclick="A.postDel(${p.id})">Sil</button>` : ''}</div></form>`;
+  $('#poform').onsubmit = async (e) => {
+    e.preventDefault(); const b = formData(e.target);
+    if (p.id) await api('/posts/' + p.id, { method: 'PUT', body: b }); else await api('/posts', { body: b });
+    toast(p.id ? 'Paylaşım güncellendi' : 'Paylaşım eklendi'); sessionStorage.panchor = b.date; route();
+  };
+  poScroll();
+};
+A.postDel = async (id) => { if (!confirm('Paylaşım takvimden silinsin mi?')) return; await api('/posts/' + id, { method: 'DELETE' }); toast('Paylaşım silindi'); route(); };
+A.postDone = async (id) => {
+  const link = prompt('Paylaşım bağlantısı (isteğe bağlı)', '');
+  if (link === null) return;
+  await api('/posts/' + id, { method: 'PUT', body: { status: 'paylasildi', ...(link.trim() ? { link: link.trim() } : {}) } });
+  toast('Paylaşıldı olarak işaretlendi'); route();
+};
+// Toplu planlama: marka/kampanya + ortak tür/platform; influencer seç, her birine gün (ve saat) ver
+A.postPlan = async () => {
+  const { brandsL, camps, infs, team, f } = PO_CTX;
+  const opt = (list, sel) => list.map((x) => `<option value="${x.id}" ${String(sel ?? '') === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  $('#pform').innerHTML = `<form class="card" id="ppform"><h3 style="margin:0 0 8px">Toplu paylaşım planı</h3>
+    <div class="form" style="padding:0;border:0;box-shadow:none">
+    <label>Marka<select name="brand_id"><option value="">—</option>${opt(brandsL, f.brand_id)}</select></label>
+    <label>Kampanya<select name="campaign_id" id="ppCamp"><option value="">— (havuzdan seç)</option>${opt(camps, f.campaign_id)}</select></label>
+    <label>İçerik türü<select name="content_type" id="ppType">${poTypeOpts('reels')}</select></label>
+    <label>Platform<select name="platform" id="ppPlat">${poPlatOpts('instagram')}</select></label>
+    <label>Ekipten sorumlu<select name="assignee_id"><option value="">—</option>${opt(team, ME.user.id)}</select></label>
+    <label>Varsayılan saat<input type="time" id="ppTime"></label></div>
+    <div id="ppPick" style="margin-top:10px"></div>
+    <div class="row" style="margin:10px 0 4px"><label class="row" style="margin:0;gap:6px">İlk gün <input type="date" id="ppStart" value="${esc(isoD(new Date()))}"></label>
+      <label class="row" style="margin:0;gap:6px">Aralık <select id="ppGap"><option value="0">aynı gün</option><option value="1" selected>her gün</option><option value="2">2 günde bir</option><option value="3">3 günde bir</option><option value="7">haftada bir</option></select></label>
+      <button type="button" class="btn s" onclick="A.ppSpread()">Seçilenlere sırayla dağıt</button></div>
+    <div id="ppRows"></div>
+    <div class="row" style="margin:10px 0 0"><button class="btn p" id="ppSave">Planı kaydet</button><button type="button" class="btn" onclick="$('#pform').innerHTML=''">Vazgeç</button><span class="muted" id="ppMsg"></span></div></form>`;
+  const PP = { sel: new Map(), cands: null };
+  A._pp = PP;
+  const rowsHtml = () => {
+    const list = [...PP.sel.values()];
+    $('#ppRows').innerHTML = list.length ? `<table><tr><th>Influencer</th><th>İçerik</th><th>Tarih*</th><th>Saat</th><th></th></tr>${list.map((r) => `<tr data-k="${esc(r.key)}"><td><b>${esc(r.influencer || '')}</b> ${r.handle ? '@' + esc(r.handle) : ''}</td>
+      <td><select data-f="content_type">${poTypeOpts(r.content_type || $('#ppType').value)}</select></td>
+      <td><input type="date" data-f="date" value="${esc(r.date || '')}" required></td><td><input type="time" data-f="time" value="${esc(r.time || '')}"></td>
+      <td><button type="button" class="btn s" onclick="A.ppDrop('${esc(r.key)}')" aria-label="Çıkar">×</button></td></tr>`).join('')}</table>` : '<p class="muted">Yukarıdan influencer seçin; seçilenler burada gün ve saatleriyle listelenir.</p>';
+    $('#ppRows').querySelectorAll('[data-f]').forEach((el) => el.onchange = () => { const r = PP.sel.get(el.closest('tr').dataset.k); r[el.dataset.f] = el.value; });
+  };
+  A._ppRows = rowsHtml;
+  const pick = async () => {
+    const cid = $('#ppCamp').value;
+    if (cid) {
+      const c = await api(`/campaigns/${cid}/post-candidates`);
+      PP.cands = c.rows;
+      $('#ppPick').innerHTML = c.rows.length ? `<b>Kampanya içerikleri</b> <span class="muted">— işaretlediklerine gün ver</span><div class="pplist">${c.rows.map((r) => `<label class="ppi"><input type="checkbox" data-d="${r.deliverable_id}" ${PP.sel.has('d' + r.deliverable_id) ? 'checked' : ''}> ${esc(r.influencer || '?')} ${r.handle ? '<span class="muted">@' + esc(r.handle) + '</span>' : ''} · ${esc(r.type_tr)}${r.planned ? ` <span class="pill">planlı ${esc(r.planned)}</span>` : ''}</label>`).join('')}</div>` : '<p class="muted">Bu kampanyada içerik yok; havuzdan seçmek için kampanyayı boş bırakın.</p>';
+      $('#ppPick').querySelectorAll('input[data-d]').forEach((el) => el.onchange = () => {
+        const r = PP.cands.find((x) => String(x.deliverable_id) === el.dataset.d); const key = 'd' + r.deliverable_id;
+        if (el.checked) PP.sel.set(key, { key, deliverable_id: r.deliverable_id, influencer_id: r.influencer_id, influencer: r.influencer, handle: r.handle, content_type: r.content_type, date: r.publish_date || '', time: $('#ppTime').value }); else PP.sel.delete(key);
+        rowsHtml();
+      });
+    } else {
+      $('#ppPick').innerHTML = `<b>Influencer havuzu</b> <input type="search" id="ppQ" placeholder="Ad ile ara" style="margin-left:8px"><div class="pplist" id="ppInf"></div>`;
+      const draw = () => { const q = trNorm($('#ppQ').value || ''); $('#ppInf').innerHTML = infs.filter((i) => !q || trNorm(i.name).includes(q)).slice(0, 200).map((i) => `<label class="ppi"><input type="checkbox" data-i="${i.id}" ${PP.sel.has('i' + i.id) ? 'checked' : ''}> ${esc(i.name)}</label>`).join('') || '<span class="muted">Bulunamadı</span>';
+        $('#ppInf').querySelectorAll('input[data-i]').forEach((el) => el.onchange = () => { const i = infs.find((x) => String(x.id) === el.dataset.i); const key = 'i' + i.id; if (el.checked) PP.sel.set(key, { key, influencer_id: i.id, influencer: i.name, content_type: $('#ppType').value, date: '', time: $('#ppTime').value }); else PP.sel.delete(key); rowsHtml(); }); };
+      $('#ppQ').oninput = draw; draw();
+    }
+  };
+  $('#ppCamp').onchange = () => { PP.sel.clear(); pick(); rowsHtml(); };
+  $('#ppType').onchange = () => { $('#ppPlat').value = poPlatFor($('#ppType').value); };
+  $('#ppform').onsubmit = async (e) => {
+    e.preventDefault();
+    const list = [...PP.sel.values()];
+    if (!list.length) { $('#ppMsg').textContent = 'En az bir influencer seçin'; return; }
+    if (list.some((r) => !r.date)) { $('#ppMsg').textContent = 'Her satıra tarih verin (ya da “sırayla dağıt”)'; return; }
+    const b = formData(e.target);
+    const r = await api('/posts/bulk', { body: { brand_id: b.brand_id, campaign_id: b.campaign_id, platform: b.platform, assignee_id: b.assignee_id, items: list.map((x) => ({ influencer_id: x.influencer_id, deliverable_id: x.deliverable_id, content_type: x.content_type, date: x.date, time: x.time || $('#ppTime').value || null })) } });
+    toast(`${r.created} paylaşım takvime eklendi`); sessionStorage.panchor = list.map((x) => x.date).sort()[0]; route();
+  };
+  await pick(); rowsHtml(); poScroll();
+};
+A.ppDrop = (key) => { A._pp.sel.delete(key); const cb = document.querySelector(`#ppPick input[data-${key[0]}="${key.slice(1)}"]`); if (cb) cb.checked = false; A._ppRows(); };
+A.ppSpread = () => {
+  const start = $('#ppStart').value; if (!start) return; const gap = +$('#ppGap').value;
+  [...A._pp.sel.values()].forEach((r, i) => { r.date = addD(start, i * gap); if (!r.time && $('#ppTime').value) r.time = $('#ppTime').value; });
+  A._ppRows();
 };
 
 // ---------- Bildirimler (web sitesi başvuruları vb.) ----------
@@ -1803,19 +1966,50 @@ const fileToDataUrl = (f) => new Promise((ok, no) => { const r = new FileReader(
 
 // ---------- İçerik takvimi (tüm kampanyalar) ----------
 async function calendarPage(_id, _sub, qs = {}) {
-  const d = await api('/calendar' + (qs.m ? '?month=' + qs.m : ''));
+  const f = JSON.parse(sessionStorage.calf || '{}');
+  const show = JSON.parse(sessionStorage.calk || '{"pub":1,"due":1,"post":1,"shoot":1}');
+  const qp = new URLSearchParams(Object.entries({ month: qs.m, ...f }).filter(([, v]) => v)).toString();
+  const [d, brandsL, camps, infs] = await Promise.all([api('/calendar' + (qp ? '?' + qp : '')), api('/brands'), api('/campaigns'), api('/influencers')]);
   const [y, m] = d.month.split('-').map(Number);
   const mv = (k) => { const dt = new Date(Date.UTC(y, m - 1 + k, 1)); return dt.toISOString().slice(0, 7); };
-  const first = (new Date(y, m - 1, 1).getDay() + 6) % 7; const days = new Date(y, m, 0).getDate(); const todayStr = new Date().toISOString().slice(0, 10);
-  const chip = (x, kind) => `<a href="#/campaign/${x.campaign_id}/deliv" class="pill ${x.late_delivery || x.late_publish ? 'r' : x.status === 'yayinda' ? 'g' : ''}" title="${esc(x.brand)} · ${esc(x.campaign)} · ${esc(x.status_tr)}" style="display:block;text-decoration:none;margin:2px 0">${x.late_delivery || x.late_publish ? '⚠ ' : ''}${kind === 'due' ? '⏱ ' : '▶ '}${esc(x.influencer || '?')} · ${esc(x.type_tr)}</a>`;
+  const first = (new Date(y, m - 1, 1).getDay() + 6) % 7; const days = new Date(y, m, 0).getDate(); const todayStr = d.today || isoD(new Date());
+  const who = (x) => x.handle ? '@' + x.handle : x.influencer || x.title || '?';
+  const dchip = (x, kind) => `<a href="#/campaign/${x.campaign_id}/deliv" class="pill ck-${kind} ${x.late_delivery || x.late_publish ? 'r' : x.status === 'yayinda' ? 'g' : ''}" title="${esc(x.brand)} · ${esc(x.campaign)} · ${esc(x.status_tr)}">${x.late_delivery || x.late_publish ? '⚠ ' : ''}${kind === 'due' ? '⏱ ' : '▶ '}${esc(x.influencer || '?')} · ${esc(x.type_tr)}</a>`;
+  const schip = (x) => `<a href="#/shoots" class="pill ck-shoot ${x.status === 'iptal' ? 'r' : ''}" title="${esc(['Çekim', x.start_time, x.influencer, x.brand, x.location].filter(Boolean).join(' · '))}">🎬 ${esc(x.start_time || '')} ${esc(who(x))}${x.location ? ' · ' + esc(x.location) : ''}</a>`;
+  const pchip = (x) => `<a href="#/posts" class="pill ck-post ${x.status === 'paylasildi' ? 'g' : ''}" title="${esc(['Paylaşım', x.time, x.influencer, x.platform_tr, x.type_tr, x.brand, x.status_tr].filter(Boolean).join(' · '))}">📣 ${esc(x.time || '')} ${esc(who(x))} · ${esc(x.type_tr)}</a>`;
+  const opt = (list, sel) => list.map((x) => `<option value="${x.id}" ${String(sel) === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  // Gündem cümlesi: "Bugün @ayse’nin Instagram Reels paylaşımı var", "Perşembe 14:00 @ali’nin Kadıköy’de çekimi var"
+  const dayWord = (ds) => ds === todayStr ? 'Bugün' : ds === addD(todayStr, 1) ? 'Yarın' : shootDay(ds, true);
+  const line = (x) => {
+    const t = x.time ? ' ' + esc(x.time) : '';
+    const name = `<b>${esc(who(x))}</b>`;
+    if (x.kind === 'shoot') return `🎬 ${dayWord(x.date)}${t}: ${name} için ${x.location ? `<b>${esc(x.location)}</b>’da ` : ''}çekim${x.brand ? ` <span class="muted">· ${esc(x.brand)}</span>` : ''}${x.maps_url ? ` <a href="${esc(safeUrl(x.maps_url))}" target="_blank" rel="noopener">harita</a>` : ''}`;
+    if (x.kind === 'post') return `📣 ${dayWord(x.date)}${t}: ${name} ${esc(x.platform_tr)} ${esc(x.type_tr)} paylaşımı${x.brand ? ` <span class="muted">· ${esc(x.brand)}</span>` : ''}`;
+    if (x.kind === 'publish') return `▶ ${dayWord(x.date)}: ${name} ${esc(x.type_tr)} yayını <span class="muted">· ${esc(x.brand)} · ${esc(x.status_tr)}</span>`;
+    return `⏱ ${dayWord(x.date)}: ${name} ${esc(x.type_tr)} taslağı teslim <span class="muted">· ${esc(x.brand)} · ${esc(x.status_tr)}</span>`;
+  };
+  const ag = d.agenda.filter((x) => show[x.kind === 'publish' ? 'pub' : x.kind]);
+  const agToday = ag.filter((x) => x.date === todayStr); const agNext = ag.filter((x) => x.date !== todayStr);
+  const tog = (k, t) => `<label class="ckt ck-${k}"><input type="checkbox" ${show[k] ? 'checked' : ''} onchange="A.calKind('${k}',this.checked)"> ${t}</label>`;
   shell('calendar', `<div class="row"><h1 class="grow" style="margin:0">İçerik takvimi</h1><a class="btn" href="#/calendar?m=${mv(-1)}">‹</a><b>${new Date(y, m - 1, 1).toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}</b><a class="btn" href="#/calendar?m=${mv(1)}">›</a><a class="btn s" href="#/calendar">Bu ay</a></div>
-  <p class="muted">⏱ taslak teslim tarihi · ▶ yayın tarihi · <span class="pill r">kırmızı</span> gecikmiş · <span class="pill g">yeşil</span> yayında. Geciken içerikler için Yapılacaklar’a otomatik görev düşer.${d.unscheduled ? ` <b>${d.unscheduled}</b> içeriğin henüz tarihi yok.` : ''}</p>
+  <div class="card agenda"><div class="row" style="margin:0 0 6px"><h3 class="grow" style="margin:0">Bugün</h3><a class="btn s" href="#/posts">Paylaşım takvimi</a><a class="btn s" href="#/shoots">Çekim takvimi</a></div>
+    ${agToday.length ? agToday.map((x) => `<div class="agl">${line(x)}</div>`).join('') : '<div class="muted">Bugün planlı çekim ya da paylaşım yok.</div>'}
+    ${agNext.length ? `<h4 style="margin:12px 0 4px">Önümüzdeki 7 gün</h4>${agNext.map((x) => `<div class="agl">${line(x)}</div>`).join('')}` : ''}</div>
+  <form class="row" onchange="A.calFilter(this)">
+    <select name="brand_id"><option value="">Tüm markalar</option>${opt(brandsL, f.brand_id)}</select>
+    <select name="campaign_id"><option value="">Tüm kampanyalar</option>${opt(camps, f.campaign_id)}</select>
+    <select name="influencer_id"><option value="">Tüm influencerlar</option>${opt(infs, f.influencer_id)}</select>
+  </form>
+  <div class="row">${tog('shoot', '🎬 Çekim')}${tog('post', '📣 Paylaşım')}${tog('pub', '▶ Yayın tarihi')}${tog('due', '⏱ Taslak teslim')}<span class="muted"><span class="pill r">kırmızı</span> gecikmiş · <span class="pill g">yeşil</span> yayında/paylaşıldı</span></div>
+  ${d.unscheduled ? `<p class="muted">${d.unscheduled} içeriğin henüz tarihi yok.</p>` : ''}
   ${d.late.length ? `<div class="warn"><b>Geciken içerikler (${d.late.length})</b>${d.late.map((x) => `<div><a href="#/campaign/${x.campaign_id}/deliv">${esc(x.influencer)} · ${esc(x.type_tr)}</a> <span class="muted">${esc(x.brand)} · ${esc(x.campaign)} · ${x.late_delivery ? 'teslim ' + esc(x.due_date) : 'yayın ' + esc(x.publish_date)} · ${esc(x.status_tr)}</span></div>`).join('')}</div>` : ''}
   <div class="cal">${['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'].map((x) => `<b>${x}</b>`).join('')}${'<div></div>'.repeat(first)}${Array.from({ length: days }, (_, i) => {
     const ds = `${d.month}-${String(i + 1).padStart(2, '0')}`;
-    return `<div style="${ds === todayStr ? 'border-color:var(--p);background:var(--surf)' : ''}"><b>${i + 1}</b>${d.items.filter((x) => x.due_date === ds).map((x) => chip(x, 'due')).join('')}${d.items.filter((x) => x.publish_date === ds).map((x) => chip(x, 'pub')).join('')}</div>`;
+    return `<div class="${ds === todayStr ? 'today' : ''}"><b>${i + 1}</b>${show.shoot ? d.shoots.filter((x) => x.date === ds && x.status !== 'iptal').map(schip).join('') : ''}${show.post ? d.posts.filter((x) => x.date === ds).map(pchip).join('') : ''}${show.due ? d.items.filter((x) => x.due_date === ds).map((x) => dchip(x, 'due')).join('') : ''}${show.pub ? d.items.filter((x) => x.publish_date === ds && !x.publish_planned).map((x) => dchip(x, 'pub')).join('') : ''}</div>`;
   }).join('')}</div>`);
 }
+A.calFilter = (form) => { sessionStorage.calf = JSON.stringify(Object.fromEntries(Object.entries(formData(form)).filter(([, v]) => v))); route(); };
+A.calKind = (k, on) => { const s = JSON.parse(sessionStorage.calk || '{"pub":1,"due":1,"post":1,"shoot":1}'); s[k] = on ? 1 : 0; sessionStorage.calk = JSON.stringify(s); route(); };
 
 // ---------- Kullanım hakları ----------
 async function rightsPage(_id, _sub, qs = {}) {

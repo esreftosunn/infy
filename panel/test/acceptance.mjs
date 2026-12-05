@@ -541,6 +541,36 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const cal = (await call('own', '/calendar?month=' + iso(-1).slice(0, 7))).d;
   assert.ok(cal.late.some((x) => x.id === stories[1].id && x.late_delivery));
   assert.ok(cal.items.some((x) => x.id === stories[1].id));
+  { // Paylaşım takvimi: toplu planlama, doğrulama, rol; içerik takviminde çekim + paylaşım gündemi; Bugün sayfası
+    const inf = stories[1].influencer_id; const d0 = iso(0); const d2 = iso(2);
+    assert.equal((await call('fin', '/posts', { date: d0, influencer_id: inf })).s, 403, 'finans rolü paylaşım planlayamaz');
+    assert.equal((await call('own', '/posts', { date: d0, influencer_id: inf, content_type: 'kotu' })).s, 400);
+    assert.equal((await call('own', '/posts', { date: d0, influencer_id: inf, link: 'http://x.com/a' })).s, 400);
+    assert.equal((await call('own', '/posts', { date: d0, time: '25:00', influencer_id: inf })).s, 400);
+    assert.equal((await call('own', '/posts/bulk', { items: [] })).s, 400);
+    const bad = await call('own', '/posts/bulk', { campaign_id: camp, items: [{ deliverable_id: stories[1].id, date: d0 }, { influencer_id: inf, date: 'yarın' }] });
+    assert.equal(bad.s, 400); assert.match(bad.d.error, /2\. satır/);
+    assert.equal((await call('own', '/posts', { date: d0 })).s, 400, 'influencer ya da başlık gerekli');
+    const bulk = await call('own', '/posts/bulk', { campaign_id: camp, platform: 'instagram', items: [{ deliverable_id: stories[1].id, date: d0, time: '19:00' }, { influencer_id: inf, content_type: 'reels', date: d2 }] });
+    assert.equal(bulk.s, 200, JSON.stringify(bulk.d)); assert.equal(bulk.d.created, 2);
+    const pl = (await call('pm', `/posts?from=${d0}&to=${d2}&campaign_id=${camp}`)).d.rows;
+    assert.equal(pl.length, 2); assert.equal(pl[0].content_type, 'story', 'içerik türü kampanya içeriğinden gelir'); assert.equal(pl[0].type_tr, 'Story'); assert.ok(pl[0].brand); assert.equal(pl[0].time, '19:00');
+    assert.equal(pl[1].platform, 'instagram');
+    const cand = (await call('own', `/campaigns/${camp}/post-candidates`)).d.rows.find((r) => r.deliverable_id === stories[1].id); assert.equal(cand.planned, d0);
+    const sh = (await call('own', '/shoots', { date: d2, start_time: '14:00', influencer_id: inf, campaign_id: camp, location: 'Kadıköy' })).d.id;
+    const cal2 = (await call('own', '/calendar?month=' + d0.slice(0, 7))).d;
+    assert.ok(cal2.posts.some((x) => x.id === pl[0].id));
+    const agP = cal2.agenda.find((x) => x.kind === 'post' && x.id === pl[0].id); assert.ok(agP && agP.date === d0 && agP.time === '19:00');
+    const agS = cal2.agenda.find((x) => x.kind === 'shoot' && x.id === sh); assert.ok(agS && agS.location === 'Kadıköy' && agS.date === d2);
+    assert.ok(!cal2.agenda.some((x) => x.kind === 'publish' && x.id === stories[1].id), 'paylaşıma bağlı içeriğin yayın tarihi ikinci kez gösterilmez');
+    const calF = (await call('own', `/calendar?month=${d0.slice(0, 7)}&influencer_id=999999`)).d; assert.equal(calF.agenda.length, 0, 'süzgeç gündemi de süzer');
+    let tdp = (await call('own', '/today?scope=team')).d.posts; assert.ok(tdp.some((x) => x.id === pl[0].id));
+    assert.equal((await call('own', '/posts/' + pl[0].id, { status: 'paylasildi', link: 'https://www.instagram.com/p/abc/' }, 'PUT')).s, 200);
+    tdp = (await call('own', '/today?scope=team')).d.posts; assert.ok(!tdp.some((x) => x.id === pl[0].id), 'paylaşılan, yaklaşanlarda görünmez');
+    for (const x of pl) assert.equal((await call('own', '/posts/' + x.id, null, 'DELETE')).s, 200);
+    assert.equal((await call('own', '/shoots/' + sh, null, 'DELETE')).s, 200);
+  }
+  ok('Paylaşım takvimi: toplu planlama (kampanya içeriği + havuz), doğrulama ve rol; içerik takviminde çekim + paylaşım gündemi, bağlı içeriğin yayını tekrar edilmez, süzgeç; Bugün sayfasında yaklaşan paylaşımlar');
   tl = (await call('own', '/tasks?scope=team')).d;
   assert.equal([...tl.todo, ...tl.in_progress, ...tl.done].filter((x) => x.source_key === `late:${stories[1].id}:${iso(-1)}`).length, 1);
   await call('own', '/deliverables/' + stories[1].id, { file_url: 'https://ornek/story2.mp4' }, 'PUT');

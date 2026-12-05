@@ -365,11 +365,28 @@ ${rep.notes.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></html>
     const from = month + '-01'; const [y, m] = month.split('-').map(Number); const to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
     const t = today();
     const flag = (d) => ({ ...d, late_delivery: !!(d.due_date && d.due_date < t && NOT_DELIVERED.includes(d.status)), late_publish: !!(d.publish_date && d.publish_date < t && d.status !== 'yayinda'), status_tr: DSTAT_TR[d.status] || d.status, type_tr: ITEMS_TR[d.type] || d.type });
-    const base = 'SELECT d.id, d.campaign_id, d.type, d.status, d.due_date, d.publish_date, d.version, c.name campaign, b.name brand, i.name influencer FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id JOIN brands b ON b.id=c.brand_id LEFT JOIN influencers i ON i.id=d.influencer_id WHERE c.ws=?';
+    const base = 'SELECT d.id, d.campaign_id, c.brand_id, d.influencer_id, d.type, d.status, d.due_date, d.publish_date, d.version, c.name campaign, b.name brand, i.name influencer FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id JOIN brands b ON b.id=c.brand_id LEFT JOIN influencers i ON i.id=d.influencer_id WHERE c.ws=?';
     const items = all(`${base} AND ((d.due_date BETWEEN ? AND ?) OR (d.publish_date BETWEEN ? AND ?)) ORDER BY COALESCE(d.publish_date, d.due_date)`, ws, from, to, from, to).map(flag);
     const late = all(`${base} AND ((d.due_date < ? AND d.status IN (${NOT_DELIVERED.map(() => '?').join(',')})) OR (d.publish_date < ? AND d.status != 'yayinda')) ORDER BY COALESCE(d.due_date, d.publish_date)`, ws, t, ...NOT_DELIVERED, t).map(flag);
     const unscheduled = one(`SELECT COUNT(*) n FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id WHERE c.ws=? AND d.due_date IS NULL AND d.publish_date IS NULL AND d.status != 'yayinda'`, ws).n;
-    return { month, from, to, items, late, unscheduled };
+    // Çekim ve paylaşım takviminden gelenler. Bir kampanya içeriğine bağlı paylaşım varsa o içeriğin yayın tarihi ayrıca gösterilmez.
+    const flt = Object.fromEntries(['brand_id', 'campaign_id', 'influencer_id'].filter((k) => /^\d+$/.test(query[k] || '')).map((k) => [k, +query[k]]));
+    const match = (x) => Object.entries(flt).every(([k, v]) => x[k] === v);
+    const shootsIn = (a, b) => (ctx.listShoots ? ctx.listShoots(ws, { from: a, to: b }) : []).filter(match).map((x) => ({ id: x.id, date: x.date, start_time: x.start_time, end_time: x.end_time, status: x.status, influencer: x.influencer, handle: x.handle, title: x.title, brand: x.brand, campaign: x.campaign, campaign_id: x.campaign_id, location: x.location, address: x.address, maps_url: x.maps_url, assignee: x.assignee }));
+    const postsIn = (a, b) => (ctx.listPosts ? ctx.listPosts(ws, { from: a, to: b, active: 1 }) : []).filter(match).map((x) => ({ id: x.id, date: x.date, time: x.time, status: x.status, status_tr: x.status_tr, influencer: x.influencer, handle: x.handle, title: x.title, brand: x.brand, campaign: x.campaign, campaign_id: x.campaign_id, deliverable_id: x.deliverable_id, platform: x.platform, platform_tr: x.platform_tr, type_tr: x.type_tr, link: x.link }));
+    const covered = new Set(all("SELECT p.deliverable_id FROM posts p WHERE p.ws=? AND p.deliverable_id IS NOT NULL AND p.status!='iptal'", ws).map((r) => r.deliverable_id));
+    const fItems = (list) => list.filter(match).map((d) => ({ ...d, publish_planned: covered.has(d.id) }));
+    const shoots = shootsIn(from, to); const posts = postsIn(from, to);
+    // Bugün + 7 gün gündemi (ay dışına taşabilir)
+    const aEnd = new Date(Date.parse(t + 'T12:00:00Z') + 7 * 864e5).toISOString().slice(0, 10);
+    const agItems = fItems(all(`${base} AND ((d.due_date BETWEEN ? AND ?) OR (d.publish_date BETWEEN ? AND ?)) AND d.status!='yayinda'`, ws, t, aEnd, t, aEnd).map(flag));
+    const agenda = [
+      ...shootsIn(t, aEnd).filter((x) => !['iptal', 'cekildi'].includes(x.status)).map((x) => ({ kind: 'shoot', date: x.date, time: x.start_time, ...x })),
+      ...postsIn(t, aEnd).filter((x) => x.status !== 'paylasildi').map((x) => ({ kind: 'post', date: x.date, ...x })),
+      ...agItems.filter((d) => d.publish_date >= t && d.publish_date <= aEnd && !d.publish_planned).map((d) => ({ kind: 'publish', date: d.publish_date, time: null, ...d })),
+      ...agItems.filter((d) => d.due_date >= t && d.due_date <= aEnd && NOT_DELIVERED.includes(d.status)).map((d) => ({ kind: 'due', date: d.due_date, time: null, ...d })),
+    ].sort((a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')));
+    return { month, from, to, today: t, items: fItems(items), late, unscheduled, shoots, posts, agenda, filters: flt };
   });
 
   // ======================================================================

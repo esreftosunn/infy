@@ -17,6 +17,7 @@ import { callClaude, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_FAST_MODEL } from './l
 import { registerCanva } from './lib/canva.js';
 import { registerReports } from './lib/reports.js';
 import { registerShoots } from './lib/shoots.js';
+import { registerPosts } from './lib/posts.js';
 import { registerFinanceInsights } from './lib/finance_insights.js';
 import { registerAssistant } from './lib/assistant.js';
 import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, safeFetchImage, findPageImage } from './lib/security.js';
@@ -701,6 +702,7 @@ R('GET', '/api/today', ({ u, ws, query }) => {
     upcoming_publish: all(`SELECT d.*, c.name campaign, i.name influencer FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id LEFT JOIN influencers i ON i.id=d.influencer_id WHERE c.ws=? AND d.publish_date BETWEEN ? AND ? AND d.status!='yayinda' ${own} ORDER BY d.publish_date`, ws, today(), addDays(7)),
     rights_expiring: all(`SELECT d.*, c.name campaign, i.name influencer FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id LEFT JOIN influencers i ON i.id=d.influencer_id WHERE c.ws=? AND d.usage_end BETWEEN ? AND ? ${own}`, ws, today(), addDays(14)),
     shoots: SHOOTS.upcomingShoots(ws, today(), addDays(7)),
+    posts: FEAT.listPosts ? FEAT.listPosts(ws, { from: today(), to: addDays(7), active: 1 }).filter((x) => x.status !== 'paylasildi') : [],
     follow_ups: all(`SELECT id,name,next_step,follow_up FROM brands WHERE ws=? AND follow_up<=? ${team ? '' : 'AND owner_id=' + +u.id} ORDER BY follow_up`, ws, addDays(1)),
     collections: can(u, 'finance.r') ? all(`SELECT f.*, c.name campaign FROM finance_entries f LEFT JOIN campaigns c ON c.id=f.campaign_id WHERE f.ws=? AND f.kind='invoice' AND f.status='bekliyor' AND f.due_date<=? ORDER BY f.due_date`, ws, addDays(7)) : null,
     payments: can(u, 'finance.r') ? all(`SELECT f.*, c.name campaign FROM finance_entries f LEFT JOIN campaigns c ON c.id=f.campaign_id WHERE f.ws=? AND f.kind='cost' AND f.status='bekliyor' AND f.due_date<=? ORDER BY f.due_date`, ws, addDays(7)) : null,
@@ -758,7 +760,7 @@ R('PUT', '/api/brands/:id', async ({ u, ws, p, body }) => {
 function brandDuplicateGroups(ws) {
   const bs = all('SELECT id, name, logo_url, legal_name, tax_number, created_at FROM brands WHERE ws=? ORDER BY id', ws);
   const linked = new Set(all('SELECT DISTINCT brand_id FROM parasut_contacts WHERE ws=? AND brand_id IS NOT NULL', ws).map((r) => r.brand_id));
-  const use = (id) => ['opportunities', 'quotes', 'campaigns', 'shortlists', 'interactions', 'shoots', 'reports', 'proposals'].reduce((a, t) => a + (one(`SELECT COUNT(*) n FROM ${t} WHERE brand_id=?`, id)?.n || 0), 0);
+  const use = (id) => ['opportunities', 'quotes', 'campaigns', 'shortlists', 'interactions', 'shoots', 'posts', 'reports', 'proposals'].reduce((a, t) => a + (one(`SELECT COUNT(*) n FROM ${t} WHERE brand_id=?`, id)?.n || 0), 0);
   const inv = (id) => one('SELECT COUNT(*) n FROM parasut_invoices WHERE ws=? AND brand_id=?', ws, id)?.n || 0;
   const keyOf = (b) => { const t = String(b.tax_number || '').replace(/\D/g, ''); if (t.length >= 10) return 't:' + t; const k = legalKey(b.legal_name || ''); return k.length >= 3 ? 'k:' + k : null; };
   const g = new Map();
@@ -3523,7 +3525,7 @@ R('POST', '/api/bulk-delete', ({ u, ws, body }) => {
         run('DELETE FROM reports WHERE id=?', r.id); audit(u, ws, 'sil', 'rapor', r.id, { title: r.title }); deleted.report++;
       } else if (x.kind === 'influencer') {
         const i = one('SELECT id, name FROM influencers WHERE id=? AND ws=?', x.id, ws); if (!i) continue;
-        const used = [['quote_lines', 'teklifte'], ['deliverables', 'kampanya içeriğinde'], ['influencer_payables', 'ödeme kaydında'], ['finance_entries', 'finans kaydında'], ['influencer_docs', 'belgelerde'], ['influencer_files', 'yüklü belgelerde'], ['shoots', 'çekim takviminde']]
+        const used = [['quote_lines', 'teklifte'], ['deliverables', 'kampanya içeriğinde'], ['influencer_payables', 'ödeme kaydında'], ['finance_entries', 'finans kaydında'], ['influencer_docs', 'belgelerde'], ['influencer_files', 'yüklü belgelerde'], ['shoots', 'çekim takviminde'], ['posts', 'paylaşım takviminde']]
           .filter(([t]) => one(`SELECT 1 x FROM ${t} WHERE influencer_id=? LIMIT 1`, i.id)).map(([, l]) => l);
         if (used.length) { skip(x, i.name, `Geçmiş kayıtlarda kullanılıyor (${used.join(', ')}); silmek yerine kara listeye alabilirsiniz`); continue; }
         run('DELETE FROM shortlist_items WHERE influencer_id=?', i.id);
@@ -3700,6 +3702,8 @@ const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken
 registerCanva(CANVA);
 const SHOOTS = { ...FEAT, CANVA };
 registerShoots(SHOOTS);
+FEAT.listShoots = (ws, q) => SHOOTS.upcomingShoots(ws, q.from, q.to);
+registerPosts(FEAT); // FEAT.listPosts: içerik takvimi ve Bugün sayfası
 IFILES = registerInfluencerFiles({ ...FEAT, DOCS_DIR });
 const FININS = registerFinanceInsights({ ...FEAT });
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
