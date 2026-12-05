@@ -1767,6 +1767,8 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   assert.match((await cbr(`code=good&state=${state}`)).headers.get('location'), /meta=error/, 'state tek kullanımlık');
   const st = (await call('own', '/integrations/meta')).d; assert.equal(st.ready, true); assert.equal(st.ig_username, 'infyagency'); assert.equal(st.page_name, 'Infy'); assert.deepEqual(st.missing, []);
   assert.ok(!/page-tok|long-user-tok|short-tok/.test(JSON.stringify(st)) && !/page-tok/.test(JSON.stringify((await call('own', '/integrations')).d)), 'tokenlar tarayıcıya gitmez');
+  const tst = await call('own', '/integrations/meta/test', {}); assert.equal(tst.s, 200); assert.equal(tst.d.checks.length, 5); assert.ok(tst.d.checks.find((c) => c.perm === 'pages_show_list').ok);
+  assert.equal((await call('pm', '/integrations/meta/test', {})).s, 403);
   const mi = (await call('own', '/influencers', { name: 'Meta Test', platform: 'instagram', handle: 'metatest' })).d.id;
   const rf = await call('own', `/influencers/${mi}/meta-refresh`, {}); assert.equal(rf.s, 200, JSON.stringify(rf.d)); assert.equal(rf.d.demographics, true);
   const pi = (await call('own', '/influencers/' + mi)).d; const pa = pi.accounts[0];

@@ -2109,11 +2109,17 @@ function metaCard(m) {
   ${m.last_error ? `<div class="warn" style="margin-top:8px">Son hata: ${esc(m.last_error)}</div>` : ''}
   <p class="muted">Üretici arama; takipçi, Reels etkileşim ve hook oranı, aylık izlenme/erişim, etkileşen kitlenin cinsiyet, yaş, ülke ve şehir dağılımı. Meta uygulaması <code>instagram_creator_marketplace_discovery</code> için Gelişmiş erişim (App Review) alana kadar Meta yalnızca <b>test verisi</b> döndürür. Tokenlar sunucuda şifreli saklanır.</p>
   <p class="muted">Geçerli OAuth yönlendirme adresi: <code>${esc(m.redirect_uri)}</code></p>
-  <div class="row">${m.connected ? `${m.ready ? '<a class="btn p" href="#/influencers/meta">Üretici bul</a>' : ''}${W ? '<button class="btn" onclick="A.metaConnect()">Yeniden bağlan</button><button class="btn" onclick="A.metaDisconnect()">Bağlantıyı kes</button>' : ''}` : W ? (m.configured ? '<button class="btn p" onclick="A.metaConnect()">Meta’ya bağlan</button>' : '') : '<span class="muted">Bağlantı yetkisi: Ajans sahibi / Finans</span>'}</div>
+  <div class="row">${m.connected ? `${m.ready ? '<a class="btn p" href="#/influencers/meta">Üretici bul</a>' : ''}${m.ready && W ? '<button class="btn" onclick="A.metaTest(this)">Bağlantıyı test et</button>' : ''}${W ? '<button class="btn" onclick="A.metaConnect()">Yeniden bağlan</button><button class="btn" onclick="A.metaDisconnect()">Bağlantıyı kes</button>' : ''}` : W ? (m.configured ? '<button class="btn p" onclick="A.metaConnect()">Meta’ya bağlan</button>' : '') : '<span class="muted">Bağlantı yetkisi: Ajans sahibi / Finans</span>'}</div>
   ${!m.configured ? `<p class="muted">Gereken ortam değişkenleri: <code>${esc(m.need)}</code></p>` : ''}</div>`;
 }
 A.metaConnect = async () => { const r = await api('/integrations/meta/connect', { body: {} }); location.href = r.url; };
 A.metaDisconnect = async () => { if (confirm('Meta bağlantısı kesilecek ve saklanan tokenlar silinecek. Profillerdeki Meta verileri kalır. Devam edilsin mi?')) { await api('/integrations/meta/disconnect', { body: {} }); toast('Meta bağlantısı kesildi'); route(); } };
+A.metaTest = async (btn) => {
+  btn.disabled = true; btn.textContent = 'Test ediliyor…';
+  try { const r = await api('/integrations/meta/test', { body: {} }); toast(r.checks.map((c) => `${c.ok ? '✓' : '✗'} ${c.label}${c.ok ? '' : ': ' + c.detail}`).join(' · '), 12000); }
+  catch (e) { toast(e.message, 9000); }
+  btn.disabled = false; btn.textContent = 'Bağlantıyı test et';
+};
 A.metaPage = async (id) => { await api('/integrations/meta/page', { method: 'PUT', body: { page_id: id } }); toast('Instagram işletme hesabı değiştirildi'); route(); };
 const META_AGE = { u18: '18 altı', '18_24': '18-24', '25_34': '25-34', '35_44': '35-44', '45p': '45+' };
 const META_BADGE = { partnership_ads: 'Ortaklık reklamı', branded_content: 'Markalı içerik', strong_hooks: 'Güçlü giriş', engaging_reels: 'Etkileyici Reels', responsive: 'Hızlı yanıt' };

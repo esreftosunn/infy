@@ -256,6 +256,25 @@ export function registerMetaCreators(ctx) {
     };
   };
   R('GET', '/api/integrations/meta', ({ ws }) => ctx.metaCreatorStatus(ws));
+  // Bağlantı testi: her izin için bir okuma çağrısı (Meta, App Review'dan önce her iznin en az bir kez kullanılmasını ister)
+  R('POST', '/api/integrations/meta/test', async ({ u, ws }) => {
+    need(u, 'integration.w'); const c = ready(ws); const ut = c.user_token_enc ? decryptToken(c.user_token_enc) : null; const pt = decryptToken(c.page_token_enc);
+    const checks = [
+      ['pages_show_list', 'Sayfa listesi', () => graph('/me/accounts', { fields: 'id,name', limit: 5 }, ut || pt)],
+      ['instagram_basic', 'Instagram işletme hesabı', () => graph(`/${encodeURIComponent(c.ig_user_id)}`, { fields: 'id,username,followers_count,media_count' }, pt)],
+      ['business_management', 'İşletme portföyleri', () => graph('/me/businesses', { fields: 'id,name', limit: 5 }, ut || pt)],
+      ['pages_manage_metadata', 'Sayfaya bağlı uygulamalar', () => graph(`/${encodeURIComponent(c.page_id)}/subscribed_apps`, {}, pt)],
+      ['instagram_creator_marketplace_discovery', 'Üretici pazar yeri', () => graph(`/${encodeURIComponent(c.ig_user_id)}/creator_marketplace_creators`, { fields: 'id,username', limit: 1 }, pt)],
+    ];
+    const out = [];
+    for (const [perm, label, fn] of checks) {
+      try { const j = await fn(); out.push({ perm, label, ok: true, detail: j.username ? '@' + j.username : Array.isArray(j.data) ? `${j.data.length} kayıt` : 'tamam' }); }
+      catch (e) { out.push({ perm, label, ok: false, detail: String(e.message || '').slice(0, 160) }); }
+    }
+    run('UPDATE meta_connections SET last_ok_at=? WHERE ws=?', now(), ws);
+    audit(u, ws, 'meta bağlantı testi', 'entegrasyon', null, { ok: out.filter((x) => x.ok).map((x) => x.perm) });
+    return { checks: out };
+  });
 
   // ---- Profil güncelleme ----
   const LIMIT = new Map();
