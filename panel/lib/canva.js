@@ -23,6 +23,10 @@ const GENERAL_KEYS = {
   odeme_vadesi: ['odemevadesi', 'vade'],
   reklam_suresi: ['reklamsuresi', 'kullanimsuresi', 'reklamkullanimsuresi'],
   logo: ['logo', 'markalogo', 'markalogosu', 'brandlogo', 'musterilogo'],
+  // Toplu bütçe teklifi: kapsam özeti, "60.000 TL + KDV" ve teklif koşulları paragrafı
+  kapsam_ozet: ['kapsamozet', 'ozetkapsam', 'teklifozet'],
+  toplam_metin: ['toplammetin', 'toplamteklif', 'teklifbedeli', 'toplambutce'],
+  kosullar: ['kosullar', 'teklifkosullari', 'bilgilendirme'],
 };
 const SLOT_KEYS = {
   ad: ['ad', 'isim', 'name', 'adsoyad'],
@@ -38,12 +42,17 @@ const SLOT_KEYS = {
   icerik: ['icerik', 'teslimler', 'kapsam'],
   fiyat: ['fiyat', 'ucret', 'price', 'tutar'],
   foto: ['foto', 'fotograf', 'gorsel', 'resim', 'photo', 'image', 'profil'],
+  takipci_kisa: ['takipcikisa', 'takipcik'],
+  izlenme: ['izlenme', 'ortalamaizlenme', 'views', 'izlenmekisa'],
+  etiket: ['etiket', 'uzmanlik', 'rozet'],
 };
 export const PANEL_KEY_LABELS = {
   marka: 'Marka adı', kampanya: 'Kampanya / liste adı', tarih: 'Tarih', brief: 'Brief', kapsam: 'Kapsam (içerik adetleri)', uretici_sayisi: 'Üretici sayısı',
   toplam: 'Toplam (KDV hariç)', toplam_kdv_dahil: 'Genel toplam (KDV dahil)', odeme_vadesi: 'Ödeme vadesi', reklam_suresi: 'Reklam kullanım süresi', logo: 'Marka logosu',
   ad: 'Ad', hesap: '@kullanıcı adı', platform: 'Platform', takipci: 'Takipçi', er: 'Etkileşim oranı', sehir: 'Şehir', kategori: 'Kategori',
   tanitim: 'Kısa tanıtım', uygunluk: 'Markaya uygunluk', fikir: 'İçerik fikri', icerik: 'Teslimler', fiyat: 'Fiyat (KDV hariç, satış)', foto: 'Fotoğraf',
+  kapsam_ozet: 'Kapsam özeti (Toplam n Influencer, içerikler)', toplam_metin: 'Toplam bütçe (60.000 TL + KDV)', kosullar: 'Teklif koşulları paragrafı',
+  takipci_kisa: 'Takipçi (93 K)', izlenme: 'Ortalama izlenme (87 K)', etiket: '► Kategori İçerik Üreticisi',
 };
 const norm = (s) => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c').replace(/[^a-z0-9]/g, '');
 
@@ -275,6 +284,25 @@ export function registerCanva(ctx) {
   // ---- Panel verisini topla (yalnızca müşteriye açık alanlar) ----
   const fmtN = (n) => n == null ? '—' : Number(n).toLocaleString('tr-TR');
   const fmtMoney = (n, cur) => n == null ? '—' : new Intl.NumberFormat('tr-TR', { style: 'currency', currency: cur || 'TRY', maximumFractionDigits: 2 }).format(n);
+  // 93.400 → "93 K", 1.240.000 → "1,2 M" (Infy sunumlarındaki kısa gösterim)
+  const compactN = (n) => { n = Number(n); if (!Number.isFinite(n) || n <= 0) return '—'; if (n >= 1e6) return `${(n / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} M`; if (n >= 1e3) return `${Math.round(n / 1e3).toLocaleString('tr-TR')} K`; return String(Math.round(n)); };
+  // Toplu bütçe teklifinin "Fiyat teklifi bilgilendirme" paragrafı: geçerlilik, KDV, hizmet bedeli ve reklam hakkı tekliften gelir
+  function offerTerms(q) {
+    const d = q?.valid_until && /^\d{4}-\d{2}-\d{2}$/.test(q.valid_until) ? q.valid_until : new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10);
+    const [y, m, g] = d.split('-');
+    const lines = [
+      `Fiyat teklifi ${g}.${m}.${y} tarihine kadar geçerlidir.`,
+      `Fiyata KDV dahil değildir! KDV oranı %${Number(q?.vat_pct ?? 20).toLocaleString('tr-TR')}’dir.`,
+      'Infy, uygun gördüğü taktirde ya da olası bir aksilikte markanın kurumsal kimliğine zarar gelmemesi adına aynı bütçede ve aynı etkileşim oranına sahip olma şartıyla içerik üreticileri arasında değişiklik yapabilir.',
+      ...(q?.service_fee_pct ? [`Sunulan fiyat bilgisi içerisinde %${Number(q.service_fee_pct).toLocaleString('tr-TR')} hizmet bedeli dahildir.`] : []),
+      'İletilen fiyatlar peşin ödeme fiyatlarıdır. Vadeli ödemede toplam fiyata +%20 uygulanır.',
+      'Peşin Ödeme proje başlamadan temin edilmektedir.',
+      'Vadeli Ödemede; ödemenin yarısı proje başlamadan, kalan kısmı ise proje ortasında.',
+      q?.ad_usage_months ? `İçeriklerin markanın hesabında ${q.ad_usage_months} ay sponsorlu reklam olarak kullanım hakkı fiyata dahildir.` : 'İçerikler yalnızca içerik üreticisinin Instagram hesabında paylaşılır, ek bütçe onaylanmadığı sürece sponsorlu reklam verilemez.',
+      'Proje boyunca Infy istatistik takibi, müşteri analizi ve raporlamasını yapacaktır.',
+    ];
+    return lines.join('\n');
+  }
   async function collect(ws, { kind, id }) {
     let brand, title, brief, infs, lines = [], q = null, currency = 'TRY';
     if (kind === 'quote') {
@@ -287,7 +315,7 @@ export function registerCanva(ctx) {
     } else if (kind === 'campaign') {
       const c = owned('campaigns', id, ws);
       brand = one('SELECT id, name, sector, logo_url FROM brands WHERE id=?', c.brand_id); title = c.name; brief = c.brief || ''; currency = c.currency || 'TRY';
-      q = c.quote_id ? one('SELECT id, currency, service_fee_pct, discount, vat_pct, payment_term, ad_usage_months FROM quotes WHERE id=?', c.quote_id) : null;
+      q = c.quote_id ? one('SELECT id, currency, service_fee_pct, discount, vat_pct, payment_term, ad_usage_months, valid_until FROM quotes WHERE id=?', c.quote_id) : null;
       // unit_cost bilinçli olarak SEÇİLMEZ
       lines = q ? all('SELECT influencer_id, item_type, qty, unit_price FROM quote_lines WHERE quote_id=? ORDER BY id', q.id) : [];
       const ids = [...new Set([...lines.map((l) => l.influencer_id), ...all('SELECT DISTINCT influencer_id FROM deliverables WHERE campaign_id=?', c.id).map((d) => d.influencer_id)].filter(Boolean))];
@@ -306,8 +334,13 @@ export function registerCanva(ctx) {
       toplam: t ? fmtMoney(t.net, q.currency || currency) : '—', toplam_kdv_dahil: t ? fmtMoney(t.total, q.currency || currency) : '—',
       odeme_vadesi: q?.payment_term || '—', reklam_suresi: q?.ad_usage_months ? `${q.ad_usage_months} ay` : '—',
     };
+    const kapsamTxt = Object.entries(scope).map(([k, v]) => `${v} ${ITEM_TR[k] || k}`).join(', ');
+    general.kapsam_ozet = `Toplam ${infs.length} Influencer,${kapsamTxt ? `\n${kapsamTxt} paylaşımı` : ''}`;
+    const cur = q?.currency || currency;
+    general.toplam_metin = t ? `${Number(t.net).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ${cur === 'TRY' ? 'TL' : cur} + KDV` : '—';
+    general.kosullar = offerTerms(q);
     const people = prof.profiles.map((pf) => {
-      const acc = all('SELECT platform, handle, followers, er FROM accounts WHERE influencer_id=? ORDER BY followers DESC', pf.id);
+      const acc = all('SELECT platform, handle, followers, er, avg_views FROM accounts WHERE influencer_id=? ORDER BY followers DESC', pf.id);
       const top = acc[0] || {};
       const my = lines.filter((l) => l.influencer_id === pf.id);
       return {
@@ -317,6 +350,8 @@ export function registerCanva(ctx) {
           sehir: pf.city || '—', kategori: pf.categories || '—', tanitim: pf.bio, uygunluk: pf.fit, fikir: pf.idea,
           icerik: my.map((l) => `${l.qty} ${ITEM_TR[l.item_type] || l.item_type}`).join(', ') || '—',
           fiyat: my.length ? fmtMoney(my.reduce((a, l) => a + l.qty * l.unit_price, 0), q?.currency || currency) : '—',
+          takipci_kisa: compactN(top.followers), izlenme: compactN(top.avg_views),
+          etiket: `► ${pf.categories ? String(pf.categories).replace(/\s*[,;]\s*/g, ', ') + ' ' : ''}İçerik Üreticisi`,
         },
       };
     });

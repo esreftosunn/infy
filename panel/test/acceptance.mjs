@@ -61,7 +61,7 @@ const canvaMock = http.createServer((req, res) => {
     if (pth === '/rest/v1/users/me/profile') return j(200, { profile: { display_name: 'Infy Ajans' } });
     if (pth === '/rest/v1/brand-templates') return j(200, { items: [{ id: 'BT1', title: 'Infy Teklif Sunumu', thumbnail: { url: 'https://example.com/t.png', width: 160, height: 90 } }, { id: 'BT2', title: 'Infy Çekim Planı' }] });
     if (pth === '/rest/v1/brand-templates/BT2/dataset') return j(200, { dataset: { Marka: { type: 'text' }, logo: { type: 'image' }, donem: { type: 'text' }, cekim1_kullanici: { type: 'text' }, cekim1_takipci: { type: 'text' }, cekim1_tarih: { type: 'text' }, cekim1_saat: { type: 'text' }, cekim1_mekan: { type: 'text' }, cekim1_foto: { type: 'image' }, 'Cekim 2 Kullanıcı adı': { type: 'text' }, tarih2: { type: 'text' }, tarih3: { type: 'text' }, fiyat1: { type: 'text' } } });
-    if (pth === '/rest/v1/brand-templates/BT1/dataset') return j(200, { dataset: { marka: { type: 'text' }, Kampanya: { type: 'text' }, toplam: { type: 'text' }, inf1_ad: { type: 'text' }, inf1_takipçi: { type: 'text' }, inf1_fiyat: { type: 'text' }, inf1_foto: { type: 'image' }, inf2_ad: { type: 'text' }, inf2_foto: { type: 'image' }, logo: { type: 'image' }, grafik: { type: 'chart' } } });
+    if (pth === '/rest/v1/brand-templates/BT1/dataset') return j(200, { dataset: { marka: { type: 'text' }, Kampanya: { type: 'text' }, toplam: { type: 'text' }, inf1_ad: { type: 'text' }, inf1_takipçi: { type: 'text' }, inf1_fiyat: { type: 'text' }, inf1_foto: { type: 'image' }, inf2_ad: { type: 'text' }, inf2_foto: { type: 'image' }, logo: { type: 'image' }, grafik: { type: 'chart' }, kapsam_ozet: { type: 'text' }, toplam_metin: { type: 'text' }, kosullar: { type: 'text' }, inf1_izlenme: { type: 'text' }, inf1_takipci_kisa: { type: 'text' }, inf1_etiket: { type: 'text' } } });
     if (pth === '/rest/v1/asset-uploads' && req.method === 'POST') {
       const meta = JSON.parse(req.headers['asset-upload-metadata'] || '{}');
       if (req.headers['content-type'] !== 'application/octet-stream' || !meta.name_base64 || !raw.length) return j(400, { code: 'bad_request' });
@@ -860,7 +860,16 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.ok(Object.values(CV.autofills.flatMap((b) => Object.values(b.data))).some((v) => v.type === 'image' && v.asset_id === 'AS1'));
   assert.equal(CV.assetUploads, 1);
   assert.ok(CV.autofills.some((b) => b.data.inf1_fiyat?.text === '₺40.000,00' || b.data.inf2_fiyat?.text === '₺40.000,00' || b.data.inf1_fiyat?.text?.includes('40.000')));
-  assert.equal(CV.autofills[0].data.marka.text.length > 0, true); assert.ok(!('logo' in CV.autofills[0].data) && !('grafik' in CV.autofills[0].data));
+  assert.equal(CV.autofills[0].data.marka.text.length > 0, true);
+  { // Toplu bütçe teklifi alanları: kapsam özeti, "… TL + KDV", koşullar paragrafı, kısa takipçi/izlenme, kategori etiketi
+    const a0 = CV.autofills[0].data;
+    assert.equal(ds.mapping.kapsam_ozet, 'kapsam_ozet'); assert.equal(ds.mapping.inf1_takipci_kisa, 'inf1.takipci_kisa'); assert.equal(ds.mapping.inf1_etiket, 'inf1.etiket');
+    assert.match(a0.kapsam_ozet.text, /^Toplam 5 Influencer,\n.+ paylaşımı$/);
+    assert.match(a0.toplam_metin.text, /^[\d.]+(,\d+)? TL \+ KDV$/);
+    assert.match(a0.kosullar.text, /tarihine kadar geçerlidir\.\nFiyata KDV dahil değildir! KDV oranı %20’dir\./);
+    assert.match(a0.inf1_takipci_kisa.text, /^(\d+ K|[\d,]+ M|\d+|—)$/); assert.ok(a0.inf1_etiket.text.startsWith('► ') && a0.inf1_etiket.text.endsWith('İçerik Üreticisi'));
+    assert.ok(!/18\.000|24\.000/.test(a0.toplam_metin.text + a0.kosullar.text), 'alış tutarı teklif metnine girmez');
+  } assert.ok(!('logo' in CV.autofills[0].data) && !('grafik' in CV.autofills[0].data));
   // Token süresi dolmuş gibi davran: erişim tokenını geçersiz kıl → panel yeniler, tek kullanımlık yenileme tokenı döner
   CV.access.clear();
   const af2 = (await call('own', `/campaigns/${camp}/canva/autofill`, {})).d; assert.equal(af2.designs.length, 3);
