@@ -2324,18 +2324,22 @@ A.ledImport = async (input) => {
   toast(`${r.rows} satır aktarıldı (${r.sheets.length} sayfa) · ${new Date(r.cutoff + 'T12:00:00Z').toLocaleDateString('tr-TR')} sonrası Paraşüt’ten`, 8000); route();
 };
 // ---- Kasa ve Bankalar (Paraşüt › Nakit): bakiyeler, hareketler, eşleştirme. Paraşüt'e yazılmaz. ----
-const CASH_TABS = [['oneri', 'Öneriler'], ['acik', 'Eşleşmemiş'], ['eslesti', 'Eşleşen'], ['yok', 'Yok sayılan'], ['', 'Tümü']];
+let CASH_AUTO = null; // son eşitlemenin otomatik eşleştirme sonucu (bir kez gösterilir)
+const CASH_TABS = [['oneri', 'Öneriler'], ['acik', 'Eşleşmemiş'], ['eslesti', 'Eşleşen'], ['oto', 'Otomatik işlenen'], ['yok', 'Yok sayılan'], ['', 'Tümü']];
 async function cashPage(_a, _b, qs = {}) {
   const c = await api('/cash');
   const per = qs.donem || '90'; const since = per === 'tumu' ? '' : new Date(Date.now() - +per * 864e5).toISOString().slice(0, 10);
   const params = new URLSearchParams(Object.entries({ account: qs.hesap || '', dir: qs.yon || '', q: qs.q || '', since }).filter(([, v]) => v)).toString();
   const all = c.transactions ? (await api('/cash/transactions?' + params)).rows : [];
-  const cnt = { oneri: all.filter((t) => !t.match_status && t.suggestions?.length).length, acik: all.filter((t) => !t.match_status && t.needs_match).length, eslesti: all.filter((t) => t.match_status === 'eslesti').length, yok: all.filter((t) => t.match_status === 'yok').length, '': all.length };
+  const cnt = { oneri: all.filter((t) => !t.match_status && t.suggestions?.length).length, acik: all.filter((t) => !t.match_status && t.needs_match).length, eslesti: all.filter((t) => t.match_status === 'eslesti').length, oto: all.filter((t) => t.match_status === 'eslesti' && t.match_auto === 1).length, yok: all.filter((t) => t.match_status === 'yok').length, '': all.length };
   const st = qs.durum ?? (cnt.oneri ? 'oneri' : 'acik');
-  const rows = all.filter((t) => st === 'oneri' ? !t.match_status && t.suggestions?.length : st === 'acik' ? !t.match_status && t.needs_match : st ? t.match_status === st : true);
+  const rows = all.filter((t) => st === 'oneri' ? !t.match_status && t.suggestions?.length : st === 'acik' ? !t.match_status && t.needs_match : st === 'oto' ? t.match_status === 'eslesti' && t.match_auto === 1 : st ? t.match_status === st : true);
+  const ar = CASH_AUTO; CASH_AUTO = null; const wc = can('finance.w') && can('inf.cost');
   const w = can('finance.w'); const link = (o) => '#/cash?' + new URLSearchParams(Object.entries({ durum: st, hesap: qs.hesap || '', yon: qs.yon || '', donem: qs.donem || '', q: qs.q || '', ...o }).filter(([, v]) => v !== '' && v != null)).toString();
   shell('cash', `<div class="row"><h1 class="grow">Kasa ve Bankalar</h1>${c.connected && w ? `<button class="btn p" onclick="A.cashSync(false,this)">↻ Paraşüt’ten güncelle</button> <button class="btn" onclick="A.cashSync(true,this)">Tüm geçmişi çek</button>` : ''}</div>
   <p class="muted" style="max-width:85ch">Paraşüt › Nakit › Kasa ve Bankalar’daki hesaplar ve hareketler. Panel Paraşüt’e hiçbir şey yazmaz. Girişler açık satış faturalarıyla, çıkışlar bekleyen influencer ödemeleriyle tutar ve açıklamadaki ada göre eşleştirilir; onayladığında tahsilat kampanyaya işlenir ya da influencer ödemesi “Ödendi” olur.${c.last_sync ? ` Son güncelleme: ${new Date(c.last_sync).toLocaleString('tr-TR')}.` : ''}</p>
+  ${c.connected && wc ? `<div class="card row cashauto" style="align-items:center;gap:10px"><label class="row grow" style="margin:0;gap:8px;align-items:center"><input type="checkbox" ${c.auto_pay ? 'checked' : ''} onchange="A.cashAuto(this.checked)"> <span><b>Influencer ödemelerini otomatik “Ödendi” yap</b><br><span class="muted">Her güncellemede: çıkışın açıklamasında kullanıcı adı birebir geçiyor, tutar ödenecek tutarla ±1 TL tutuyor, tek bekleyen ödeme var ve belgesi tamamsa işlenir. Şüpheliler öneri olarak kalır; işlenenler “Geri al” ile geri alınır.</span></span></label>${c.auto_pay ? '<button class="btn s" onclick="A.cashAutoRun(this)">Şimdi işle</button>' : ''}</div>` : ''}
+  ${ar ? cashAutoCard(ar) : ''}
   ${!c.connected ? '<div class="warn">Paraşüt bağlı değil. <a href="#/integrations">Entegrasyonlar</a>’dan bağlayın.</div>' : !c.accounts.length ? '<div class="card">Henüz hesap çekilmedi. “↻ Paraşüt’ten güncelle”ye basın.</div>' : ''}
   ${c.accounts.length ? `<div class="kpi">${Object.entries(c.totals).map(([k, t]) => `<div>Toplam nakit (${k})<b>${money(t.toplam, k)}</b><span class="muted">Banka ${money(t.banka, k)} · Kasa ${money(t.kasa, k)}</span></div>`).join('')}<div>Eşleşmemiş hareket<b>${c.unmatched}</b><span class="muted">son 90 gün · virman hariç</span></div></div>
   <div class="scroll"><table><tr><th>Hesap</th><th>Tür</th><th>Banka / IBAN</th><th class="n">Bakiye</th><th></th></tr>${c.accounts.map((a) => `<tr${a.archived ? ' class="muted"' : ''}><td><b>${esc(a.name)}</b>${a.archived ? ' <span class="pill">arşiv</span>' : ''}</td><td>${esc(a.type_tr || '')}</td><td>${esc([a.bank_name, a.iban].filter(Boolean).join(' · '))}</td><td class="n"><b>${money(a.balance, a.currency)}</b></td><td><a class="btn s ${qs.hesap === a.id ? 'p' : ''}" href="${link({ hesap: qs.hesap === a.id ? '' : a.id })}">Hareketler</a></td></tr>`).join('')}</table></div>` : ''}
@@ -2346,7 +2350,7 @@ async function cashPage(_a, _b, qs = {}) {
 function cashRow(t, w) {
   const amt = `<b style="color:${t.amount > 0 ? '#17633a' : '#b0162f'}">${t.amount > 0 ? '+' : ''}${money(t.amount, t.currency)}</b>`;
   let m;
-  if (t.match_status === 'eslesti') m = `<span class="pill g">✓ ${esc(t.match_label || 'Eşleşti')}</span>${w && t.match_kind === 'invoice' ? ` <button class="btn s" onclick="A.cashUnmatch(${t.id})">Geri al</button>` : ''}`;
+  if (t.match_status === 'eslesti') m = `<span class="pill g">✓ ${esc(t.match_label || 'Eşleşti')}</span>${t.match_auto === 1 ? ' <span class="pill w" title="Kullanıcı adı ve tutar tuttuğu için güncellemede otomatik işlendi">Otomatik</span>' : ''}${w && (t.match_kind === 'invoice' || (t.match_kind === 'payable' && can('inf.cost'))) ? ` <button class="btn s" onclick="A.cashUnmatch(${t.id},'${t.match_kind}')">Geri al</button>` : ''}`;
   else if (t.match_status === 'yok') m = `<span class="pill">Yok sayıldı${t.match_label ? ': ' + esc(t.match_label) : ''}</span>${w ? ` <button class="btn s" onclick="A.cashIgnore(${t.id},true)">Geri al</button>` : ''}`;
   else if (!t.needs_match) m = '<span class="muted">Eşleşme gerekmez</span>';
   else m = `${(t.suggestions || []).map((s) => `<div class="row" style="margin:2px 0;gap:6px;align-items:center"><span class="pill ${s.score >= 80 ? 'g' : ''}">${s.kind === 'invoice' ? 'Fatura' : 'Influencer ödemesi'}</span> ${esc(s.label)} <span class="muted">${money(s.amount, s.currency)} · ${esc(s.why)}</span>${w ? ` <button class="btn s p" onclick="A.cashMatch(${t.id},'${s.kind}',${jsAttr(s.id)},${s.doc_missing ? 1 : 0})">Onayla</button>` : ''}</div>`).join('') || '<span class="muted">Öneri yok</span>'}
@@ -2354,13 +2358,25 @@ function cashRow(t, w) {
   return `<tr><td>${esc(t.date || '')}</td><td>${esc(t.account || '')}</td><td>${esc(t.description || '—')}${t.tx_type_tr ? `<div class="muted">${esc(t.tx_type_tr)}</div>` : ''}</td><td class="n">${amt}</td><td>${m}</td></tr>`;
 }
 A.cashSync = async (full, btn) => { btn.disabled = true; const old = btn.textContent; btn.textContent = full ? 'Tüm geçmiş çekiliyor…' : 'Güncelleniyor…';
-  try { const r = await api('/cash/sync', { body: { full } }); toast(`${r.accounts} hesap, ${r.transactions} hareket güncellendi${r.errors?.length ? ' · ' + r.errors.join('; ') : ''}`, 7000); route(); } finally { btn.disabled = false; btn.textContent = old; } };
+  try { const r = await api('/cash/sync', { body: { full } }); CASH_AUTO = r.auto?.done || r.auto?.skipped?.length ? r.auto : null; toast(`${r.accounts} hesap, ${r.transactions} hareket güncellendi${r.auto?.done ? ` · ${r.auto.done} influencer ödemesi otomatik “Ödendi”` : ''}${r.errors?.length ? ' · ' + r.errors.join('; ') : ''}`, 7000); route(); } finally { btn.disabled = false; btn.textContent = old; } };
 A.cashMatch = async (id, kind, target, docMissing) => {
   if (kind === 'payable' && !confirm(docMissing ? 'Bu influencer’ın faturası/belgesi henüz gelmedi. Yine de ödeme “Ödendi” olarak işaretlensin mi?' : 'Influencer ödemesi bu banka hareketiyle “Ödendi” olarak işaretlenecek. Devam edilsin mi?')) return;
   const r = await api(`/cash/transactions/${id}/match`, { body: { kind, target_id: target, confirm_no_doc: !!docMissing } });
   toast(kind === 'invoice' ? (r.campaign_id ? 'Tahsilat kampanyaya işlendi' : r.note || 'Eşleştirildi') : 'Influencer ödemesi “Ödendi” yapıldı', 6000); route();
 };
-A.cashUnmatch = async (id) => { if (!confirm('Eşleşme kaldırılsın mı? Kampanyaya işlenen tahsilat iptal edilir.')) return; await api(`/cash/transactions/${id}/unmatch`, { body: {} }); toast('Eşleşme kaldırıldı'); route(); };
+A.cashUnmatch = async (id, kind) => {
+  if (!confirm(kind === 'payable' ? 'Eşleşme geri alınsın mı? Influencer ödemesi yeniden “Bekliyor” olur, panelde yazılan ödeme (ve stopaj/tevkifat) kayıtları iptal edilir. Bu hareket bir daha otomatik eşlenmez. Paraşüt’teki hareket değişmez.' : 'Eşleşme kaldırılsın mı? Kampanyaya işlenen tahsilat iptal edilir.')) return;
+  await api(`/cash/transactions/${id}/unmatch`, { body: {} }); toast(kind === 'payable' ? 'Geri alındı · ödeme yeniden “Bekliyor”' : 'Eşleşme kaldırıldı'); route();
+};
+function cashAutoCard(a) {
+  const li = (x) => `<li>${esc(x.date || '')} · <b>${esc(x.influencer || '')}</b>${x.brand ? ` · ${esc(x.brand)}` : ''} · ${money(Math.abs(x.amount), 'TRY')} <span class="muted">${esc(x.description || '')}</span>${x.reason ? ` — <span class="muted">${esc(x.reason)}</span>` : ''}</li>`;
+  return `<div class="card" style="border-left:4px solid #db0175"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Otomatik eşleştirme sonucu</h3><button class="btn s" onclick="this.closest('.card').remove()">Kapat</button></div>
+    ${a.note ? `<p class="muted">${esc(a.note)}</p>` : ''}
+    ${a.items?.length ? `<p><b>${a.items.length} ödeme “Ödendi” yapıldı</b> (geri almak için hareketin yanındaki “Geri al”):</p><ul>${a.items.map(li).join('')}</ul>` : ''}
+    ${a.skipped?.length ? `<p><b>${a.skipped.length} hareket işlenmedi</b>, kontrol etmen gerekiyor:</p><ul>${a.skipped.map(li).join('')}</ul>` : ''}</div>`;
+}
+A.cashAuto = async (on) => { await api('/cash/settings', { method: 'PUT', body: { auto_pay: on } }); toast(on ? 'Otomatik ödeme eşleştirmesi açık' : 'Otomatik ödeme eşleştirmesi kapalı'); route(); };
+A.cashAutoRun = async (btn) => { btn.disabled = true; try { const r = await api('/cash/auto-match', { body: {} }); CASH_AUTO = r; toast(r.done ? `${r.done} influencer ödemesi “Ödendi” yapıldı` : 'Kesin eşleşen yeni ödeme yok'); route(); } finally { if (btn.isConnected) btn.disabled = false; } };
 A.cashIgnore = async (id, undo) => { const reason = undo ? '' : prompt('Neden eşleşme gerekmiyor? (ör. banka masrafı, virman, maaş)', ''); if (reason === null) return; await api(`/cash/transactions/${id}/ignore`, { body: undo ? { undo: true } : { reason } }); route(); };
 A.cashManual = async (id, incoming, btn) => {
   const box = document.createElement('div'); box.className = 'row'; box.style.gap = '6px'; btn.parentElement.after(box);

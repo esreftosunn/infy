@@ -21,6 +21,10 @@ function nameHit(desc, names) {
 // Eşleştirme gerektirmeyen hareketler: hesaplar arası virman, açılış bakiyesi, bakiye düzeltmesi, sıfır tutar
 const NO_MATCH = new Set(['money_transfer', 'initial_account_balance', 'balance_adjustment']);
 const needsMatch = (t) => !NO_MATCH.has(t.tx_type) && Math.abs(t.amount || 0) >= 0.01;
+// Açıklamadaki kullanıcı adları: "dilarakaya1 - Sushico", "@ezgi.yemek ödeme" → {dilarakaya1, sushico, ezgi.yemek, odeme…}
+const handleTokens = (desc) => new Set(String(desc || '').replace(/İ/g, 'i').toLowerCase().split(/[\s,;:|/()\[\]"'“”‘’\-–—+*#!?]+/).map((w) => w.replace(/^@+/, '').replace(/\.+$/, '')).filter((w) => w.length >= 3));
+const normHandle = (h) => String(h || '').trim().replace(/^@+/, '').replace(/\/+$/, '').replace(/İ/g, 'i').toLowerCase();
+const isoShift = (iso, n) => { const d = new Date(String(iso).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const near = (a, b) => a != null && b != null && Math.abs(Math.abs(a) - Math.abs(b)) <= 1;
 
 export function registerParasutCash(ctx) {
@@ -88,10 +92,60 @@ export function registerParasutCash(ctx) {
     }
     run("UPDATE parasut_connections SET last_error=NULL WHERE ws=?", ws);
     audit(u, ws, 'kasa/banka eşitle', 'entegrasyon', null, { accounts: ad.data.length, transactions: txSeen, full: !!full, errors: errors.length });
-    return { accounts: ad.data.length, transactions: txSeen, errors };
+    const auto = await autoMatch(u, ws).catch((e) => ({ done: 0, items: [], skipped: [], note: e.message }));
+    return { accounts: ad.data.length, transactions: txSeen, errors, auto };
   }
 
   const cur = (c) => (c === 'TRL' || !c ? 'TRY' : c);
+
+  // ---- Otomatik ödeme eşleştirmesi: çıkış hareketinin açıklamasında kullanıcı adı BİREBİR + tutar ±1 TL + tek aday + belge tamam ----
+  const autoOn = (ws) => (one('SELECT auto_pay FROM cash_settings WHERE ws=?', ws)?.auto_pay ?? 1) === 1;
+  function autoPlan(ws) {
+    const txs = all("SELECT * FROM parasut_transactions WHERE ws=? AND match_status IS NULL AND amount<0 AND COALESCE(match_auto,0)<>-1 ORDER BY date, id", ws).filter(needsMatch);
+    if (!txs.length) return [];
+    const pays = all(`SELECT p.*, i.name influencer, b.name brand, c.name campaign FROM influencer_payables p JOIN campaigns c ON c.id=p.campaign_id JOIN brands b ON b.id=c.brand_id
+                      LEFT JOIN influencers i ON i.id=p.influencer_id WHERE p.ws=? AND p.status='bekliyor' AND p.parasut_tx_ext IS NULL`, ws)
+      .map((p) => ({ ...p, out: payBreakdown(p.payment_method, p.amount).bank_out }));
+    const hs = {}; for (const a of all('SELECT influencer_id, handle FROM accounts WHERE handle IS NOT NULL')) { const h = normHandle(a.handle); if (h.length >= 3) (hs[a.influencer_id] ??= new Set()).add(h); }
+    const plan = [];
+    for (const t of txs) {
+      const toks = handleTokens(t.description); if (!toks.size) continue;
+      let c = pays.filter((p) => cur(p.currency) === cur(t.currency) && near(t.amount, p.out) && [...(hs[p.influencer_id] || [])].some((h) => toks.has(h))
+        && (!p.created_at || !t.date || t.date >= isoShift(p.created_at, -7))); // ödeme kaydından çok önceki eski bir ödemeyle eşleşmesin
+      if (c.length > 1) { const dk = normKey(t.description); const byBrand = c.filter((p) => { const bk = normKey(p.brand); return bk.length >= 3 && dk.includes(bk); }); if (byBrand.length) c = byBrand; }
+      if (!c.length) continue;
+      if (c.length > 1) { plan.push({ t, skip: `${c[0].influencer || 'Influencer'} için birden fazla bekleyen ödeme tutuyor (marka adı açıklamada yok)` }); continue; }
+      const p = c[0];
+      if (!p.doc_received && p.doc_type !== 'yok') { plan.push({ t, p, skip: 'fatura/belge henüz gelmedi' }); continue; }
+      plan.push({ t, p });
+    }
+    const cnt = {}; for (const x of plan) if (!x.skip) cnt[x.p.id] = (cnt[x.p.id] || 0) + 1;
+    return plan.map((x) => (!x.skip && cnt[x.p.id] > 1 ? { ...x, skip: 'aynı ödemeye birden fazla banka hareketi tutuyor' } : x));
+  }
+  async function autoMatch(u, ws) {
+    if (!can(u, 'finance.w') || !can(u, 'inf.cost')) return { done: 0, items: [], skipped: [], note: 'Influencer ödemelerini otomatik işlemek alış görme yetkisi ister' };
+    if (!autoOn(ws)) return { done: 0, items: [], skipped: [], off: true };
+    const items = [], skipped = [];
+    for (const x of autoPlan(ws)) {
+      const base = { tx_id: x.t.id, date: x.t.date, amount: x.t.amount, description: x.t.description, influencer: x.p?.influencer || null, payable_id: x.p?.id || null };
+      if (x.skip) { skipped.push({ ...base, reason: x.skip }); continue; }
+      try {
+        const res = await ctx.payPayable(u, ws, x.p.id, { date: x.t.date });
+        run('UPDATE influencer_payables SET parasut_tx_ext=?, parasut_account_ext=? WHERE id=?', x.t.external_id, x.t.account_ext_id, x.p.id);
+        run("UPDATE parasut_transactions SET match_kind='payable', match_id=?, match_status='eslesti', match_label=?, finance_entry_id=?, matched_by=?, matched_at=?, match_auto=1 WHERE id=? AND match_status IS NULL",
+          String(x.p.id), `Influencer ödemesi · ${x.p.influencer || ''} · ${x.p.brand || ''}`, res.finance_entry_id, u.id, now(), x.t.id);
+        items.push({ ...base, brand: x.p.brand, campaign: x.p.campaign });
+      } catch (e) { skipped.push({ ...base, reason: e.message }); }
+    }
+    if (items.length) audit(u, ws, 'banka hareketi otomatik eşleştir', 'finans', null, { count: items.length, items: items.map((d) => ({ tx: d.tx_id, payable: d.payable_id, amount: d.amount })) });
+    return { done: items.length, items, skipped };
+  }
+  R('POST', '/api/cash/auto-match', async ({ u, ws }) => { need(u, 'finance.w'); need(u, 'inf.cost'); return autoMatch(u, ws); });
+  R('PUT', '/api/cash/settings', ({ u, ws, body }) => {
+    need(u, 'finance.w'); need(u, 'inf.cost'); const on = body?.auto_pay ? 1 : 0;
+    run('INSERT INTO cash_settings(ws,auto_pay,updated_at) VALUES(?,?,?) ON CONFLICT(ws) DO UPDATE SET auto_pay=excluded.auto_pay, updated_at=excluded.updated_at', ws, on, now());
+    audit(u, ws, 'kasa ayarı', 'finans', null, { auto_pay: on }); return { ok: true, auto_pay: on };
+  });
   // Önerileri hesapla (saklanmaz; her listede güncel veriyle yeniden hesaplanır)
   function suggestions(u, ws, rows) {
     const invs = all(`SELECT pi.*, b.name brand FROM parasut_invoices pi LEFT JOIN brands b ON b.id=COALESCE(pi.brand_id,(SELECT brand_id FROM parasut_contacts pc WHERE pc.ws=pi.ws AND pc.external_id=pi.contact_external_id))
@@ -123,7 +177,7 @@ export function registerParasutCash(ctx) {
     });
   }
 
-  const txOut = (t) => ({ needs_match: needsMatch(t), id: t.id, account_ext_id: t.account_ext_id, account: t.account, account_type: t.account_type, date: t.date, amount: t.amount, currency: cur(t.currency), description: t.description, tx_type: t.tx_type, tx_type_tr: TX_TR[t.tx_type] || t.tx_type, match_kind: t.match_kind, match_id: t.match_id, match_status: t.match_status, match_label: t.match_label, matched_at: t.matched_at });
+  const txOut = (t) => ({ needs_match: needsMatch(t), id: t.id, account_ext_id: t.account_ext_id, account: t.account, account_type: t.account_type, date: t.date, amount: t.amount, currency: cur(t.currency), description: t.description, tx_type: t.tx_type, tx_type_tr: TX_TR[t.tx_type] || t.tx_type, match_kind: t.match_kind, match_id: t.match_id, match_status: t.match_status, match_label: t.match_label, matched_at: t.matched_at, match_auto: t.match_auto || 0 });
 
   R('GET', '/api/cash', ({ u, ws }) => {
     need(u, 'finance.r');
@@ -133,7 +187,7 @@ export function registerParasutCash(ctx) {
     const totals = {}; for (const a of accounts.filter((x) => !x.archived)) { const k = a.currency; totals[k] ??= { kasa: 0, banka: 0, toplam: 0 }; const v = a.balance || 0; if (a.account_type === 'cash') totals[k].kasa = r2(totals[k].kasa + v); else totals[k].banka = r2(totals[k].banka + v); totals[k].toplam = r2(totals[k].toplam + v); }
     const since = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
     const counts = one(`SELECT COUNT(*) n, SUM(CASE WHEN match_status IS NULL AND date>=? AND ABS(amount)>=0.01 AND COALESCE(tx_type,'') NOT IN ('money_transfer','initial_account_balance','balance_adjustment') THEN 1 ELSE 0 END) open, MAX(synced_at) last FROM parasut_transactions WHERE ws=?`, since, ws);
-    return { connected: !!conn, company: conn?.company_name || null, accounts, totals, transactions: counts.n || 0, unmatched: counts.open || 0, last_sync: accounts[0]?.synced_at || counts.last || null };
+    return { auto_pay: autoOn(ws), auto_count: one("SELECT COUNT(*) n FROM parasut_transactions WHERE ws=? AND match_auto=1 AND match_status='eslesti'", ws).n, connected: !!conn, company: conn?.company_name || null, accounts, totals, transactions: counts.n || 0, unmatched: counts.open || 0, last_sync: accounts[0]?.synced_at || counts.last || null };
   });
 
   R('POST', '/api/cash/sync', async ({ u, ws, body }) => { need(u, 'finance.w'); try { return await cashSync(u, ws, !!body?.full); } catch (e) { if (e instanceof HttpErr) throw e; throw new HttpErr(502, e.message || 'Paraşüt isteği başarısız'); } });
@@ -205,7 +259,19 @@ export function registerParasutCash(ctx) {
   R('POST', '/api/cash/transactions/:id/unmatch', ({ u, ws, p }) => {
     need(u, 'finance.w'); const t = one('SELECT * FROM parasut_transactions WHERE id=? AND ws=?', +p.id, ws); if (!t) throw new HttpErr(404, 'Hareket bulunamadı');
     if (t.match_status !== 'eslesti') throw new HttpErr(409, 'Hareket eşleşmiş değil');
-    if (t.match_kind === 'payable') throw new HttpErr(409, 'Influencer ödemesi “Ödendi” yapıldı; geri almak için finans kayıtlarını elle düzeltin');
+    if (t.match_kind === 'payable') {
+      // Geri al: ödeme "bekliyor"a döner, ödeme/stopaj/tevkifat finans kayıtları iptal edilir; hareket bir daha otomatik eşlenmez
+      need(u, 'inf.cost');
+      const r = one('SELECT * FROM influencer_payables WHERE id=? AND ws=?', +t.match_id, ws);
+      if (r && r.status === 'odendi') {
+        const key = `Influencer ödemesi #${r.id}`;
+        run("UPDATE finance_entries SET status='iptal', note=COALESCE(note,'') || ' · banka eşleşmesi geri alındı' WHERE ws=? AND kind='payment' AND COALESCE(campaign_id,0)=COALESCE(?,0) AND status<>'iptal' AND (note=? OR note LIKE ?)", ws, r.campaign_id, key, key + ' ·%');
+        run("UPDATE influencer_payables SET status='bekliyor', paid_at=NULL, finance_entry_id=NULL, parasut_tx_ext=NULL, parasut_account_ext=NULL WHERE id=?", r.id);
+      }
+      run('UPDATE parasut_transactions SET match_kind=NULL, match_id=NULL, match_status=NULL, match_label=NULL, finance_entry_id=NULL, matched_by=NULL, matched_at=NULL, match_auto=-1 WHERE id=?', t.id);
+      audit(u, ws, 'banka eşleşmesini kaldır', 'finans', t.id, { kind: 'payable', target: t.match_id, auto: t.match_auto === 1, payable_reset: r?.status === 'odendi' });
+      return { ok: true, payable_reset: r?.status === 'odendi' };
+    }
     if (t.finance_entry_id) run("UPDATE finance_entries SET status='iptal', note=note || ' · eşleşme kaldırıldı' WHERE id=? AND external_source='parasut_tx'", t.finance_entry_id);
     run('UPDATE parasut_transactions SET match_kind=NULL, match_id=NULL, match_status=NULL, match_label=NULL, finance_entry_id=NULL, matched_by=NULL, matched_at=NULL WHERE id=?', t.id);
     audit(u, ws, 'banka eşleşmesini kaldır', 'finans', t.id, { kind: t.match_kind, target: t.match_id });

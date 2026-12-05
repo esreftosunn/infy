@@ -70,6 +70,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!cols('deliverables').has('delivered_at')) db.exec('ALTER TABLE deliverables ADD COLUMN delivered_at TEXT');
   if (!cols('proposals').has('quote_id')) db.exec('ALTER TABLE proposals ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE SET NULL');
   if (!cols('canva_designs').has('quote_id')) db.exec('ALTER TABLE canva_designs ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE CASCADE');
+  if (!cols('parasut_transactions').has('match_auto')) db.exec('ALTER TABLE parasut_transactions ADD COLUMN match_auto INTEGER'); // 1 = otomatik eşleşti, -1 = geri alındı (bir daha otomatik eşlenmez)
   if (!cols('posts').has('shoot_id')) db.exec('ALTER TABLE posts ADD COLUMN shoot_id INTEGER'); // çekim takviminden otomatik paylaşım
   if (!cols('canva_designs').has('source')) db.exec('ALTER TABLE canva_designs ADD COLUMN source TEXT'); // cekim: çekim planı tasarımları
   const ucols = cols('users');

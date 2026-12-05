@@ -1517,11 +1517,40 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       const m2 = await c6(`/cash/transactions/${T('AYSE').id}/match`, { kind: 'payable', target_id: pyid }); assert.equal(m2.s, 200, JSON.stringify(m2.d));
       const pdb6 = new DatabaseSync(PD + '/infy.db'); assert.equal(pdb6.prepare('SELECT status, paid_at FROM influencer_payables WHERE id=?').get(pyid).status, 'odendi');
       assert.equal(pdb6.prepare("SELECT amount FROM finance_entries WHERE kind='payment' AND note LIKE ?").get(`%#${pyid}%`).amount, 12000); pdb6.close();
-      assert.equal((await c6(`/cash/transactions/${T('AYSE').id}/unmatch`, {})).s, 409);
+      // Ödeme eşleşmesi geri alınabilir: ödeme "bekliyor"a döner, finans kayıtları iptal, hareket bir daha otomatik eşlenmez
+      { const un = await c6(`/cash/transactions/${T('AYSE').id}/unmatch`, {}); assert.equal(un.s, 200); assert.equal(un.d.payable_reset, true);
+        const pdbU = new DatabaseSync(PD + '/infy.db'); assert.equal(pdbU.prepare('SELECT status FROM influencer_payables WHERE id=?').get(pyid).status, 'bekliyor');
+        assert.ok(pdbU.prepare("SELECT status FROM finance_entries WHERE kind='payment' AND note LIKE ?").all(`Influencer ödemesi #${pyid}%`).every((r) => r.status === 'iptal'));
+        assert.equal(pdbU.prepare("SELECT match_auto FROM parasut_transactions WHERE external_id='t2'").get().match_auto, -1); pdbU.close();
+        assert.equal((await c6(`/cash/transactions/${T('AYSE').id}/match`, { kind: 'payable', target_id: pyid })).s, 200, 'geri alınan hareket elle yeniden eşlenebilir'); }
       assert.equal((await c6(`/cash/transactions/${T('masrafı').id}/ignore`, { reason: 'Banka masrafı' })).s, 200); assert.equal((await c6(`/cash/transactions/${T('Garanti TL').id}/ignore`, { reason: 'Virman' })).s, 200);
       assert.equal((await c6('/cash/transactions?status=acik')).d.rows.length, 0); assert.equal((await c6('/cash/transactions?status=eslesti')).d.rows.length, 2);
       assert.equal((await c6('/cash/sync', {})).s, 200); tx = (await c6('/cash/transactions')).d.rows; assert.equal(tx.length, 4); assert.equal(tx.filter((x) => x.match_status === 'eslesti').length, 2, 'yeniden eşitleme eşleşmeleri korur');
       assert.equal(POSTED.length, posts0, 'eşitleme ve eşleştirme Paraşüt’e yazmaz');
+      // Otomatik ödeme eşleştirmesi: açıklamada kullanıcı adı birebir + tutar ±1 TL + tek aday + belge tamam
+      { const ta = new DatabaseSync(PD + '/infy.db'); const nowI = new Date().toISOString(); const d0 = nowI.slice(0, 10);
+        const mkInf = (name, handle, pm) => { const id = ta.prepare("INSERT INTO influencers(ws,name,payment_method) VALUES(1,?,?)").run(name, pm).lastInsertRowid; ta.prepare("INSERT INTO accounts(influencer_id,platform,handle,followers) VALUES(?,'instagram',?,1000)").run(id, handle); return id; };
+        const mkPay = (inf, amount, pm, docType, docRec) => ta.prepare("INSERT INTO influencer_payables(ws,campaign_id,influencer_id,source,amount,currency,fx_rate,doc_type,doc_received,status,payment_method,created_at) VALUES(1,?,?,'manuel',?,'TRY',1,?,?,'bekliyor',?,?)").run(cid, inf, amount, docType, docRec, pm, nowI).lastInsertRowid;
+        const mkTx = (ext, amount, desc) => ta.prepare("INSERT INTO parasut_transactions(ws,external_id,account_ext_id,date,amount,currency,description,tx_type,synced_at) VALUES(1,?,'a1',?,?,'TRL',?,'account_credit',?)").run(ext, d0, amount, desc, nowI).lastInsertRowid;
+        const iD = mkInf('Dilara Kaya', 'dilara.kaya1', 'fatura'), iM = mkInf('Mert Yemek', 'mertyemek', 'fatura'), iZ = mkInf('Zeynep', 'zeynep_ck', 'fatura');
+        const pD = mkPay(iD, 5000, 'fatura', 'fatura', 1), pM = mkPay(iM, 3000, 'fatura', 'fatura', 0); mkPay(iZ, 1000, 'fatura', 'fatura', 1); mkPay(iZ, 1000, 'fatura', 'fatura', 1);
+        const tD = mkTx('x1', -6000, '@Dilara.Kaya1 - Kış kampanyası ödeme'), tN = mkTx('x2', -6000, 'DILARA KAYA havale'), tM = mkTx('x3', -3600, 'mertyemek odeme'), tZ = mkTx('x4', -1200, 'zeynep_ck');
+        ta.close();
+        const am = await c6('/cash/auto-match', {}); assert.equal(am.s, 200, JSON.stringify(am.d));
+        assert.equal(am.d.done, 1); assert.equal(am.d.items[0].tx_id, tD); assert.equal(am.d.items[0].payable_id, pD);
+        assert.ok(am.d.skipped.some((x) => x.tx_id === tM && /belge/.test(x.reason))); assert.ok(am.d.skipped.some((x) => x.tx_id === tZ && /birden fazla/.test(x.reason)));
+        assert.ok(!am.d.skipped.some((x) => x.tx_id === tN) && !am.d.items.some((x) => x.tx_id === tN), 'kullanıcı adı birebir geçmeyen hareket otomatik işlenmez');
+        const tb = new DatabaseSync(PD + '/infy.db'); assert.equal(tb.prepare('SELECT status FROM influencer_payables WHERE id=?').get(pD).status, 'odendi');
+        assert.equal(tb.prepare('SELECT match_auto, match_status FROM parasut_transactions WHERE id=?').get(tD).match_auto, 1);
+        assert.equal(tb.prepare('SELECT status FROM influencer_payables WHERE id=?').get(pM).status, 'bekliyor'); tb.close();
+        assert.equal((await c6('/cash')).d.auto_count, 1); assert.equal((await c6('/cash/transactions?status=eslesti')).d.rows.find((x) => x.id === tD).match_auto, 1);
+        assert.equal((await c6('/cash/auto-match', {})).d.done, 0, 'ikinci çalıştırma tekrar işlemez');
+        assert.equal((await c6(`/cash/transactions/${tD}/unmatch`, {})).s, 200);
+        assert.equal((await c6('/cash/auto-match', {})).d.done, 0, 'geri alınan hareket bir daha otomatik eşlenmez');
+        assert.equal((await put6('/cash/settings', { auto_pay: false })).d.auto_pay, 0); assert.equal((await c6('/cash/auto-match', {})).d.off, true);
+        assert.equal((await put6('/cash/settings', { auto_pay: true })).d.auto_pay, 1);
+        assert.equal(POSTED.length, posts0, 'otomatik eşleştirme Paraşüt’e yazmaz');
+        const tc = new DatabaseSync(PD + '/infy.db'); tc.prepare("DELETE FROM parasut_transactions WHERE external_id IN ('x1','x2','x3','x4')").run(); tc.close(); }
       // "Ödendi" + Paraşüt'e işle: istisna → hesaptan brüt çıkar, Paraşüt'e para çıkışı açılır; ikinci kez işlenmez
       const tdd = new DatabaseSync(PD + '/infy.db');
       const i3 = tdd.prepare("INSERT INTO influencers(ws,name,payment_method) VALUES(1,'esraco','istisna')").run().lastInsertRowid;
