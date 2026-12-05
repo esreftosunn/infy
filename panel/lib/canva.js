@@ -5,6 +5,7 @@
 
 import crypto from 'node:crypto';
 import { safeFetchImage } from './security.js';
+import { padLogoPng } from './proposal_renderer.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -269,21 +270,26 @@ export function registerCanva(ctx) {
 
   // ---- Fotoğrafı Canva'ya yükle (aynı görsel bir kez yüklenir) ----
   const photoAsset = (ws, inf) => imageAsset(ws, inf.photo_url, inf.name || 'influencer');
-  async function imageAsset(ws, srcIn, label) {
+  async function imageAsset(ws, srcIn, label, opts = {}) {
     const src = String(srcIn || '');
     if (!src) return null;
-    let buf;
+    let buf, type = '';
     try {
       if (src.startsWith('/uploads/')) {
         const f = path.join(UPLOADS_DIR, path.basename(src));
         if (!f.startsWith(UPLOADS_DIR) || !fs.existsSync(f)) return null;
-        buf = fs.readFileSync(f);
+        buf = fs.readFileSync(f); type = path.extname(f).slice(1);
       } else if (/^https:\/\//i.test(src)) {
-        buf = (await safeFetchImage(src)).buf; // iç ağ / yerel adreslere istek atılmaz
+        ({ buf, type } = await safeFetchImage(src)); // iç ağ / yerel adreslere istek atılmaz
       } else return null;
     } catch { return null; }
     if (!buf?.length || buf.length > 25 * 1024 * 1024) return null;
-    const key = 'photo:' + crypto.createHash('sha256').update(buf).digest('hex');
+    let key = 'photo:' + crypto.createHash('sha256').update(buf).digest('hex');
+    if (opts.pad) { // logo: çerçeve oranına şeffaf boşlukla ortala (kırpılmasın)
+      key = 'logo-pad:' + key.slice(6);
+      const hit = one('SELECT asset_id FROM canva_assets WHERE ws=? AND source_key=?', ws, key); if (hit) return hit.asset_id;
+      const padded = await padLogoPng(buf, type).catch(() => null); if (padded) buf = padded;
+    }
     const cached = one('SELECT asset_id FROM canva_assets WHERE ws=? AND source_key=?', ws, key);
     if (cached) return cached.asset_id;
     const name = String(label || 'gorsel').slice(0, 50);
@@ -386,13 +392,18 @@ export function registerCanva(ctx) {
     const data = await collect(ws, target);
     const slots = slotCount(mapping);
     const groups = slots ? Array.from({ length: Math.max(1, Math.ceil(data.people.length / slots)) }, (_, g) => data.people.slice(g * slots, g * slots + slots)) : [[]];
-    const out = [];
+    const out = []; const warn = new Set();
     for (let g = 0; g < groups.length; g++) {
       const payload = {};
       for (const [field, key] of Object.entries(mapping)) {
         if (!key) continue;
         const m = /^inf(\d+)\.(\w+)$/.exec(key);
-        if (key === 'logo') { const aid = await imageAsset(ws, data.brand?.logo_url, `${data.brand?.name || 'marka'} logo`); if (aid) payload[field] = { type: 'image', asset_id: aid }; continue; }
+        if (key === 'logo') {
+          if (!data.brand?.logo_url) { warn.add(`${data.brand?.name || 'Marka'} için panelde logo yok; kapaktaki logo alanı şablondaki örnek görselle kalır. Markalar › ${data.brand?.name || 'marka'} › logoya tıklayıp yükleyin.`); continue; }
+          const aid = await imageAsset(ws, data.brand.logo_url, `${data.brand.name || 'marka'} logo`, { pad: true });
+          if (aid) payload[field] = { type: 'image', asset_id: aid }; else warn.add(`${data.brand.name} logosu Canva’ya yüklenemedi (dosya bulunamadı ya da desteklenmeyen biçim). Logoyu PNG/JPG olarak yeniden yükleyin.`);
+          continue;
+        }
         if (!m) { payload[field] = { type: 'text', text: String(data.general[key] ?? '—') }; continue; }
         const person = groups[g][+m[1] - 1];
         if (m[2] === 'foto') { if (person) { const aid = await photoAsset(ws, person); if (aid) payload[field] = { type: 'image', asset_id: aid }; } continue; }
@@ -409,7 +420,7 @@ export function registerCanva(ctx) {
       out.push({ id, status: job.status, edit_url: des.urls?.edit_url || null, error: job.error?.message || null });
     }
     audit(u, ws, 'canva sunumu oluştur', { campaign: 'kampanya', shortlist: 'kısa liste', quote: 'teklif' }[target.kind], +target.id, { designs: out.length, tpl: tk, engine: data.engine, people: data.people.length });
-    return { designs: out, tpl: tk, engine: data.engine, people: data.people.length };
+    return { designs: out, tpl: tk, engine: data.engine, people: data.people.length, warnings: [...warn] };
   }
   R('POST', '/api/campaigns/:id/canva/autofill', async ({ u, ws, p, body }) => { need(u, 'campaign.w'); return createDesigns(u, ws, { kind: 'campaign', id: p.id, tpl: body?.tpl }); });
   R('POST', '/api/shortlists/:id/canva/autofill', async ({ u, ws, p, body }) => { need(u, 'shortlist.w'); owned('shortlists', p.id, ws); return createDesigns(u, ws, { kind: 'shortlist', id: p.id, tpl: body?.tpl }); });

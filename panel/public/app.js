@@ -2760,7 +2760,7 @@ function canvaDesignsBlock(kind, id, designs, cv) {
 }
 A.canvaFill = async (kind, id, btn, tpl = 'toplu') => {
   btn.disabled = true; const old = btn.textContent; btn.textContent = 'Canva’da hazırlanıyor…';
-  try { const r = await api(`/${{ campaign: 'campaigns', shortlist: 'shortlists', quote: 'quotes' }[kind]}/${id}/canva/autofill`, { body: { tpl } }); const ok = r.designs.filter((d) => d.status === 'success'); toast(ok.length ? `${ok.length} Canva tasarımı oluşturuldu` : 'Canva tasarımı hazırlanıyor; birazdan Yenile’ye bas'); if (ok.length === 1 && ok[0].edit_url) window.open(ok[0].edit_url, '_blank', 'noopener'); route(); }
+  try { const r = await api(`/${{ campaign: 'campaigns', shortlist: 'shortlists', quote: 'quotes' }[kind]}/${id}/canva/autofill`, { body: { tpl } }); const ok = r.designs.filter((d) => d.status === 'success'); toast(ok.length ? `${ok.length} Canva tasarımı oluşturuldu` : 'Canva tasarımı hazırlanıyor; birazdan Yenile’ye bas'); if (r.warnings?.length) setTimeout(() => toast('⚠ ' + r.warnings.join(' '), 10000), 600); if (ok.length === 1 && ok[0].edit_url) window.open(ok[0].edit_url, '_blank', 'noopener'); route(); }
   finally { btn.disabled = false; btn.textContent = old; }
 };
 A.canvaExport = async (id, format, btn) => {
@@ -2798,7 +2798,7 @@ function renderComposer() {
     <label>Paket adı<input value="${esc(QC.package_name)}" oninput="A.qcF('package_name',this.value)"></label>
     <label>Para birimi<select onchange="A.qcF('currency',this.value,'r')">${['TRY', 'EUR', 'USD'].map((x) => `<option ${x === cur ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
   </div>
-  ${b ? `<p class="muted">${b.est_budget ? `Markanın tahmini bütçesi: <b>${money(b.est_budget, b.currency || cur)}</b>. ` : ''}<a href="#/brand/${b.id}">Marka kartı</a></p>` : '<p class="muted">Listede yoksa önce <a href="#/brands">Markalar</a> ekranından ekle.</p>'}
+  ${b ? `<p class="muted">${b.est_budget ? `Markanın tahmini bütçesi: <b>${money(b.est_budget, b.currency || cur)}</b>. ` : ''}<a href="#/brand/${b.id}">Marka kartı</a></p>${qcLogoHtml(b)}` : '<p class="muted">Listede yoksa önce <a href="#/brands">Markalar</a> ekranından ekle.</p>'}
 
   <h3 style="margin-top:16px">İçerik üreticileri <span class="pill">${QC.selected.size} seçili</span></h3>
   <div class="row"><input placeholder="Ad, şehir, kategori veya @hesap ara" value="${esc(QC.q)}" oninput="A.qcF('q',this.value);A.qcList()" class="grow" id="qcq"><label class="row" style="margin:0;gap:6px">Sırala <select onchange="A.qcF('sort',this.value);A.qcList()" aria-label="Sıralama">${Object.entries(PERF_SORT).map(([k, t]) => `<option value="${k}" ${QC.sort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
@@ -2855,6 +2855,15 @@ function qcTotHtml(T, cur, b) {
   const target = +QC.target || 0;
   return `<div>Ara toplam<b>${money(T.sub, cur)}</b></div><div>Hizmet bedeli<b>${money(T.fee, cur)}</b></div><div>KDV hariç toplam<b>${money(T.net, cur)}</b></div><div>Genel toplam (KDV dahil)<b>${money(T.total, cur)}</b></div>${T.cost != null ? `<div>Tahmini marj (iç)<b>${money(T.net - T.cost, cur)}</b><span class="muted">${T.net ? '%' + ((T.net - T.cost) / T.net * 100).toFixed(1).replace('.', ',') : ''}${T.wh ? ` · stopaj ${money(T.wh, cur)} düşüldü` : ''}</span></div>` : ''}${target ? `<div>Hedefe göre<b style="color:${T.net > target ? '#b0162f' : '#17633a'}">${T.net > target ? '+' : ''}${money(T.net - target, cur)}</b></div>` : ''}`;
 }
+// Canva kapağındaki marka logosu: yoksa burada yüklenir/bağlantıdan alınır (marka kartına kaydedilir)
+function qcLogoHtml(b) {
+  if (!QC.canva?.connected) return '';
+  if (b.logo_url) return `<div class="row qclogo"><img src="${esc(safeUrl(b.logo_url))}" alt="${esc(b.name)} logosu"><span class="muted">Bu logo Canva sunumunun kapağına konacak.</span>${can('brand.w') ? `<label class="btn s">Değiştir<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onchange="A.qcLogo(this)"></label>` : ''}</div>`;
+  return `<div class="warn qclogo">Bu markanın panelde logosu yok; Canva sunumunun kapağında logo boş kalır.${can('brand.w') ? ` <label class="btn s">Logo yükle<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onchange="A.qcLogo(this)"></label> <button type="button" class="btn s" onclick="A.qcLogoUrl()">Bağlantıdan al</button>` : ''}</div>`;
+}
+const qcSetLogo = async (url) => { await api('/brands/' + QC.brand_id, { method: 'PUT', body: { logo_url: url } }); const b = QC.brands.find((x) => x.id === +QC.brand_id); if (b) b.logo_url = (await api('/brands/' + QC.brand_id)).logo_url || url; toast('Logo marka kartına kaydedildi'); const y = window.scrollY; renderComposer(); window.scrollTo(0, y); };
+A.qcLogo = async (input) => { const f = input.files[0]; if (!f || !checkLogoFile(f)) return; await qcSetLogo(await uploadImageFile(f)); };
+A.qcLogoUrl = async () => { const v = prompt('Logo görselinin ya da markanın web sitesinin bağlantısını yapıştırın'); if (!v || !v.trim()) return; await qcSetLogo(await fetchImageUrl(v.trim())); };
 A.qcF = (k, v, mode) => { QC[k] = v; if (mode === 'r') renderComposer(); else if (mode === 't') A.qcTot(); };
 A.qcType = (k, v) => { QC.types[k] = Math.max(0, +v || 0); };
 A.qcL = (i, k, v) => { QC.lines[i][k] = v; A.qcTot(); };
@@ -2902,7 +2911,7 @@ A.qcSave = async (btn) => {
     toast('Teklif oluşturuldu' + (r.warnings.length ? ' · ' + r.warnings[0] : ''));
     if (QC.makeCanva) {
       btn.textContent = 'Canva’da sunum hazırlanıyor…';
-      try { const c = await api(`/quotes/${r.id}/canva/autofill`, { body: { tpl: QC.canvaTpl || 'toplu' } }); const ok = c.designs.filter((d) => d.status === 'success'); toast(ok.length ? `${ok.length} Canva sunumu oluşturuldu` : 'Canva sunumu hazırlanıyor'); }
+      try { const c = await api(`/quotes/${r.id}/canva/autofill`, { body: { tpl: QC.canvaTpl || 'toplu' } }); const ok = c.designs.filter((d) => d.status === 'success'); toast(ok.length ? `${ok.length} Canva sunumu oluşturuldu` : 'Canva sunumu hazırlanıyor'); if (c.warnings?.length) toast('⚠ ' + c.warnings.join(' '), 10000); }
       catch { /* hata mesajı api() tarafından gösterildi; teklif kaydedildi */ }
     }
     if (QC.makePdf) { try { const pr = await api(`/quotes/${r.id}/proposal`, { body: {} }); toast(`PDF sunum v${pr.version} hazır`); } catch { /* teklif kaydedildi */ } }

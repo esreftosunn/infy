@@ -513,3 +513,5 @@ tr.sel td{background:#fde8f3}
 .qchip button { border: 0; background: none; cursor: pointer; font-size: 18px; line-height: 1; width: 28px; height: 28px; border-radius: 50%; color: #8d0a4d; }
 .qchip button:hover, .qchip button:focus-visible { background: #fde8f3; }
 #qclist tr.sel td { background: #fdf2f8; }
+.qclogo { align-items: center; gap: 10px; margin: 6px 0; }
+.qclogo img { height: 44px; max-width: 140px; object-fit: contain; border: 1px solid #f0c9de; border-radius: 6px; padding: 3px; background: #fff; }

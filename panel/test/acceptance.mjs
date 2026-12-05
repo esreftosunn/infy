@@ -964,6 +964,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal((await call('own', '/canva/settings', { brand_template_id: 'BT3', template_title: 'Infy Tekli', mapping: ds3.mapping, kind: 'tekli' }, 'PUT')).d.slots, 2);
     const st = (await call('own', '/integrations/canva')).d; assert.equal(st.template.id, 'BT1'); assert.equal(st.template_tekli.id, 'BT3');
     CV.autofills.length = 0; const t1 = (await call('own', `/quotes/${comp.d.id}/canva/autofill`, { tpl: 'tekli' })).d; assert.equal(t1.tpl, 'tekli'); assert.equal(t1.designs.length, 1);
+    assert.ok(t1.warnings.some((w) => /logo yok/.test(w)), 'logosu olmayan marka için uyarı döner');
     assert.equal(CV.autofills[0].brand_template_id, 'BT3'); const prices = [CV.autofills[0].data.inf1_fiyat_kisa.text, CV.autofills[0].data.inf2_fiyat_kisa.text].sort();
     assert.deepEqual(prices, ['13.062₺', '76.195₺']); // 70.000 ve 12.000 satış × 94.700 / 87.000
     assert.ok(!JSON.stringify(CV.autofills[0]).includes(listBuy.toLocaleString('tr-TR')), 'alış tekli sunuma girmez');

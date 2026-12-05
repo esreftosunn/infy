@@ -521,6 +521,22 @@ async function inlineImages(html) {
   }
   return html.replace(/\ssrc="([^"]+)"/g, (m, raw) => (map.has(raw) ? ` src="${map.get(raw)}"` : m));
 }
+// Logoyu Canva'daki logo çerçevesinin oranına (varsayılan 1000×650 ≈ 491×319) şeffaf boşlukla ortalar; kare/geniş logo kırpılmaz.
+// Chromium yoksa ya da hata olursa null döner (çağıran ham görseli kullanır).
+export async function padLogoPng(buf, type, { w = 1000, h = 650 } = {}) {
+  const bin = findChromeBinary(); if (!bin || !buf?.length) return null;
+  const mime = /svg/i.test(type || '') ? 'image/svg+xml' : /png/i.test(type || '') ? 'image/png' : /webp/i.test(type || '') ? 'image/webp' : 'image/jpeg';
+  const html = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CSP_PDF}"><style>html,body{margin:0;width:${w}px;height:${h}px;overflow:hidden;background:transparent}body{display:flex;align-items:center;justify-content:center}img{max-width:94%;max-height:94%;object-fit:contain}</style></head><body><img src="data:${mime};base64,${buf.toString('base64')}"></body></html>`;
+  const id = crypto.randomBytes(8).toString('hex');
+  const htmlFile = path.join(os.tmpdir(), `infy-logo-${id}.html`), png = path.join(os.tmpdir(), `infy-logo-${id}.png`);
+  fs.writeFileSync(htmlFile, html, 'utf8');
+  try {
+    await execFileAsync(bin, ['--headless=new', '--disable-gpu', '--no-sandbox', '--disable-extensions', '--disable-background-networking', '--no-first-run', '--hide-scrollbars',
+      '--default-background-color=00000000', `--window-size=${w},${h}`, `--screenshot=${png}`, `file://${htmlFile}`], { timeout: 20_000 });
+    const out = fs.readFileSync(png);
+    return out.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? out : null;
+  } catch { return null; } finally { fs.rmSync(htmlFile, { force: true }); fs.rmSync(png, { force: true }); }
+}
 export async function renderHtmlToPdf(html) {
   html = await inlineImages(String(html));
   const csp = `<meta http-equiv="Content-Security-Policy" content="${CSP_PDF}">`;
