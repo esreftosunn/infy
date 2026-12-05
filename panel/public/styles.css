@@ -485,3 +485,18 @@ tr.sel td{background:#fde8f3}
 .sppost { background: #fde8f3; border-radius: 10px; padding: 8px 12px; }
 .spsearch > label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
 .spsearch > label input { width: 100%; font-weight: 400; }
+
+/* Performans puanı */
+.perf { display: inline-block; min-width: 2.4em; padding: 2px 7px; border-radius: 999px; font-weight: 700; font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
+.perf.hi { background: #db0175; color: #fff; }
+.perf.mid { background: #fde8f3; color: #8d0a4d; }
+.perf.lo { background: #f1eef0; color: #6b5a64; }
+.perf.est { font-style: italic; opacity: .85; }
+.kpi.mini > div { padding: 8px 10px; }
+.kpi.mini b { font-size: 18px; }
+/* Kârlılık */
+.pbar { height: 8px; background: #f6eef2; border-radius: 4px; overflow: hidden; }
+.pbar span { display: block; height: 100%; background: #db0175; border-radius: 4px; }
+.pbar span.neg { background: #b0162f; }
+.neg { color: #b0162f; font-weight: 600; }
+.warnc { color: #9a5b00; }

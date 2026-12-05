@@ -137,7 +137,7 @@ export function registerFinanceInsights(ctx) {
       const top = d.debtors.filter((x) => x.overdue > 0)[0];
       const old = d.aging.slice(3).reduce((s, b) => s + b.amount, 0);
       add(old > 0 || k.overdue > k.avg_month_12m * 0.3 ? 'risk' : 'dikkat', `Vadesi geçmiş alacak ${fmt(k.overdue)} (${k.overdue_count} fatura)`,
-        `${top ? `En büyük gecikme: ${top.name} — ${fmt(top.overdue)}, ${top.max_days} gün.` : ''}${old > 0 ? ` 60 günü aşan alacak: ${fmt(old)}.` : ''} Tahsilat takibi için müşteriye hatırlatma gönderin.`.trim(), top?.brand_id ? `#/brand/${top.brand_id}` : null);
+        `${top ? `En büyük gecikme: ${top.name} — ${fmt(top.overdue)}, ${top.max_days} gün.` : ''}${old > 0 ? ` 60 günü aşan alacak: ${fmt(old)}.` : ''} Tahsilat takibi için müşteriye hatırlatma gönderin.`.trim(), '#/receivables');
     } else if (k.open_receivable > 0) add('iyi', 'Vadesi geçmiş alacak yok', `Açık alacağın tamamı (${fmt(k.open_receivable)}) henüz vadesinde.`);
     if (k.collection_rate_pct != null) {
       if (k.collection_rate_pct < 85) add('dikkat', `Tahsilat oranı %${k.collection_rate_pct}`, 'Son 12 ayda kesilen faturaların (KDV dahil) tahsil edilen payı. %90’ın altı nakit sıkışması belirtisidir.');

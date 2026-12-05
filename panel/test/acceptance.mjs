@@ -319,6 +319,13 @@ ok('Yapılacaklar: 3 bölüm, alt maddeler, düzenleme/silme, 7 gün sonra otoma
     const po = (await call('own', '/posts?from=2027-01-01&to=2027-01-31')).d.rows;
     assert.deepEqual(po.map((x) => [x.influencer_id, x.date, x.brand_id, x.content_type, x.status]).sort(), [[ia.id, '2027-01-13', br0.id, 'reels', 'planlandi'], [ib.id, '2027-01-20', br0.id, 'reels', 'planlandi']].sort());
     assert.ok(po.every((x) => bk.d.ids.includes(x.shoot_id)));
+    // Çekim kayınca bağlı paylaşım da kayar, iptal olunca iptal olur, silinince (paylaşılmamışsa) silinir
+    { const mv = (await call('own', '/shoots/' + bk.d.ids[0], { date: '2027-01-12' }, 'PUT')).d; assert.equal(mv.posts_moved, 1);
+      assert.equal((await call('own', '/posts?from=2027-01-01&to=2027-01-31')).d.rows.find((x) => x.shoot_id === bk.d.ids[0]).date, '2027-01-15');
+      const cn = (await call('own', '/shoots/' + bk.d.ids[1], { status: 'iptal' }, 'PUT')).d; assert.equal(cn.posts_cancelled, 1);
+      assert.equal((await call('own', '/posts?from=2027-01-01&to=2027-01-31')).d.rows.find((x) => x.shoot_id === bk.d.ids[1]).status, 'iptal');
+      const dl = (await call('own', '/shoots/' + bk.d.ids[0], null, 'DELETE')).d; assert.equal(dl.posts_removed, 1);
+      assert.ok(!(await call('own', '/posts?from=2027-01-01&to=2027-01-31')).d.rows.some((x) => x.influencer_id === ia.id)); }
     const off = await call('own', '/shoots/bulk', { brand_id: br0.id, posts: { enabled: false }, items: [{ influencer_id: ia.id, date: '2027-02-01' }] }); assert.equal(off.d.posts, 0);
     assert.equal((await call('own', '/posts?from=2027-02-01&to=2027-02-28')).d.rows.length, 0);
     const one1 = await call('own', '/shoots', { date: '2027-02-05', influencer_id: ib.id, brand_id: br0.id, post: { content_type: 'story' } }); assert.ok(one1.d.post_id);
@@ -1614,6 +1621,24 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
         assert.ok(gh.includes('gmail_signature') && gh.includes('Eşref Tosun') && !/<script|onerror/i.test(gh), 'Gmail imzası eklenir, betik temizlenir'); assert.ok(gt.includes('Eşref Tosun') && !gm.includes('imza@infy-panel'), 'Gmail imzası varken imza görseli eklenmez');
         assert.ok((await c6('/ledger?month=2026-12')).d.rows.find((r) => r.id === is.id).mailed_at, 'gönderilen satır işaretlenir');
         assert.equal((await c6('/ledger/mail/prepare', { ids: [is.id], month: '2026-12' })).d.sent.length, 2); }
+      // Tahsilat hatırlatma: vadesi geçmiş fatura cari bazında, düzenlenebilir taslak, gönderim yalnızca istekle; ikinci hatırlatma daha net
+      { const rdb = new DatabaseSync(PD + '/infy.db');
+        rdb.prepare("INSERT INTO parasut_contacts(ws,external_id,name,email) VALUES(1,'rc1','Gecikme Gıda Ltd','muhasebe@gecikme.com') ON CONFLICT(ws,external_id) DO UPDATE SET email=excluded.email").run();
+        rdb.prepare("INSERT INTO parasut_invoices(ws,external_id,invoice_no,issue_date,due_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name) VALUES(1,'od1','INF701','2026-09-01','2026-09-30','TRL',10000,12000,12000,'rc1','Gecikme Gıda Ltd')").run();
+        rdb.prepare("INSERT INTO parasut_invoices(ws,external_id,invoice_no,issue_date,due_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name) VALUES(1,'od2','INF702','2026-10-01','2026-10-15','TRL',5000,6000,2500,'rc1','Gecikme Gıda Ltd')").run();
+        rdb.prepare("INSERT INTO parasut_invoices(ws,external_id,invoice_no,issue_date,due_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name) VALUES(1,'od3','INF703','2026-11-01','2099-01-01','TRL',5000,6000,6000,'rc1','Gecikme Gıda Ltd')").run(); rdb.close();
+        const ov = (await c6('/receivables/overdue')).d.rows.find((g) => g.contact_ext === 'rc1');
+        assert.ok(ov); assert.deepEqual(ov.invoices.map((v) => v.no), ['INF701', 'INF702'], 'vadesi gelmeyen fatura listelenmez'); assert.equal(ov.total.TRY, 14500); assert.deepEqual(ov.emails, ['muhasebe@gecikme.com']); assert.equal(ov.reminders, 0);
+        const dr = (await c6('/receivables/draft', { contact_ext: 'rc1' })).d;
+        assert.equal(dr.to, 'muhasebe@gecikme.com'); assert.match(dr.subject, /^Vadesi geçen faturalar/); assert.ok(dr.body.includes('INF701') && dr.body.includes('INF702') && dr.body.includes('14.500,00 TL'));
+        assert.ok(!/alış fiyat|marj|unit_cost|buy_price/i.test(dr.body));
+        const n0 = POSTED.length;
+        assert.equal((await c6('/receivables/send', { contact_ext: 'rc1', mode: 'gmail', to: 'bozuk-adres' })).s, 400); assert.equal(POSTED.length, n0);
+        const sg = await c6('/receivables/send', { contact_ext: 'rc1', mode: 'gmail', to: dr.to, subject: dr.subject, body: dr.body }); assert.equal(sg.s, 200, JSON.stringify(sg.d)); assert.equal(sg.d.via, 'gmail');
+        assert.equal(POSTED.length, n0 + 1); assert.ok(/^To: muhasebe@gecikme\.com/m.test(POSTED.at(-1).gmail));
+        const dr2 = (await c6('/receivables/draft', { contact_ext: 'rc1' })).d; assert.match(dr2.subject, /^Tekrar hatırlatma/); assert.equal(dr2.history.length, 1); assert.equal(dr2.reminders, 1);
+        assert.equal((await c6('/receivables/send', { contact_ext: 'rc1', mode: 'manual' })).d.via, 'elle'); assert.equal(POSTED.length, n0 + 1, 'elle işaretleme e-posta göndermez');
+        assert.equal((await c6('/receivables/send', { contact_ext: 'yok', mode: 'manual' })).s, 404); }
     }
   } finally { ps.kill(); pmock.close(); }
   ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), kasa/banka bakiyeleri ve hareket eşleştirme (tahsilat ↔ fatura, çıkış ↔ influencer ödemesi, yok say, geri al), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma; influencer listesi (bağlantılı kullanıcı adı, 400K/oran/Barter, kara liste, tekrar aktarımda güncelleme); seç ve sil (geçmişi bozan kayıtlar atlanır), bağlantıdan görsel (iç ağ engeli)');
@@ -1666,6 +1691,23 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   } finally { as.kill(); smock.close(); }
   ok('Web sitesi başvuruları: CORS yalnızca infy.com.tr, bot tuzağı, bildirim, markaya/havuza ekleme (platform ve takipçi ayrıştırma), eski site kayıtlarını bir kez aktarma');
 }
+// 26. Kârlılık ve influencer performans puanı
+{
+  assert.equal((await call('pm', '/profit')).s, 403, 'alış görmeyen rol kârlılığı göremez');
+  const pf = await call('own', '/profit?from=2020-01&to=2030-12'); assert.equal(pf.s, 200, JSON.stringify(pf.d));
+  const T = pf.d.totals; assert.ok(T.campaigns >= 1 && T.revenue > 0);
+  assert.equal(Math.round(pf.d.brands.reduce((a, b) => a + b.profit, 0)), Math.round(T.profit), 'marka toplamları genel toplama eşit');
+  assert.equal(Math.round(T.revenue - T.influencer_cost - T.withholding - T.other_cost), Math.round(T.profit));
+  const cf = (await call('own', '/campaigns/' + camp)).d.finance; const pc = pf.d.campaigns.find((c) => c.id === camp);
+  assert.ok(pc); assert.equal(pc.profit, cf.gross_profit); assert.equal(pc.revenue, cf.approved);
+  assert.ok(pf.d.influencers.length >= 1 && pf.d.influencers.every((i) => Math.abs(i.profit - (i.revenue - i.cost - i.withholding)) < 0.02));
+  assert.equal(pf.d.months.length, 132);
+  const perf = await call('own', '/influencer-performance'); assert.equal(perf.s, 200); const vals = Object.values(perf.d.rows);
+  assert.ok(vals.some((r) => r.score !== null), 'en az bir üreticinin puanı var'); assert.ok(vals.every((r) => r.score === null || (r.score >= 0 && r.score <= 100)));
+  assert.ok('cpm_cost' in vals[0]); const pp = (await call('pm', '/influencer-performance')).d.rows; assert.ok(!('cpm_cost' in Object.values(pp)[0]), 'alış CPM yalnızca inf.cost');
+  assert.equal((await call('own', '/influencers/' + vals[0].id)).s, 200, 'yol çakışması yok');
+}
+ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve influencer performans puanı (0–100, alış CPM yalnızca inf.cost)');
 // 10. Kalıcılık
 srv.kill(); await new Promise((r) => setTimeout(r, 300)); srv = await start();
 assert.equal((await call('fin', '/campaigns/' + camp)).d.finance.gross_profit, 60000);

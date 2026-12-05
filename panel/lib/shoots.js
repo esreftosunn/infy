@@ -73,6 +73,11 @@ export function registerShoots(ctx) {
     return all(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY s.date, COALESCE(s.start_time,'99:99'), s.id LIMIT 2000`, ...args);
   }
   ctx.upcomingShoots = (ws, from, to) => query(ws, { from, to, active: 1 });
+  // Çekim silinince ondan açılmış ve henüz paylaşılmamış paylaşımlar silinir; paylaşılmış olanlar kalır (bağ koparılır)
+  ctx.dropShootPosts = (ws, shootId) => {
+    const n = Number(run(`DELETE FROM posts WHERE ws=? AND shoot_id=? AND status<>'paylasildi'`, ws, shootId).changes);
+    run('UPDATE posts SET shoot_id=NULL WHERE ws=? AND shoot_id=?', ws, shootId); return n;
+  };
 
   function clean(ws, b, cur = {}) {
     const v = (k) => (b[k] !== undefined ? b[k] : cur[k]);
@@ -140,13 +145,21 @@ export function registerShoots(ctx) {
   R('PUT', '/api/shoots/:id', ({ u, ws, p, body }) => {
     needW(u); const cur = owned('shoots', p.id, ws); const d = clean(ws, body, cur);
     run(`UPDATE shoots SET ${COLS.map((k) => k + '=?').join(',')}, updated_at=? WHERE id=?`, ...COLS.map((k) => d[k]), now(), cur.id);
-    if (d.date !== cur.date || d.start_time !== cur.start_time || d.status !== cur.status) audit(u, ws, 'güncelle', 'çekim', cur.id, { date: d.date !== cur.date ? { from: cur.date, to: d.date } : undefined, status: d.status !== cur.status ? { from: cur.status, to: d.status } : undefined });
-    return { ok: true };
+    // Bağlı paylaşımlar (çekimden otomatik açılanlar): çekim kayınca aynı gün sayısı kadar kayar, iptal olunca iptal olur. Paylaşılmış olanlara dokunulmaz.
+    let posts_moved = 0, posts_cancelled = 0;
+    if (d.date !== cur.date) {
+      const delta = Math.round((Date.parse(d.date + 'T12:00:00Z') - Date.parse(cur.date + 'T12:00:00Z')) / 864e5);
+      posts_moved = Number(run(`UPDATE posts SET date=date(date, ?), updated_at=? WHERE ws=? AND shoot_id=? AND status NOT IN ('paylasildi','iptal')`, `${delta >= 0 ? '+' : ''}${delta} days`, now(), ws, cur.id).changes);
+    }
+    if (d.status === 'iptal' && cur.status !== 'iptal') posts_cancelled = Number(run(`UPDATE posts SET status='iptal', updated_at=? WHERE ws=? AND shoot_id=? AND status NOT IN ('paylasildi','iptal')`, now(), ws, cur.id).changes);
+    if (d.date !== cur.date || d.start_time !== cur.start_time || d.status !== cur.status) audit(u, ws, 'güncelle', 'çekim', cur.id, { date: d.date !== cur.date ? { from: cur.date, to: d.date } : undefined, status: d.status !== cur.status ? { from: cur.status, to: d.status } : undefined, posts_moved, posts_cancelled });
+    return { ok: true, posts_moved, posts_cancelled };
   });
   R('DELETE', '/api/shoots/:id', ({ u, ws, p }) => {
     needW(u); const cur = owned('shoots', p.id, ws);
-    run('DELETE FROM shoots WHERE id=?', cur.id); audit(u, ws, 'sil', 'çekim', cur.id, { date: cur.date });
-    return { ok: true };
+    const posts_removed = ctx.dropShootPosts(ws, cur.id);
+    run('DELETE FROM shoots WHERE id=?', cur.id); audit(u, ws, 'sil', 'çekim', cur.id, { date: cur.date, posts_removed });
+    return { ok: true, posts_removed };
   });
 
   // ---- Infy "Çekim Planı" sunumu (Canva'daki şablonla aynı düzen: kapak, ara sayfa, tablo, teşekkürler) ----

@@ -161,4 +161,17 @@ export function registerLedgerMail(ctx) {
     audit(u, ws, 'muhasebe e-postası gönder', 'finans', null, { month: d.month, kind: d.kind, to, cc, rows: d.rows.length, attachments: attachments.map((a) => a.filename), gmail_id: rd.id });
     return { ok: true, id: rd.id, from, to, attachments: attachments.length };
   }, { maxBody: 40e6 });
+
+  // Diğer modüller (tahsilat hatırlatma) için: imza, MIME ve Gmail ile gönderme
+  async function sendRaw(u, mime) {
+    const g = gmailInfo(u);
+    if (!g.connected) throw new HttpErr(409, 'Gmail bağlı değil: Ayarlar › Entegrasyonlar’dan bağlayın ya da .eml olarak indirin');
+    if (!g.can_send) throw new HttpErr(409, 'Gmail bağlantısının e-posta gönderme izni yok: Ayarlar › Entegrasyonlar’dan Gmail’i yeniden bağlayın ya da .eml olarak indirin');
+    let access; try { ({ access } = await getGmailAccessToken(u.id)); } catch (e) { throw new HttpErr(409, e.message || 'Gmail oturumu yenilenemedi'); }
+    const r = await fetch(process.env.GMAIL_SEND_URL || 'https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media', { method: 'POST', headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'message/rfc822' }, body: mime });
+    const rd = await r.json().catch(() => ({}));
+    if (!r.ok) throw new HttpErr(502, `Gmail gönderemedi (${r.status})${rd?.error?.message ? ' — ' + rd.error.message : ''}`);
+    return rd.id || null;
+  }
+  return { gmailInfo, signatureOf, sigText, buildMime, sendRaw };
 }

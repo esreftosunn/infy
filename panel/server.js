@@ -19,6 +19,9 @@ import { registerReports } from './lib/reports.js';
 import { registerShoots } from './lib/shoots.js';
 import { registerPosts } from './lib/posts.js';
 import { registerFinanceInsights } from './lib/finance_insights.js';
+import { registerReceivables } from './lib/receivables.js';
+import { registerProfit } from './lib/profit.js';
+import { registerPerformance } from './lib/performance.js';
 import { registerAssistant } from './lib/assistant.js';
 import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, safeFetchImage, findPageImage } from './lib/security.js';
 
@@ -3522,7 +3525,8 @@ R('POST', '/api/bulk-delete', ({ u, ws, body }) => {
         run('DELETE FROM proposals WHERE id=?', pr.id); audit(u, ws, 'sil', 'PDF sunum', pr.id, { name: `${pr.title} v${pr.version}` }); deleted.proposal++;
       } else if (x.kind === 'shoot') {
         const sh = one('SELECT id, date FROM shoots WHERE id=? AND ws=?', x.id, ws); if (!sh) continue;
-        run('DELETE FROM shoots WHERE id=?', sh.id); audit(u, ws, 'sil', 'çekim', sh.id, { date: sh.date }); deleted.shoot++;
+        const pr = SHOOTS.dropShootPosts(ws, sh.id);
+        run('DELETE FROM shoots WHERE id=?', sh.id); audit(u, ws, 'sil', 'çekim', sh.id, { date: sh.date, posts_removed: pr }); deleted.shoot++;
       } else if (x.kind === 'report') {
         const r = one('SELECT id, title FROM reports WHERE id=? AND ws=?', x.id, ws); if (!r) continue;
         run('DELETE FROM reports WHERE id=?', r.id); audit(u, ws, 'sil', 'rapor', r.id, { title: r.title }); deleted.report++;
@@ -3700,7 +3704,7 @@ R('POST', '/api/client/:token/deliverables/:id/decision', ({ p, body }) => {
 const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
 registerFeatures(FEAT);
 { const CASH = registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll }); FEAT.parasutCashOut = CASH.cashOut; }
-{ const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, UPLOADS_DIR, getGmailAccessToken }); }
+{ const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); const MAIL = registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, UPLOADS_DIR, getGmailAccessToken }); registerReceivables({ ...FEAT, MAIL }); }
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);
 const SHOOTS = { ...FEAT, CANVA };
@@ -3710,6 +3714,8 @@ registerPosts(FEAT); // FEAT.listPosts: içerik takvimi ve Bugün sayfası
 SHOOTS.validatePost = FEAT.validatePost; SHOOTS.insertPost = FEAT.insertPost; // çekimden paylaşım takvimine
 IFILES = registerInfluencerFiles({ ...FEAT, DOCS_DIR });
 const FININS = registerFinanceInsights({ ...FEAT });
+registerProfit({ ...FEAT });
+registerPerformance(FEAT); // FEAT.influencerPerformance
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
 

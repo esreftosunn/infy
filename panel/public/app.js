@@ -61,7 +61,7 @@ function shell(active, html) {
     ['Günlük iş', [['today', 'Bugün'], ['ask', 'Infy’ye sor'], ['tasks', 'Yapılacaklar'], ['calendar', 'İçerik takvimi'], ['mail', 'Mail']]],
     ['Satış', [['brands', 'Markalar'], ['influencers', 'Influencer havuzu'], ['shortlists', 'Kısa listeler'], ['quotes', 'Teklifler'], ['assistant', 'Infy Asistan'], ['import', 'Excel/CSV aktar']]],
     ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['posts', 'Paylaşım takvimi'], ['reports', 'Raporlar'], ['rights', 'Kullanım hakları']]],
-    ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('finance.r') ? [['cash', 'Kasa ve Bankalar']] : []), ...(can('finance.r') && can('inf.cost') ? [['ledger', 'Gelir / Gider']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
+    ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('finance.r') ? [['cash', 'Kasa ve Bankalar'], ['receivables', 'Tahsilat takibi']] : []), ...(can('finance.r') && can('inf.cost') ? [['profit', 'Kârlılık']] : []), ...(can('finance.r') && can('inf.cost') ? [['ledger', 'Gelir / Gider']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
     ['Ayarlar', [['integrations', 'Entegrasyonlar'], ['claude', 'Claude bağlantısı'], ['security', 'Güvenlik'], ...(can('team.view') ? [['audit', 'İşlem geçmişi']] : [])]],
   ];
   const flat = G.flatMap(([, items]) => items);
@@ -109,7 +109,7 @@ async function route() {
   const [hashPath, hashQs] = location.hash.split('?');
   const [, page, id, sub] = hashPath.split('/');
   const qs = Object.fromEntries(new URLSearchParams(hashQs || ''));
-  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
+  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, receivables: receivablesPage, profit: profitPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
   try { await (P[page] || today)(id, sub, qs); } catch (e) { console.error(e); }
 }
 
@@ -403,7 +403,7 @@ A.shootForm = (s) => {
     e.preventDefault(); const { post_on, post_date, post_type, ...b } = formData(e.target);
     if (!s.id && post_on && (b.influencer_id || b.title)) b.post = { date: post_date || null, offset_days: 3, content_type: post_type, platform: poPlatFor(post_type) };
     const r = s.id ? await api('/shoots/' + s.id, { method: 'PUT', body: b }) : await api('/shoots', { body: b });
-    toast(s.id ? 'Çekim güncellendi' : `Çekim eklendi${r.post_id ? ' · paylaşım takvime düştü' : ''}`); sessionStorage.sanchor = b.date; route();
+    toast(s.id ? `Çekim güncellendi${r.posts_moved ? ` · bağlı ${r.posts_moved} paylaşım da kaydırıldı` : ''}${r.posts_cancelled ? ` · bağlı ${r.posts_cancelled} paylaşım iptal edildi` : ''}` : `Çekim eklendi${r.post_id ? ' · paylaşım takvime düştü' : ''}`, 6000); sessionStorage.sanchor = b.date; route();
   };
   $('#sform').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 };
@@ -499,7 +499,7 @@ A.spSpread = () => {
   A._sp.rows.forEach((r, i) => { r.date = addD(start, i * gap); if (t && !r.start_time) r.start_time = t; if (!r.postTouched) r.post_date = addD(r.date, +$('#spOff').value); });
   A._spDraw();
 };
-A.shootDel = async (id) => { if (!confirm('Çekim silinsin mi?')) return; await api('/shoots/' + id, { method: 'DELETE' }); toast('Çekim silindi'); route(); };
+A.shootDel = async (id) => { if (!confirm('Çekim silinsin mi? Bu çekimden açılmış ve henüz paylaşılmamış paylaşım kaydı da silinir.')) return; const r = await api('/shoots/' + id, { method: 'DELETE' }); toast(`Çekim silindi${r.posts_removed ? ` · ${r.posts_removed} bağlı paylaşım da kaldırıldı` : ''}`); route(); };
 A.shootCopy = async () => {
   const rows = SH_CTX.rows.filter((s) => s.status !== 'iptal');
   const tsv = ['Takipçi sayısı\tKullanıcı adı\tTarih\tSaat', ...rows.map((s) => [s.followers != null ? numf(s.followers) : '', s.handle || s.influencer || s.title || '', shootDay(s.date), s.start_time || ''].join('\t'))].join('\n');
@@ -1022,7 +1022,8 @@ async function influencers(sub, _x, aqs = {}) {
     return shell('influencers', `<div class="row"><h1 class="grow">Influencer havuzu</h1></div>${appTabs('influencer', true, ac.influencer)}${body}`);
   }
   const f = JSON.parse(sessionStorage.if || '{}'); const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
-  const [rows, filters, brandsL] = await Promise.all([api('/influencers?' + qs), api('/filters'), api('/brands')]);
+  const [rows0, filters, brandsL, perfR] = await Promise.all([api('/influencers?' + qs), api('/filters'), api('/brands'), api('/influencer-performance').catch(() => ({ rows: {} }))]);
+  const PF = perfR.rows; const isort = sessionStorage.isort || 'ad'; const rows = perfSort(rows0, PF, isort);
   // Takipçi: yalnızca sayı; yetkisi olan tıklayıp elle düzeltir (Instagram dışındaki hesaplarda kısa platform etiketi)
   const PL = { tiktok: 'TikTok', youtube: 'YouTube' };
   const fol = (i) => i.accounts.map((a) => { const v = a.followers != null ? numf(a.followers) : ''; const lab = PL[a.platform] ? `<span class="muted">${PL[a.platform]}</span> ` : ''; return `<div class="fol">${lab}${can('inf.w') ? `<input class="fedit" inputmode="numeric" value="${esc(v)}" placeholder="—" aria-label="${esc((a.handle || i.name) + ' takipçi')}" title="Düzenlemek için tıklayın" onfocus="this.select()" onkeydown="if(event.key==='Enter')this.blur();if(event.key==='Escape'){this.value=this.defaultValue;this.blur()}" onchange="A.folSet(${a.id},this)">` : (v || '<span class="muted">—</span>')}</div>`; }).join('') || '<span class="muted">—</span>';
@@ -1032,11 +1033,11 @@ async function influencers(sub, _x, aqs = {}) {
   <select name="platform"><option value="">Platform</option>${['instagram', 'tiktok', 'youtube'].map((p) => `<option ${f.platform === p ? 'selected' : ''}>${p}</option>`)}</select><input name="min" type="number" placeholder="Min takipçi" value="${esc(f.min || '')}" size="8"><input name="max" type="number" placeholder="Max" value="${esc(f.max || '')}" size="8">
   <select name="gender" aria-label="Cinsiyet"><option value="">Cinsiyet</option>${['Kadın', 'Erkek', 'Çift', 'Anonim'].map((x) => `<option ${f.gender === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
   <select name="agency" aria-label="Ajans"><option value="">Ajans</option><option value="yok" ${f.agency === 'yok' ? 'selected' : ''}>Ajanssız</option><option value="var" ${f.agency === 'var' ? 'selected' : ''}>Ajanslı</option></select>
-  <select name="bl" aria-label="Kara liste"><option value="">Kara liste dahil</option><option value="gizle" ${f.bl === 'gizle' ? 'selected' : ''}>Kara listeyi gizle</option><option value="sadece" ${f.bl === 'sadece' ? 'selected' : ''}>Yalnız kara liste</option></select><button class="btn">Filtrele</button><button type="button" class="btn" onclick="A.saveFilter()">Filtreyi kaydet</button></form>
+  <select name="bl" aria-label="Kara liste"><option value="">Kara liste dahil</option><option value="gizle" ${f.bl === 'gizle' ? 'selected' : ''}>Kara listeyi gizle</option><option value="sadece" ${f.bl === 'sadece' ? 'selected' : ''}>Yalnız kara liste</option></select><button class="btn">Filtrele</button><button type="button" class="btn" onclick="A.saveFilter()">Filtreyi kaydet</button><label class="row" style="margin:0;gap:6px">Sırala <select onchange="sessionStorage.isort=this.value;route()" aria-label="Sıralama">${Object.entries(PERF_SORT).map(([k, t]) => `<option value="${k}" ${isort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></form>
   <div class="row">${filters.filter((x) => x.page === 'inf').map((x) => `<a class="pill" href="#" onclick='sessionStorage.if=${jsAttr(x.query)};route();return false'>★ ${esc(x.name)}</a>`).join('')}</div>
   <div class="row card"><b>${sel.size} seçili</b><select id="slb"><option value="">Marka seçin…</option>${brandsL.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`)}</select><button class="btn p" onclick="A.mkShort()" ${sel.size ? '' : 'disabled'}>Kısa liste oluştur</button><button class="btn s" onclick="A.selAll(${jsAttr(rows.map((r) => r.id))})">Görünenleri seç</button><button class="btn s" onclick="sel.clear();saveSel();route()">Temizle</button>${can('inf.w') ? `<button class="btn s danger" onclick="A.infDel()" ${sel.size ? '' : 'disabled'}>Seçilenleri sil</button>` : ''}</div>
-  <div class="scroll"><table><tr><th></th><th>Ad</th><th class="n">Takipçi</th><th>Şehir</th><th class="hide-m">Kategoriler</th><th class="n">Reels</th><th class="n">Story</th><th class="n hide-m">TikTok</th></tr>
-  ${rows.map((i) => `<tr><td><input type="checkbox" ${sel.has(i.id) ? 'checked' : ''} onchange="A.sel(${i.id},this.checked)"></td><td>${avatar(i)}<a href="#/influencer/${i.id}">${esc(i.name)}</a>${i.accounts[0] ? ` <a class="iglink" href="${esc(safeUrl(profileUrl(i.accounts[0])))}" target="_blank" rel="noopener" title="${esc(i.accounts[0].platform)} profilini aç" aria-label="${esc(i.accounts[0].platform)} profilini aç">↗</a>` : ''} ${blPill(i)}${[i.gender, i.agency === 'var' ? 'Ajanslı' : i.agency && i.agency !== 'yok' ? 'Ajans: ' + i.agency : '', can('inf.cost') ? (i.barter ? 'Barter' : i.list_budget ? 'Bütçe ' + money(i.list_budget, 'TRY') : '') : ''].filter(Boolean).length ? `<div class="muted">${esc([i.gender, i.agency === 'var' ? 'Ajanslı' : i.agency && i.agency !== 'yok' ? 'Ajans: ' + i.agency : '', can('inf.cost') ? (i.barter ? 'Barter' : i.list_budget ? 'Bütçe ' + money(i.list_budget, 'TRY') : '') : ''].filter(Boolean).join(' · '))}</div>` : ''}</td><td class="n">${fol(i)}</td><td>${esc(i.city)}</td><td class="hide-m">${esc(i.categories)}</td><td class="n">${pr(i, 'reels')}</td><td class="n">${pr(i, 'story')}</td><td class="n hide-m">${pr(i, 'tiktok')}</td></tr>`).join('')}</table></div>`);
+  <div class="scroll"><table><tr><th></th><th>Ad</th><th class="n">Takipçi</th><th class="n" title="${esc(perfR.note || '')}">Puan</th><th>Şehir</th><th class="hide-m">Kategoriler</th><th class="n">Reels</th><th class="n">Story</th><th class="n hide-m">TikTok</th></tr>
+  ${rows.map((i) => `<tr><td><input type="checkbox" ${sel.has(i.id) ? 'checked' : ''} onchange="A.sel(${i.id},this.checked)"></td><td>${avatar(i)}<a href="#/influencer/${i.id}">${esc(i.name)}</a>${i.accounts[0] ? ` <a class="iglink" href="${esc(safeUrl(profileUrl(i.accounts[0])))}" target="_blank" rel="noopener" title="${esc(i.accounts[0].platform)} profilini aç" aria-label="${esc(i.accounts[0].platform)} profilini aç">↗</a>` : ''} ${blPill(i)}${[i.gender, i.agency === 'var' ? 'Ajanslı' : i.agency && i.agency !== 'yok' ? 'Ajans: ' + i.agency : '', can('inf.cost') ? (i.barter ? 'Barter' : i.list_budget ? 'Bütçe ' + money(i.list_budget, 'TRY') : '') : ''].filter(Boolean).length ? `<div class="muted">${esc([i.gender, i.agency === 'var' ? 'Ajanslı' : i.agency && i.agency !== 'yok' ? 'Ajans: ' + i.agency : '', can('inf.cost') ? (i.barter ? 'Barter' : i.list_budget ? 'Bütçe ' + money(i.list_budget, 'TRY') : '') : ''].filter(Boolean).join(' · '))}</div>` : ''}</td><td class="n">${fol(i)}</td><td class="n">${perfPill(PF[i.id])}</td><td>${esc(i.city)}</td><td class="hide-m">${esc(i.categories)}</td><td class="n">${pr(i, 'reels')}</td><td class="n">${pr(i, 'story')}</td><td class="n hide-m">${pr(i, 'tiktok')}</td></tr>`).join('')}</table></div>`);
   window.sel = sel; window.saveSel = saveSel;
   $('#ff').onsubmit = (e) => { e.preventDefault(); sessionStorage.if = JSON.stringify(formData(e.target)); route(); };
 }
@@ -1159,13 +1160,13 @@ async function uploadImageFile(file) {
   return (await api('/uploads', { body: { filename: file.name, data: btoa(bin) } })).url;
 }
 async function influencer(id) {
-  const [i, sc] = await Promise.all([api('/influencers/' + id), api(`/influencers/${id}/scorecard`)]); const showCost = can('inf.cost');
+  const [i, sc, perfR] = await Promise.all([api('/influencers/' + id), api(`/influencers/${id}/scorecard`), api('/influencer-performance').catch(() => ({ rows: {} }))]); const showCost = can('inf.cost');
   const demo = (() => { try { return i.demographics ? JSON.parse(i.demographics) : {}; } catch { return {}; } })();
   const g = demo.gender || {}; const ag = demo.age || {};
   shell('influencers', `<div class="row">${i.photo_url ? `<img src="${esc(safeUrl(i.photo_url))}" alt="${esc(i.name)}" style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid var(--t)">` : ''}<h1 class="grow" style="margin:0">${esc(i.name)} ${blPill(i)}</h1><span>${i.accounts.map(hlink).join(' ')}</span></div>
   ${i.accounts.some((a) => a.platform === 'instagram') ? `<div class="card igref"><div class="grow">${i.accounts.filter((a) => a.platform === 'instagram').map((a) => `<div><b>@${esc(a.handle)}</b> · ${numf(a.followers)} takipçi${a.metric_updated ? ` <span class="muted">· ${esc(a.metric_source || 'kaynak yok')} · ${esc(parseD(a.metric_updated).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' }))}</span>` : ''}</div>`).join('')}<div class="muted" id="igRefMsg"></div></div>${can('inf.w') ? `<button class="btn s" id="igRefF" onclick="A.igRefresh(${i.id},'followers')">↻ Takipçiyi güncelle</button><button class="btn s" id="igRefP" onclick="A.igRefresh(${i.id},'photo')">↻ Fotoğrafı güncelle</button>` : ''}</div>` : ''}
   ${i.blacklisted ? `<div class="warn"><b>Kara listede.</b> ${esc(i.blacklist_reason || '')} Teklif ve kısa listelere eklenirken uyarı verilir.</div>` : ''}
-  ${scorecardCard(sc)}
+  <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">${scorecardCard(sc)}${perfCard(perfR.rows[i.id])}</div>
   <form class="card form" id="ie">${['name:Ad', 'city:Şehir', 'language:Dil', 'categories:Kategoriler', 'manager:Menajer', 'contact_email:E-posta', 'contact_phone:Telefon', 'portfolio:Portfolyo linki', 'availability:Müsaitlik', 'audience:Hedef kitle özeti', 'audience_source:Kitle verisi kaynağı'].map((s) => { const [k, t] = s.split(':'); return `<label>${t}<input name="${k}" value="${esc(i[k] || '')}"></label>`; }).join('')}
   <label>Cinsiyet<select name="gender"><option value="">—</option>${['Kadın', 'Erkek', 'Çift', 'Anonim'].map((x) => `<option ${i.gender === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
   <label>Uyruk<input name="nationality" value="${esc(i.nationality || '')}"></label>
@@ -2324,6 +2325,103 @@ A.ledImport = async (input) => {
   toast(`${r.rows} satır aktarıldı (${r.sheets.length} sayfa) · ${new Date(r.cutoff + 'T12:00:00Z').toLocaleDateString('tr-TR')} sonrası Paraşüt’ten`, 8000); route();
 };
 // ---- Kasa ve Bankalar (Paraşüt › Nakit): bakiyeler, hareketler, eşleştirme. Paraşüt'e yazılmaz. ----
+// ---------- Influencer performans puanı (izlenme oranı, ER, 1.000 izlenme başına fiyat; çalışma alanındaki diğerlerine göre) ----------
+const perfPill = (p) => {
+  if (!p || p.score == null) return '<span class="muted" title="Rapor/kampanya içeriği ya da profilde ortalama izlenme/ER yok">—</span>';
+  const tip = [`Puan ${p.score}/100 · güven: ${p.confidence}`, p.source === 'profil' ? 'profildeki ortalama değerlerden (içerik verisi yok)' : `${p.contents} içerikten`, p.view_rate != null ? `izlenme oranı %${numf(p.view_rate)}` : '', p.er != null ? `ER %${numf(p.er)}` : '', p.cpm != null ? `1.000 izlenme ${money(p.cpm, 'TRY')}` : ''].filter(Boolean).join(' · ');
+  return `<span class="perf ${p.score >= 70 ? 'hi' : p.score >= 40 ? 'mid' : 'lo'}${p.source === 'profil' ? ' est' : ''}" title="${esc(tip)}">${p.source === 'profil' ? '~' : ''}${p.score}</span>`;
+};
+function perfCard(p) {
+  if (!p) return '';
+  const m = (l, v) => `<div><span class="muted">${l}</span><b>${v}</b></div>`;
+  return `<div class="card"><div class="row" style="margin-top:0;align-items:center"><h3 class="grow" style="margin:0">Performans puanı</h3>${perfPill(p)}</div>
+    ${p.score == null ? '<p class="muted">Puan için rapor ya da kampanya içeriğinde izlenme verisi, ya da profilde ortalama izlenme ve etkileşim oranı gerekli.</p>' : `<p class="muted" style="margin:4px 0 8px">${p.source === 'profil' ? 'İçerik verisi yok; profildeki ortalama izlenme ve ER kullanıldı (düşük güven).' : `${p.contents} içerikten hesaplandı · güven: ${esc(p.confidence)}.`} Diğer üreticilere göre sıra: izlenme oranı %35, etkileşim %30, 1.000 izlenme başına fiyat %35.</p>`}
+    <div class="kpi mini">${m('Ortalama izlenme', p.avg_views != null ? numf(p.avg_views) : '—')}${m('İzlenme oranı', p.view_rate != null ? '%' + numf(p.view_rate) : '—')}${m('Etkileşim oranı', p.er != null ? '%' + numf(p.er) : '—')}${m('1.000 izlenme (satış)', p.cpm != null ? money(p.cpm, 'TRY') : '—')}${p.cpm_cost !== undefined ? m('1.000 izlenme (alış)', p.cpm_cost != null ? money(p.cpm_cost, 'TRY') : '—') : ''}</div></div>`;
+}
+const PERF_SORT = { puan: 'Performans puanı', ad: 'Ad', takipci: 'Takipçi' };
+const perfSort = (list, perf, how) => {
+  const f = (i) => Math.max(0, ...(i.accounts || []).map((a) => a.followers || 0));
+  const s = (i) => perf?.[i.id]?.score ?? -1;
+  return [...list].sort(how === 'puan' ? (a, b) => s(b) - s(a) || f(b) - f(a) : how === 'takipci' ? (a, b) => f(b) - f(a) : (a, b) => a.name.localeCompare(b.name, 'tr'));
+};
+
+// ---------- Kârlılık: marka, ay, influencer ve kampanya bazında brüt kâr ----------
+A.profitGo = (f) => { const d = formData(f); const sek = new URLSearchParams(location.hash.split('?')[1] || '').get('sekme') || ''; location.hash = '#/profit?' + new URLSearchParams(Object.entries({ baslangic: d.baslangic, bitis: d.bitis, marka: d.marka, sekme: sek }).filter(([, v]) => v)).toString(); };
+async function profitPage(_a, _b, qs = {}) {
+  const to = qs.bitis || isoD(new Date()).slice(0, 7);
+  const [y, m] = to.split('-').map(Number); const back = (n) => isoD(new Date(y, m - 1 - n, 1)).slice(0, 7);
+  const from = qs.baslangic || back(11);
+  const brandsL = await api('/brands');
+  const d = await api('/profit?' + new URLSearchParams(Object.entries({ from, to, brand_id: qs.marka || '' }).filter(([, v]) => v)).toString());
+  const tab = qs.sekme || 'marka';
+  const link = (o) => '#/profit?' + new URLSearchParams(Object.entries({ baslangic: from, bitis: to, marka: qs.marka || '', sekme: tab, ...o }).filter(([, v]) => v)).toString();
+  const T = d.totals; const pc = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="${v < 0 ? 'neg' : v < 20 ? 'warnc' : ''}">%${numf(v)}</span>`);
+  const mx = Math.max(1, ...d.months.map((x) => Math.abs(x.profit)));
+  const bar = (v) => `<div class="pbar" aria-hidden="true"><span style="width:${Math.round(Math.abs(v) / mx * 100)}%" class="${v < 0 ? 'neg' : ''}"></span></div>`;
+  const tbl = {
+    marka: () => `<table><tr><th>Marka</th><th class="n">Kampanya</th><th class="n">Gelir (KDV hariç)</th><th class="n">Influencer alışı</th><th class="n">Stopaj</th><th class="n">Diğer gider</th><th class="n">Brüt kâr</th><th class="n">Marj</th></tr>${d.brands.map((b) => `<tr><td>${b.brand_id ? `<a href="#/brand/${b.brand_id}">${esc(b.brand)}</a>` : esc(b.brand)}</td><td class="n">${b.campaigns}</td><td class="n">${money(b.revenue, 'TRY')}</td><td class="n">${money(b.influencer_cost, 'TRY')}</td><td class="n">${money(b.withholding, 'TRY')}</td><td class="n">${money(b.other_cost, 'TRY')}</td><td class="n"><b>${money(b.profit, 'TRY')}</b></td><td class="n">${pc(b.margin)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Bu aralıkta kampanya yok.</td></tr>'}</table>`,
+    influencer: () => `<p class="muted" style="margin:4px 0">Teklif satırlarından: satış payı hizmet bedeli ve indirim orantılı dağıtılmış KDV hariç gelir; maliyet alış + ödeme yöntemine göre stopaj farkı. Kampanyanın diğer giderleri (reklam vb.) burada dağıtılmaz.${d.other_lines_revenue ? ` Influencera bağlı olmayan satırlar (reklam hakkı vb.): ${money(d.other_lines_revenue, 'TRY')}.` : ''}</p>
+      <table><tr><th>Influencer</th><th class="n">Kampanya</th><th class="n">Satış payı</th><th class="n">Alış</th><th class="n">Stopaj</th><th class="n">Kâr</th><th class="n">Marj</th></tr>${d.influencers.map((i) => `<tr><td><a href="#/influencer/${i.id}">${esc(i.name)}</a> ${i.handle ? `<span class="muted">@${esc(i.handle)}</span>` : ''}${i.brands.length ? `<div class="muted">${esc(i.brands.join(', '))}</div>` : ''}</td><td class="n">${i.campaigns}</td><td class="n">${money(i.revenue, 'TRY')}</td><td class="n">${money(i.cost, 'TRY')}</td><td class="n">${money(i.withholding, 'TRY')}</td><td class="n"><b>${money(i.profit, 'TRY')}</b></td><td class="n">${pc(i.margin)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Teklif satırı olan kampanya yok.</td></tr>'}</table>`,
+    kampanya: () => `<table><tr><th>Kampanya</th><th>Ay</th><th class="n">Gelir</th><th class="n">Maliyet</th><th class="n">Brüt kâr</th><th class="n">Marj</th></tr>${d.campaigns.map((c) => `<tr><td><a href="#/campaign/${c.id}">${esc(c.name)}</a><div class="muted">${esc(c.brand || '')}</div></td><td>${esc(c.month)}</td><td class="n">${money(c.revenue, 'TRY')}</td><td class="n">${money(c.influencer_cost + c.withholding + c.other_cost, 'TRY')}</td><td class="n"><b>${money(c.profit, 'TRY')}</b></td><td class="n">${pc(c.margin)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Bu aralıkta kampanya yok.</td></tr>'}</table>`,
+  };
+  shell('profit', `<div class="row"><h1 class="grow">Kârlılık</h1></div>
+  <form class="row" onsubmit="event.preventDefault();A.profitGo(this)">
+    <label class="row" style="margin:0;gap:6px">Başlangıç <input type="month" name="baslangic" value="${esc(from)}"></label><label class="row" style="margin:0;gap:6px">Bitiş <input type="month" name="bitis" value="${esc(to)}"></label>
+    <select name="marka" aria-label="Marka"><option value="">Tüm markalar</option>${brandsL.map((b) => `<option value="${b.id}" ${String(qs.marka) === String(b.id) ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select><button class="btn">Uygula</button>
+    ${[[2, 'Son 3 ay'], [5, 'Son 6 ay'], [11, 'Son 12 ay']].map(([n, t]) => `<a class="btn s" href="${link({ baslangic: back(n), bitis: isoD(new Date()).slice(0, 7) })}">${t}</a>`).join('')}</form>
+  <div class="kpi"><div>Gelir (KDV hariç)<b>${money(T.revenue, 'TRY')}</b><span class="muted">${T.campaigns} kampanya</span></div><div>Doğrudan maliyet<b>${money(T.influencer_cost + T.withholding + T.other_cost, 'TRY')}</b><span class="muted">alış ${money(T.influencer_cost, 'TRY')} · stopaj ${money(T.withholding, 'TRY')} · diğer ${money(T.other_cost, 'TRY')}</span></div><div>Brüt kâr<b>${money(T.profit, 'TRY')}</b><span class="muted">marj ${T.margin == null ? '—' : '%' + numf(T.margin)}</span></div></div>
+  ${d.no_quote ? `<div class="warn">${d.no_quote} kampanyanın bağlı teklifi yok; geliri 0 sayıldı.</div>` : ''}${d.other_currency.length ? `<div class="warn">TL dışındaki ${d.other_currency.length} kampanya kur olmadan toplanmadı: ${d.other_currency.map((c) => `${esc(c.name)} (${money(c.profit, c.currency)} kâr)`).join(', ')}.</div>` : ''}
+  <h2>Aylar</h2><div class="scroll"><table><tr><th>Ay</th><th class="n">Kampanya</th><th class="n">Gelir</th><th class="n">Maliyet</th><th class="n">Brüt kâr</th><th style="width:28%"></th><th class="n">Marj</th></tr>${d.months.map((x) => `<tr><td>${esc(x.label)}</td><td class="n">${x.campaigns || ''}</td><td class="n">${x.revenue ? money(x.revenue, 'TRY') : '—'}</td><td class="n">${x.revenue ? money(x.influencer_cost + x.withholding + x.other_cost, 'TRY') : ''}</td><td class="n"><b>${x.campaigns ? money(x.profit, 'TRY') : ''}</b></td><td>${x.campaigns ? bar(x.profit) : ''}</td><td class="n">${x.campaigns ? pc(x.margin) : ''}</td></tr>`).join('')}</table></div>
+  <div class="row" style="margin-top:18px">${[['marka', 'Markalar'], ['influencer', 'Influencerlar'], ['kampanya', 'Kampanyalar']].map(([k, t]) => `<a class="btn s ${tab === k ? 'p' : ''}" href="${link({ sekme: k })}">${t}</a>`).join('')}</div>
+  <div class="scroll">${tbl[tab]()}</div><p class="muted">${esc(d.note)}</p>`);
+}
+
+// ---------- Tahsilat takibi: vadesi geçmiş faturalar için hatırlatma e-postası ----------
+async function receivablesPage() {
+  const d = await api('/receivables/overdue'); const w = can('finance.w');
+  const tot = {}; for (const g of d.rows) for (const [c, n] of Object.entries(g.total)) tot[c] = (tot[c] || 0) + n;
+  shell('receivables', `<div class="row"><h1 class="grow">Tahsilat takibi</h1><a class="btn s" href="#/finance">Finans</a></div>
+  <p class="muted" style="max-width:85ch">Paraşüt’teki vadesi geçmiş satış faturaları cari bazında. “Hatırlatma hazırla” düzenlenebilir bir e-posta taslağı açar; sen “Gönder”e basmadan hiçbir şey gönderilmez. Ödeme Paraşüt’e işlendikçe liste kendiliğinden kısalır (Finans › Paraşüt eşitlemesi).</p>
+  ${d.rows.length ? `<div class="kpi"><div>Vadesi geçmiş alacak<b>${Object.entries(tot).map(([c, n]) => money(n, c)).join(' + ')}</b><span class="muted">KDV dahil · ${d.rows.reduce((a, g) => a + g.invoices.length, 0)} fatura</span></div><div>Cari<b>${d.rows.length}</b><span class="muted">${d.rows.filter((g) => !g.reminders).length} tanesine hiç hatırlatma gitmedi</span></div></div>` : ''}
+  <div id="rvform"></div>
+  ${d.rows.length ? `<div class="scroll"><table><tr><th>Cari / marka</th><th>Faturalar</th><th class="n">Kalan (KDV dahil)</th><th class="n">En eski gecikme</th><th>Son hatırlatma</th><th></th></tr>${d.rows.map((g) => `<tr>
+    <td><b>${esc(g.brand || g.contact)}</b>${g.brand && g.contact !== g.brand ? `<div class="muted">${esc(g.contact)}</div>` : ''}${g.emails.length ? '' : '<div class="muted">e-posta adresi kayıtlı değil</div>'}</td>
+    <td>${g.invoices.map((v) => `<div>${esc(v.no)} <span class="muted">· vade ${esc(fmtD(v.due_date))}</span></div>`).join('')}</td>
+    <td class="n"><b>${Object.entries(g.total).map(([c, n]) => money(n, c)).join(' + ')}</b></td>
+    <td class="n"><span class="pill ${g.max_days > 60 ? 'r' : g.max_days > 30 ? 'w' : ''}">${g.max_days} gün</span></td>
+    <td>${g.last_reminder ? `${esc(new Date(g.last_reminder.sent_at).toLocaleDateString('tr-TR'))} <span class="muted">· ${esc({ gmail: 'Gmail', eml: '.eml', elle: 'elle' }[g.last_reminder.via] || g.last_reminder.via)}${g.reminders > 1 ? ` · toplam ${g.reminders}` : ''}</span>` : '<span class="muted">—</span>'}</td>
+    <td><button class="btn s ${g.reminders ? '' : 'p'}" onclick="A.rvDraft(${jsAttr(g.contact_ext)})">${g.reminders ? 'Tekrar hatırlat' : 'Hatırlatma hazırla'}</button></td></tr>`).join('')}</table></div>`
+    : '<div class="card">Vadesi geçmiş fatura yok. 🎉</div>'}`);
+}
+const fmtD = (iso) => (iso ? new Date(iso + 'T12:00:00').toLocaleDateString('tr-TR') : '');
+A.rvDraft = async (k) => {
+  const p = await api('/receivables/draft', { body: { contact_ext: k } }); const w = can('finance.w');
+  const el = $('#rvform');
+  el.innerHTML = `<form class="card" id="rvf"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Hatırlatma · ${esc(p.brand || p.contact)}</h3><button type="button" class="btn s" onclick="$('#rvform').innerHTML=''">Kapat</button></div>
+    ${p.history.length ? `<div class="warn">Bu cariye daha önce ${p.history.length} hatırlatma gitti: ${p.history.map((h) => `${esc(new Date(h.sent_at).toLocaleDateString('tr-TR'))} (${esc(h.via)})`).join(', ')}. Taslak buna göre daha net yazıldı.</div>` : ''}
+    <div class="form" style="padding:0;border:0;box-shadow:none">
+      <label>Kime*<input name="to" value="${esc(p.to)}" placeholder="muhasebe@marka.com" required></label>
+      <label>Bilgi (CC)<input name="cc" placeholder="isteğe bağlı"></label>
+      <label style="grid-column:1/-1">Konu<input name="subject" value="${esc(p.subject)}"></label>
+      <label style="grid-column:1/-1">Mesaj<textarea name="body" rows="12">${esc(p.body)}</textarea></label></div>
+    <p class="muted" style="margin:4px 0">${p.gmail.connected ? `Gönderen: ${esc(p.gmail.email)}${p.signature ? ' · Gmail imzan eklenir' : ''}${p.gmail.can_send ? '' : ' · Gmail bağlantısının gönderme izni yok; Entegrasyonlar’dan yeniden bağlayabilir ya da .eml indirebilirsin'}` : 'Gmail bağlı değil: e-posta uygulamanda açabilir ya da .eml indirebilirsin.'}</p>
+    <div class="row">${w && p.gmail.can_send ? '<button class="btn p">Gmail ile gönder</button>' : ''}<a class="btn" id="rvMailto">E-posta uygulamasında aç</a>${w ? '<button type="button" class="btn" id="rvEml">.eml indir</button><button type="button" class="btn s" id="rvManual">Gönderdim olarak işaretle</button>' : ''}</div></form>`;
+  const f = $('#rvf'); const pay = (mode) => ({ contact_ext: k, mode, to: f.to.value, cc: f.cc.value, subject: f.subject.value, body: f.body.value });
+  const mt = () => { $('#rvMailto').href = `mailto:${encodeURIComponent(f.to.value).replace(/%2C/g, ',')}?${new URLSearchParams({ ...(f.cc.value ? { cc: f.cc.value } : {}), subject: f.subject.value, body: f.body.value }).toString().replace(/\+/g, '%20')}`; };
+  f.oninput = mt; mt();
+  if (w) {
+    $('#rvManual').onclick = async () => { if (!confirm('Bu hatırlatmayı kendi e-posta uygulamandan gönderdiğini kaydedeyim mi?')) return; await api('/receivables/send', { body: pay('manual') }); toast('Hatırlatma kaydedildi'); route(); };
+    $('#rvEml').onclick = async () => {
+      if (!f.to.reportValidity()) return;
+      const r = await fetch('/api/receivables/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pay('eml')) });
+      if (!r.ok) return toast((await r.json().catch(() => ({}))).error || 'Hazırlanamadı');
+      const url = URL.createObjectURL(await r.blob()); const a = document.createElement('a'); a.href = url; a.download = f.subject.value + '.eml'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast('.eml indirildi — Mail/Outlook ile açıp gönderebilirsin', 7000); route();
+    };
+    f.onsubmit = async (e) => { e.preventDefault(); if (!confirm(`“${f.subject.value}” ${f.to.value} adresine gönderilsin mi?`)) return; const r = await api('/receivables/send', { body: pay('gmail') }); toast(`Gönderildi: ${r.to.join(', ')}`, 6000); route(); };
+  } else f.onsubmit = (e) => e.preventDefault();
+  el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+};
 let CASH_AUTO = null; // son eşitlemenin otomatik eşleştirme sonucu (bir kez gösterilir)
 const CASH_TABS = [['oneri', 'Öneriler'], ['acik', 'Eşleşmemiş'], ['eslesti', 'Eşleşen'], ['oto', 'Otomatik işlenen'], ['yok', 'Yok sayılan'], ['', 'Tümü']];
 async function cashPage(_a, _b, qs = {}) {
@@ -2673,8 +2771,8 @@ const qcTotals = () => {
 };
 const qcPrice = (inf, type) => inf?.prices?.find((p) => p.item_type === type) || null;
 async function quoteComposer() {
-  const [brands, infs, integ] = await Promise.all([api('/brands'), api('/influencers'), api('/integrations')]);
-  QC = { brands, infs, canva: integ.canva, step: 1, brand_id: '', selected: new Set(), types: { reels: 1, story: 0, tiktok: 0, youtube: 0 }, q: '', lines: [], service_fee_pct: 15, discount: 0, vat_pct: 20, currency: 'TRY', package_name: 'Paket A', payment_term: '30 gün', ad_usage_months: 3, target: '', client_notes: '', showCost: can('inf.cost'), makePdf: true, makeCanva: !!(integ.canva?.connected && (integ.canva?.template || integ.canva?.template_tekli)), canvaTpl: integ.canva?.template ? 'toplu' : 'tekli' };
+  const [brands, infs, integ, perfR] = await Promise.all([api('/brands'), api('/influencers'), api('/integrations'), api('/influencer-performance').catch(() => ({ rows: {} }))]);
+  QC = { perf: perfR.rows, sort: 'puan', brands, infs, canva: integ.canva, step: 1, brand_id: '', selected: new Set(), types: { reels: 1, story: 0, tiktok: 0, youtube: 0 }, q: '', lines: [], service_fee_pct: 15, discount: 0, vat_pct: 20, currency: 'TRY', package_name: 'Paket A', payment_term: '30 gün', ad_usage_months: 3, target: '', client_notes: '', showCost: can('inf.cost'), makePdf: true, makeCanva: !!(integ.canva?.connected && (integ.canva?.template || integ.canva?.template_tekli)), canvaTpl: integ.canva?.template ? 'toplu' : 'tekli' };
   renderComposer();
 }
 function renderComposer() {
@@ -2693,7 +2791,7 @@ function renderComposer() {
   ${b ? `<p class="muted">${b.est_budget ? `Markanın tahmini bütçesi: <b>${money(b.est_budget, b.currency || cur)}</b>. ` : ''}<a href="#/brand/${b.id}">Marka kartı</a></p>` : '<p class="muted">Listede yoksa önce <a href="#/brands">Markalar</a> ekranından ekle.</p>'}
 
   <h3 style="margin-top:16px">İçerik üreticileri <span class="pill">${QC.selected.size} seçili</span></h3>
-  <div class="row"><input placeholder="Ad, şehir, kategori veya @hesap ara" value="${esc(QC.q)}" oninput="A.qcF('q',this.value);A.qcList()" class="grow" id="qcq"></div>
+  <div class="row"><input placeholder="Ad, şehir, kategori veya @hesap ara" value="${esc(QC.q)}" oninput="A.qcF('q',this.value);A.qcList()" class="grow" id="qcq"><label class="row" style="margin:0;gap:6px">Sırala <select onchange="A.qcF('sort',this.value);A.qcList()" aria-label="Sıralama">${Object.entries(PERF_SORT).map(([k, t]) => `<option value="${k}" ${QC.sort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
   <div id="qclist" class="scroll" style="max-height:300px">${qcListHtml(list)}</div>
 
   <h3 style="margin-top:16px">İçerikler (üretici başına adet)</h3>
@@ -2729,9 +2827,10 @@ function renderComposer() {
 const trLower = (s) => String(s || '').toLocaleLowerCase('tr');
 function qcListHtml(list) {
   if (!list.length) return '<p class="muted">Eşleşen üretici yok.</p>';
-  return `<table><tr><th></th><th>Üretici</th><th>Şehir</th><th class="n">Takipçi</th>${['reels', 'story'].map((k) => `<th class="n">${ITEMS[k]}</th>`).join('')}</tr>${list.map((i) => {
+  list = perfSort(list, QC.perf, QC.sort);
+  return `<table><tr><th></th><th>Üretici</th><th>Şehir</th><th class="n">Takipçi</th><th class="n" title="Performans puanı: izlenme oranı, etkileşim ve 1.000 izlenme başına fiyat">Puan</th>${['reels', 'story'].map((k) => `<th class="n">${ITEMS[k]}</th>`).join('')}</tr>${list.map((i) => {
     const f = Math.max(0, ...i.accounts.map((a) => a.followers || 0));
-    return `<tr><td><input type="checkbox" ${QC.selected.has(i.id) ? 'checked' : ''} onchange="A.qcSel(${i.id},this.checked)" aria-label="${esc(i.name)} seç"></td><td>${esc(i.name)} ${blPill(i)}<div class="muted">${i.accounts.map(hlink).join(' ')}</div></td><td>${esc(i.city || '')}</td><td class="n">${f ? numf(f) : '—'}</td>${['reels', 'story'].map((k) => `<td class="n">${qcPrice(i, k)?.sell_price ? money(qcPrice(i, k).sell_price, qcPrice(i, k).currency) : '—'}</td>`).join('')}</tr>`;
+    return `<tr><td><input type="checkbox" ${QC.selected.has(i.id) ? 'checked' : ''} onchange="A.qcSel(${i.id},this.checked)" aria-label="${esc(i.name)} seç"></td><td>${esc(i.name)} ${blPill(i)}<div class="muted">${i.accounts.map(hlink).join(' ')}</div></td><td>${esc(i.city || '')}</td><td class="n">${f ? numf(f) : '—'}</td><td class="n">${perfPill(QC.perf?.[i.id])}</td>${['reels', 'story'].map((k) => `<td class="n">${qcPrice(i, k)?.sell_price ? money(qcPrice(i, k).sell_price, qcPrice(i, k).currency) : '—'}</td>`).join('')}</tr>`;
   }).join('')}</table>`;
 }
 function qcTotHtml(T, cur, b) {
