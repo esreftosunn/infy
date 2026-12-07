@@ -839,14 +839,86 @@ R('GET', '/api/influencers', ({ u, ws, query }) => {
 });
 R('GET', '/api/influencers/:id', ({ u, ws, p }) => infFull(u, owned('influencers', p.id, ws)));
 R('POST', '/api/influencers', async ({ u, ws, body }) => {
-  need(u, 'inf.w'); if (!body.name) throw new HttpErr(400, 'Ad zorunlu');
+  need(u, 'inf.w');
+  // Hızlı ekle: yapıştırılan profil bağlantısından platform + kullanıcı adı; fotoğraf/ad/takipçi boşsa Instagram'dan (Meta) tamamlanır
+  let linkWarn = null;
+  if (body.profile_url && String(body.profile_url).trim()) {
+    const lp = parseProfileLink(body.profile_url); if (!lp) throw new HttpErr(400, 'Profil bağlantısı tanınmadı (Instagram, TikTok ya da YouTube profil adresi ya da @kullanıcıadı yapıştırın)');
+    if (!body.handle) { body.handle = lp.handle; body.platform = lp.platform; body.url = lp.url; }
+    if (body.dup_check) { const ex = accountInWs(ws, body.platform || lp.platform, body.handle); if (ex) throw new HttpErr(409, `${ex.name} zaten havuzda (@${ex.handle})`, { existing_id: ex.id }); }
+    if (!body.photo_url || !body.name || (body.followers == null || body.followers === '')) {
+      const info = await profileLinkInfo(ws, { platform: body.platform || lp.platform, handle: body.handle, url: body.url || lp.url }, { photo: !body.photo_url });
+      if (!body.name && info.name) body.name = info.name;
+      if (!body.photo_url && info.photo_url) body.photo_url = info.photo_url;
+      if ((body.followers == null || body.followers === '') && info.followers != null) { body.followers = info.followers; body.metric_source = info.metric_source; }
+      linkWarn = info.warning;
+    }
+    if (!body.name) body.name = body.handle;
+  }
+  if (!body.name) throw new HttpErr(400, 'Ad zorunlu');
   const imgWarn = await localizeField(body, 'photo_url');
   const demo = body.demographics ? (typeof body.demographics === 'string' ? body.demographics : JSON.stringify(body.demographics)) : null;
   const id = run('INSERT INTO influencers(ws,name,city,language,categories,manager,contact_email,contact_phone,portfolio,availability,notes,audience,photo_url,demographics,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     ws, body.name, body.city || '', body.language || 'Türkçe', body.categories || '', body.manager || '', body.contact_email || '', body.contact_phone || '', body.portfolio || '', body.availability || '', body.notes || '', body.audience || '', body.photo_url || null, demo, now()).lastInsertRowid;
   if (body.handle) { const a = normAccount(body.platform || 'instagram', body.handle, body.url); run('INSERT INTO accounts(influencer_id,platform,handle,url,followers,avg_views,er,metric_source,metric_updated) VALUES(?,?,?,?,?,?,?,?,?)',
     id, a.platform, a.handle, a.url, numK(body.followers), numK(body.avg_views), num(body.er), body.followers ? body.metric_source || 'Manuel' : null, body.followers ? today() : null); }
-  audit(u, ws, 'oluştur', 'influencer', id); return { id, warning: imgWarn };
+  // Havuz listesindeki alanlar: cinsiyet, ajans, kara liste dışı; bütçe/barter ve alış fiyatı yalnızca inf.cost
+  { const g = (k, n) => String(body[k] ?? '').trim().slice(0, n);
+    if (body.gender || body.agency || body.nationality) run('UPDATE influencers SET gender=?, agency=?, nationality=? WHERE id=?', g('gender', 30), g('agency', 120), g('nationality', 60), id);
+    if (body.payment_method && PAY_METHODS[body.payment_method]) run('UPDATE influencers SET payment_method=? WHERE id=?', body.payment_method, id);
+    if (can(u, 'inf.cost') && ((body.list_budget != null && body.list_budget !== '') || body.barter)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', num(body.list_budget), body.barter && body.barter !== '0' ? 1 : 0, id); }
+  let nPrice = 0;
+  for (const t of ['reels', 'story', 'tiktok', 'youtube']) {
+    const sell = num(body['sell_' + t]), buy = can(u, 'inf.cost') ? num(body['buy_' + t]) : null;
+    if (sell == null && buy == null) continue;
+    run('INSERT INTO prices(influencer_id,item_type,buy_price,sell_price,currency,valid_until,created_at) VALUES(?,?,?,?,?,?,?)', id, t, buy, sell, body.currency || 'TRY', null, now()); nPrice++;
+  }
+  audit(u, ws, 'oluştur', 'influencer', id, nPrice ? { prices: nPrice } : undefined);
+  return { id, warning: [linkWarn, imgWarn].filter(Boolean).join(' ') || null, photo_url: one('SELECT photo_url FROM influencers WHERE id=?', id).photo_url };
+});
+// ---- Profil bağlantısından hızlı ekleme ----
+function parseProfileLink(raw) {
+  const s = String(raw || '').trim(); if (!s) return null;
+  if (/^@?[\w.]{1,30}$/.test(s)) return normAccount('instagram', s, '');
+  const a = normAccount('', '', s);
+  if (!a.handle || !/instagram|tiktok|youtu/i.test(s)) return null;
+  if (a.platform === 'instagram' && ['p', 'reel', 'reels', 'stories', 'explore', 'tv'].includes(a.handle)) return null;
+  return a;
+}
+function accountInWs(ws, platform, handle) {
+  return one('SELECT i.id, i.name, a.handle FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=? AND a.platform=? AND lower(a.handle)=lower(?) LIMIT 1', ws, platform, String(handle || '').replace(/^@/, ''));
+}
+async function saveRemoteImage(src) {
+  const img = await safeFetchImage(src, { maxBytes: 10e6, timeoutMs: 12_000 }); const ext = IMG_EXT[img.type];
+  if (!ext || !sniffImage(img.buf, ext)) throw new Error('Görsel içeriği güvenli değil ya da bozuk');
+  const fname = `${Date.now()}-${crypto.randomBytes(16).toString('hex')}${ext}`; fs.writeFileSync(path.join(UPLOADS_DIR, fname), img.buf);
+  return '/uploads/' + fname;
+}
+// Instagram: Meta Business Discovery (ad, takipçi, profil fotoğrafı); TikTok/YouTube: sayfanın og:image görseli. Hata kaydı durdurmaz, uyarı döner.
+async function profileLinkInfo(ws, acc, { photo = true } = {}) {
+  const out = { name: null, followers: null, photo_url: null, metric_source: null, bio: null, warning: null, source: null };
+  try {
+    if (acc.platform === 'instagram') {
+      if (!igMetaReady(ws)) { out.warning = 'Instagram fotoğrafı ve takipçisi için Meta bağlantısı gerekli (Ayarlar › Entegrasyonlar).'; return out; }
+      const d = await igDiscover(acc.handle, 'username,name,followers_count,profile_picture_url,biography', ws);
+      out.name = d.name || null; out.bio = d.biography || null; out.source = 'instagram';
+      if (Number.isFinite(d.followers_count)) { out.followers = d.followers_count; out.metric_source = 'Instagram (Meta)'; }
+      if (photo) { if (d.profile_picture_url) out.photo_url = await saveRemoteImage(d.profile_picture_url); else out.warning = 'Instagram bu hesabın profil fotoğrafını vermedi.'; }
+    } else if (photo && acc.url) {
+      out.photo_url = await saveRemoteImage(await findPageImage(acc.url, { metaOnly: true })); out.source = 'sayfa';
+    }
+  } catch (e) { out.warning = (acc.platform === 'instagram' ? '' : 'Profil fotoğrafı alınamadı: ') + (e.message || 'bilinmeyen hata'); }
+  return out;
+}
+const LINK_LIMIT = rateLimiter({ windowMs: 10 * 60 * 1000, max: 60 });
+R('POST', '/api/influencer-link', async ({ u, ws, body }) => {
+  need(u, 'inf.w');
+  const a = parseProfileLink(body?.profile ?? body?.url); if (!a) throw new HttpErr(400, 'Profil bağlantısı tanınmadı (Instagram, TikTok ya da YouTube profil adresi ya da @kullanıcıadı yapıştırın)');
+  const existing = accountInWs(ws, a.platform, a.handle);
+  if (existing) return { ...a, existing };
+  if (!LINK_LIMIT('l:' + u.id).ok) return { ...a, warning: 'Çok fazla sorgu; fotoğraf kayıtta alınacak.' };
+  const info = await profileLinkInfo(ws, a);
+  return { ...a, name: info.name, followers: info.followers, metric_source: info.metric_source, photo_url: info.photo_url, bio: info.bio, warning: info.warning };
 });
 R('PUT', '/api/influencers/:id', async ({ u, ws, p, body }) => {
   need(u, 'inf.w'); const cur = owned('influencers', p.id, ws);
@@ -3395,11 +3467,21 @@ R('POST', '/api/uploads', ({ body }) => {
 // Instagram/CDN gibi başka sitelerde gösterilmeyen ya da süresi dolan görseller de böylece panelde görünür.
 // Bağlantı bir web sayfasıysa (marka sitesi, profil) sayfanın paylaşım görseli/logosu bulunur.
 // Meta Business Discovery: Infy'nin Instagram işletme hesabı üzerinden başka bir işletme/içerik üreticisi hesabının herkese açık bilgisi
-function igMetaReady() { return !!(process.env.META_ACCESS_TOKEN && process.env.META_IG_USER_ID); }
-async function igDiscover(handle, fields = 'username,followers_count,media_count,profile_picture_url') {
+// Business Discovery iki yoldan çalışır: sunucu ortamındaki META_ACCESS_TOKEN + META_IG_USER_ID ya da
+// Ayarlar › Entegrasyonlar’da Facebook ile bağlanan sayfanın anahtarı (meta_connections; ws verilmezse bağlı ilk çalışma alanı)
+const igEnvReady = () => !!(process.env.META_ACCESS_TOKEN && process.env.META_IG_USER_ID);
+function igMetaReady(ws) { return igEnvReady() || !!METACM?.metaDiscoveryWs?.(ws); }
+async function igDiscover(handle, fields = 'username,followers_count,media_count,profile_picture_url', ws = null) {
   const tok = process.env.META_ACCESS_TOKEN, igu = process.env.META_IG_USER_ID;
-  if (!tok || !igu) throw new HttpErr(400, 'Instagram otomatik güncellemesi için Meta bağlantısı gerekli (META_ACCESS_TOKEN ve META_IG_USER_ID). Şimdilik takipçiyi havuz tablosunda elle düzenleyebilir, fotoğrafı yükleyebilirsiniz.');
   const h = String(handle || '').replace(/^@/, '').trim();
+  if (!tok || !igu) {
+    const cws = METACM?.metaDiscoveryWs?.(ws);
+    if (!cws) throw new HttpErr(400, 'Instagram otomatik güncellemesi için Meta bağlantısı gerekli (Ayarlar › Entegrasyonlar › Meta’ya bağlan). Şimdilik takipçiyi havuz tablosunda elle düzenleyebilir, fotoğrafı yükleyebilirsiniz.');
+    if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz Instagram kullanıcı adı');
+    const d = await METACM.metaBusinessDiscovery(cws, h, fields);
+    if (!d) throw new HttpErr(422, `@${h} bulunamadı ya da işletme/içerik üreticisi hesabı değil (kişisel hesapların verisini Meta vermiyor)`);
+    return d;
+  }
   if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz Instagram kullanıcı adı');
   const base = (process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, ''), ver = process.env.META_API_VERSION || 'v26.0';
   let r, j;
@@ -3456,18 +3538,18 @@ R('POST', '/api/media/fetch', async ({ u, body, req }) => {
 });
 // Influencer profilinden tek tıkla Instagram güncellemesi: takipçi ve/veya profil fotoğrafı (Meta Business Discovery)
 const IG_REFRESH_LIMIT = rateLimiter({ windowMs: 10 * 60 * 1000, max: 60 });
-R('GET', '/api/instagram/status', () => ({ configured: igMetaReady() }));
+R('GET', '/api/instagram/status', ({ ws }) => ({ configured: igMetaReady(ws) }));
 R('POST', '/api/influencers/:id/instagram-refresh', async ({ u, ws, p, body }) => {
   need(u, 'inf.w'); const inf = owned('influencers', p.id, ws);
   const what = ['photo', 'followers'].includes(body?.what) ? body.what : 'all';
   const accs = all("SELECT * FROM accounts WHERE influencer_id=? AND platform='instagram' ORDER BY id", inf.id);
   if (!accs.length) throw new HttpErr(400, 'Bu influencer’ın kayıtlı Instagram hesabı yok');
-  if (!igMetaReady()) await igDiscover(accs[0].handle); // anlaşılır "Meta bağlantısı gerekli" hatası
+  if (!igMetaReady(ws)) await igDiscover(accs[0].handle, undefined, ws); // anlaşılır "Meta bağlantısı gerekli" hatası
   if (!IG_REFRESH_LIMIT('ig:' + u.id).ok) throw new HttpErr(429, 'Çok fazla güncelleme isteği; birkaç dakika sonra tekrar deneyin');
   const out = { accounts: [], photo_url: inf.photo_url, errors: [] }; let pic = null;
   for (const a of accs) {
     try {
-      const d = await igDiscover(a.handle);
+      const d = await igDiscover(a.handle, undefined, ws);
       if (what !== 'photo' && Number.isFinite(d.followers_count)) {
         run('UPDATE accounts SET followers=?, metric_source=?, metric_updated=? WHERE id=?', d.followers_count, 'Instagram (Meta)', today(), a.id);
         out.accounts.push({ id: a.id, handle: a.handle, followers: d.followers_count, before: a.followers });

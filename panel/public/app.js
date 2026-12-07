@@ -13,7 +13,7 @@ async function api(path, opts = {}) {
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== '/login') { renderLogin(); throw new Error('Oturum açın'); }
   if (r.status === 403 && d.must_change_pw) { renderPwChange(true); throw new Error(d.error); }
-  if (!r.ok) { toast(d.error || 'Hata'); throw new Error(d.error); }
+  if (!r.ok) { toast(d.error || 'Hata'); const e = new Error(d.error); e.data = d; e.status = r.status; throw e; }
   return d;
 }
 const formData = (el) => Object.fromEntries(new FormData(el).entries());
@@ -1058,9 +1058,51 @@ A.sel = (id, on) => { on ? sel.add(id) : sel.delete(id); saveSel(); route(); };
 A.selAll = (ids) => { ids.forEach((i) => sel.add(i)); saveSel(); route(); };
 A.saveFilter = async () => { const n = prompt('Filtre adı'); if (n) { await api('/filters', { body: { page: 'inf', name: n, query: JSON.stringify(formData($('#ff'))) } }); route(); } };
 A.mkShort = async () => { const b = $('#slb').value; if (!b) return toast('Marka seçin'); const r = await api('/shortlists', { body: { brand_id: +b, influencer_ids: [...sel] } }); sel.clear(); saveSel(); location.hash = '#/shortlist/' + r.id; };
+// Hızlı ekle: havuz listesindeki alanlar + profil bağlantısı (yapıştırınca kullanıcı adı, ad, takipçi ve profil fotoğrafı gelir)
 A.newInf = () => {
-  $('#ni').innerHTML = `<form class="card form" id="inf"><label>Ad*<input name="name" required></label><label>Platform<select name="platform"><option>instagram</option><option>tiktok</option><option>youtube</option></select></label><label>Kullanıcı adı<input name="handle"></label><label>Takipçi (bilinmiyorsa boş)<input name="followers" type="number"></label><label>Metrik kaynağı<input name="metric_source"></label><label>Şehir<input name="city"></label><label>Kategoriler<input name="categories"></label><label>Menajer<input name="manager"></label><label>E-posta<input name="contact_email"></label><div><button class="btn p">Kaydet</button></div></form>`;
-  $('#inf').onsubmit = async (e) => { e.preventDefault(); const r = await api('/influencers', { body: formData(e.target) }); location.hash = '#/influencer/' + r.id; };
+  const cost = can('inf.cost'); const full = 'style="grid-column:1/-1"';
+  const pr = (t, l) => `<label>${l} satış<input name="sell_${t}" inputmode="decimal" placeholder="₺"></label>${cost ? `<label>${l} alış<input name="buy_${t}" inputmode="decimal" placeholder="₺ (net)"></label>` : ''}`;
+  $('#ni').innerHTML = `<form class="card form" id="inf" autocomplete="off">
+  <div ${full}><label>Profil linki<input name="profile_url" id="qaLink" placeholder="instagram.com/kullaniciadi · tiktok.com/@kullaniciadi · youtube.com/@kanal ya da @kullaniciadi" autofocus></label><div id="qaPrev" class="muted" style="margin-top:6px">Bağlantıyı yapıştırın; kullanıcı adı, ad, takipçi ve profil fotoğrafı otomatik gelir.</div></div>
+  <label>Ad*<input name="name" id="qaName"></label>
+  <label>Platform<select name="platform" id="qaPlat"><option>instagram</option><option>tiktok</option><option>youtube</option></select></label>
+  <label>Kullanıcı adı<input name="handle" id="qaHandle"></label>
+  <label>Takipçi<input name="followers" id="qaFol" inputmode="numeric" placeholder="ör. 45K, 1,2M"></label>
+  <label>Şehir<input name="city"></label>
+  <label>Kategoriler<input name="categories" placeholder="ör. Yemek, Seyahat"></label>
+  <label>Cinsiyet<select name="gender"><option value="">—</option>${['Kadın', 'Erkek', 'Çift', 'Anonim'].map((x) => `<option>${x}</option>`).join('')}</select></label>
+  <label>Ajans<select name="agency_sel"><option value="">—</option><option value="yok">Ajanssız</option><option value="var">Ajanslı</option></select></label>
+  <label>Ajans adı<input name="agency_name" placeholder="biliniyorsa"></label>
+  ${pr('reels', 'Reels')}${pr('story', 'Story')}${pr('tiktok', 'TikTok')}
+  ${cost ? `<label>Bütçe (alış)<input name="list_budget" inputmode="decimal" placeholder="₺"></label><label><span><input type="checkbox" name="barter" value="1"> Barter</span></label><label>Ödeme yöntemi<select name="payment_method"><option value="">—</option>${Object.entries(PAYM).map(([k, v]) => `<option value="${k}">${v.short}</option>`).join('')}</select></label>` : ''}
+  <label>Menajer<input name="manager"></label><label>E-posta<input name="contact_email" type="email"></label><label>Telefon<input name="contact_phone" inputmode="tel"></label>
+  <input type="hidden" name="photo_url" id="qaPhoto"><input type="hidden" name="metric_source" id="qaSrc">
+  <div ${full} class="row"><button class="btn p" id="qaSave">Kaydet</button><button type="button" class="btn" onclick="$('#ni').innerHTML=''">Vazgeç</button></div></form>`;
+  const link = $('#qaLink'); let last = '', t = null;
+  const look = async () => {
+    const v = link.value.trim(); if (!v || v === last) return; last = v;
+    const box = $('#qaPrev'); box.innerHTML = 'Profil bilgileri alınıyor…';
+    try {
+      const r = await api('/influencer-link', { body: { profile: v } }); if (link.value.trim() !== v) return;
+      $('#qaPlat').value = r.platform; $('#qaHandle').value = r.handle;
+      if (r.existing) { box.innerHTML = `<span class="pill w">Zaten havuzda</span> <a href="#/influencer/${r.existing.id}">${esc(r.existing.name)}</a> ${hlink({ platform: r.platform, handle: r.existing.handle })}`; return; }
+      if (r.name && !$('#qaName').value) $('#qaName').value = r.name;
+      if (r.followers != null && !$('#qaFol').value) { $('#qaFol').value = r.followers; $('#qaSrc').value = r.metric_source || ''; }
+      $('#qaPhoto').value = r.photo_url || '';
+      box.innerHTML = `<div class="row" style="gap:10px;align-items:center">${r.photo_url ? `<img src="${esc(safeUrl(r.photo_url))}" alt="" style="width:56px;height:56px;border-radius:50%;object-fit:cover">` : '<span class="av av0" aria-hidden="true">?</span>'}<div><b>${hlink(r)}</b> <span class="muted">${esc(r.platform)}</span>${r.followers != null ? ` · ${numf(r.followers)} takipçi` : ''}${r.bio ? `<div class="muted" style="max-width:60ch">${esc(String(r.bio).slice(0, 140))}</div>` : ''}${r.warning ? `<div class="muted">⚠ ${esc(r.warning)}</div>` : ''}</div></div>`;
+    } catch (e) { box.textContent = e.message || 'Bağlantı okunamadı'; last = ''; }
+  };
+  link.addEventListener('input', () => { clearTimeout(t); t = setTimeout(look, 450); });
+  link.addEventListener('blur', look);
+  $('#inf').onsubmit = async (e) => {
+    e.preventDefault(); const b = formData(e.target);
+    if (!b.name && !b.profile_url && !b.handle) return toast('Ad ya da profil linki girin');
+    b.agency = (b.agency_name || '').trim() || b.agency_sel || ''; delete b.agency_name; delete b.agency_sel;
+    if (!b.photo_url) delete b.photo_url; if (!b.metric_source) delete b.metric_source; b.dup_check = 1;
+    const btn = $('#qaSave'); btn.disabled = true; btn.textContent = 'Kaydediliyor…';
+    try { const r = await api('/influencers', { body: b }); if (r.warning) toast(r.warning, 6000); location.hash = '#/influencer/' + r.id; }
+    catch (err) { btn.disabled = false; btn.textContent = 'Kaydet'; if (err.data?.existing_id && confirm(err.message + '. Profilini açayım mı?')) location.hash = '#/influencer/' + err.data.existing_id; }
+  };
 };
 // ---- Influencer profili › Fiyat: ödeme yöntemi + istisna belgesi kısayolu ----
 let CUR_INF = null;

@@ -134,6 +134,13 @@ const metaMock = http.createServer((req, res) => {
     const withF = (c, n) => ({ ...c, recent_media: undefined, ...(f.includes('insights') ? { insights: { data: [{ name: 'total_followers', total_value: { value: n } }] } } : {}) });
     return j(200, { data: [withF(MC_CREATORS.yenifenomen, 52000), withF(MC_CREATORS.metatest, 154000)], paging: { cursors: { after: 'AF' }, next: 'http://next' } });
   }
+  // Business Discovery, Facebook ile bağlanan sayfanın anahtarıyla (META_ACCESS_TOKEN yokken yedek yol)
+  if (mu.pathname === '/v26.0/17841499999' && /business_discovery/.test(sp.get('fields') || '')) {
+    if (bearer !== 'page-tok') return j(401, { error: { message: 'Invalid OAuth access token', code: 190 } });
+    const h = /username\(([^)]+)\)/.exec(sp.get('fields'))?.[1]; IGCALLS.push({ handle: h, via: 'page' }); const acc = IGDATA[h];
+    if (!acc) return j(400, { error: { message: 'Invalid user id', code: 110 } });
+    return j(200, { business_discovery: { username: h, name: acc.name || null, followers_count: acc.followers }, id: '17841499999' });
+  }
   if (req.headers.authorization !== 'Bearer ' + META_TOKEN) return j(401, { error: { message: 'Invalid OAuth access token', code: 190 } });
   // Instagram Business Discovery (herkese açık Reels verisi); 2'şerli sayfalama
   const bdq = new URL(req.url, 'http://x');
@@ -1808,4 +1815,38 @@ ok('Meta üretici pazar yeri: Facebook OAuth (state tek kullanımlık, tokenlar 
 srv.kill(); await new Promise((r) => setTimeout(r, 300)); srv = await start();
 assert.equal((await call('fin', '/campaigns/' + camp)).d.finance.gross_profit, 60000);
 ok('Sunucu yeniden başlatıldıktan sonra kayıtlar korundu');
+// 28. Hızlı ekle: profil bağlantısı → platform/kullanıcı adı, Instagram'dan ad + takipçi (+ fotoğraf), havuz alanları ve fiyatlar
+{
+  IGDATA.hizliekle = { followers: 45678, media: [] };
+  assert.equal((await call('own', '/influencer-link', { profile: 'https://www.instagram.com/p/abc123/' })).s, 400, 'gönderi bağlantısı profil değildir');
+  const lk = await call('own', '/influencer-link', { profile: 'https://www.instagram.com/HizliEkle/?hl=tr' }); assert.equal(lk.s, 200, JSON.stringify(lk.d));
+  assert.equal(lk.d.platform, 'instagram'); assert.equal(lk.d.handle, 'hizliekle'); assert.equal(lk.d.followers, 45678); assert.equal(lk.d.metric_source, 'Instagram (Meta)'); assert.match(lk.d.warning, /fotoğraf/);
+  const tk = (await call('own', '/influencer-link', { profile: 'tiktok.com/@deneme.tt?lang=tr' })).d; assert.equal(tk.platform, 'tiktok'); assert.equal(tk.handle, 'deneme.tt');
+  assert.equal((await call('own', '/influencer-link', { profile: '@HizliEkle' })).d.handle, 'hizliekle');
+  assert.equal((await call('fin', '/influencer-link', { profile: '@x' })).s, 403);
+  const body = { profile_url: 'https://instagram.com/hizliekle', dup_check: 1, gender: 'Kadın', agency: 'var', city: 'İstanbul', categories: 'Yemek', sell_reels: '10.000', buy_reels: '7000', sell_story: '3000', list_budget: '20000', payment_method: 'istisna' };
+  const cr = await call('ir', '/influencers', body); assert.equal(cr.s, 200, JSON.stringify(cr.d));
+  const hi = (await call('own', '/influencers/' + cr.d.id)).d;
+  assert.equal(hi.name, 'hizliekle'); assert.equal(hi.accounts[0].handle, 'hizliekle'); assert.equal(hi.accounts[0].followers, 45678); assert.equal(hi.accounts[0].metric_source, 'Instagram (Meta)');
+  assert.equal(hi.gender, 'Kadın'); assert.equal(hi.agency, 'var'); assert.equal(hi.payment_method, 'istisna'); assert.equal(hi.list_budget, 20000);
+  assert.equal(hi.prices.find((x) => x.item_type === 'reels').buy_price, 7000); assert.equal(hi.prices.find((x) => x.item_type === 'reels').sell_price, 10000); assert.equal(hi.prices.length, 2);
+  const dup = await call('own', '/influencers', { profile_url: 'instagram.com/HIZLIEKLE/', dup_check: 1 }); assert.equal(dup.s, 409); assert.equal(dup.d.existing_id, cr.d.id);
+  assert.equal((await call('own', '/influencer-link', { profile: 'instagram.com/hizliekle' })).d.existing.id, cr.d.id, 'önizleme havuzdaki kaydı gösterir');
+  const pmi = await call('pm', '/influencers', { name: 'PM Ekledi', handle: 'pmekledi', sell_reels: '5000', buy_reels: '4000', list_budget: '9000' }); assert.equal(pmi.s, 200);
+  const pmr = (await call('own', '/influencers/' + pmi.d.id)).d; assert.equal(pmr.prices[0].buy_price, null, 'alış yalnızca inf.cost'); assert.equal(pmr.list_budget, null);
+  // META_ACCESS_TOKEN yokken Facebook ile bağlanan sayfanın anahtarı kullanılır
+  srv.kill(); await new Promise((r) => setTimeout(r, 300));
+  srv = await new Promise((ok2) => { const env = { ...process.env, PORT, DB_FILE: DB, META_GRAPH_BASE: 'http://localhost:3998', META_APP_ID: 'test-meta-app', META_APP_SECRET: 'test-meta-secret', AI_PROVIDER: 'none', BACKUP_DISABLED: '1', APP_URL: '' }; delete env.META_ACCESS_TOKEN; delete env.META_IG_USER_ID;
+    const p3 = spawn('node', ['server.js'], { env, stdio: ['ignore', 'pipe', 'inherit'] }); p3.stdout.on('data', (d) => { if (String(d).includes('http')) ok2(p3); }); });
+  assert.equal((await call('own', '/instagram/status')).d.configured, false, 'bağlantı yokken Meta hazır değil');
+  assert.match((await call('own', '/influencer-link', { profile: '@hizliekle2' })).d.warning, /Meta bağlantısı gerekli/);
+  const cn = await call('own', '/integrations/meta/connect', {}); const state = new URL(cn.d.url).searchParams.get('state');
+  assert.match((await fetch(`${B}/integrations/meta/callback?code=good&state=${state}`, { redirect: 'manual' })).headers.get('location'), /meta=connected/);
+  assert.equal((await call('own', '/instagram/status')).d.configured, true);
+  IGDATA.sayfaile = { followers: 1200, name: 'Sayfa İle', media: [] };
+  const sp = await call('own', '/influencer-link', { profile: 'https://www.instagram.com/sayfaile/' }); assert.equal(sp.s, 200, JSON.stringify(sp.d)); assert.equal(sp.d.followers, 1200); assert.equal(sp.d.name, 'Sayfa İle');
+  assert.ok(IGCALLS.some((c) => c.handle === 'sayfaile' && c.via === 'page'));
+  const sr2 = (await call('own', '/influencers', { profile_url: '@sayfaile', dup_check: 1 })).d; const s2 = (await call('own', '/influencers/' + sr2.id)).d; assert.equal(s2.name, 'Sayfa İle'); assert.equal(s2.accounts[0].followers, 1200);
+}
+ok('Hızlı ekle: profil bağlantısından platform/kullanıcı adı, Instagram’dan ad ve takipçi (Meta: sunucu anahtarı ya da Facebook ile bağlanan sayfa), havuz alanları + fiyatlar (alış/bütçe yalnızca inf.cost), tekrar eden hesap uyarısı');
 srv.kill(); metaMock.close(); claudeMock.close(); canvaMock.close(); console.log('\nTÜM KABUL TESTLERİ GEÇTİ');

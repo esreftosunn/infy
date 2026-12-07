@@ -355,5 +355,19 @@ export function registerMetaCreators(ctx) {
     return { id: Number(id), existed: false, warning };
   });
   ctx.metaCreatorsReady = (ws) => { const c = conn(ws); return !!(c?.page_token_enc && c?.ig_user_id); };
+  // Instagram Business Discovery, Facebook ile bağlanan sayfanın anahtarıyla (META_ACCESS_TOKEN tanımlı değilse yedek yol).
+  // Herkese açık işletme/içerik üreticisi hesaplarının ad, takipçi ve profil fotoğrafını verir; kişisel hesaplar için veri dönmez.
+  ctx.metaDiscoveryWs = (ws) => { const c = ws ? conn(ws) : one('SELECT * FROM meta_connections WHERE page_token_enc IS NOT NULL AND ig_user_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1'); return c?.page_token_enc && c?.ig_user_id ? c.ws : null; };
+  ctx.metaBusinessDiscovery = async (ws, handle, fields) => {
+    const c = conn(ws); if (!c?.page_token_enc || !c?.ig_user_id) throw new HttpErr(400, 'Meta bağlantısı gerekli (Ayarlar › Entegrasyonlar › Meta’ya bağlan)');
+    try { const j = await graph(`/${encodeURIComponent(c.ig_user_id)}`, { fields: `business_discovery.username(${handle}){${fields}}` }, decryptToken(c.page_token_enc)); return j.business_discovery || null; }
+    catch (e) {
+      if (e instanceof HttpErr) throw e;
+      const code = e.meta?.code;
+      if (code === 190 || e.status === 401) throw metaErr(ws, e);
+      if ([4, 17, 32, 613, 80002].includes(code)) throw new HttpErr(429, 'Meta saatlik sorgu sınırına ulaşıldı; biraz sonra tekrar deneyin');
+      throw new HttpErr(422, `@${handle} bulunamadı ya da işletme/içerik üreticisi hesabı değil (kişisel hesapların verisini Meta vermiyor)`);
+    }
+  };
   return ctx;
 }
