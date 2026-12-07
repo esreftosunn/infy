@@ -118,7 +118,7 @@ const metaMock = http.createServer((req, res) => {
   }
   if (bearer === 'long-user-tok') {
     if (mu.pathname === '/v26.0/me') return j(200, { id: 'u1', name: 'Eşref Test' });
-    if (mu.pathname === '/v26.0/me/permissions') return j(200, { data: ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management'].map((permission) => ({ permission, status: 'granted' })) });
+    if (mu.pathname === '/v26.0/me/permissions') return j(200, { data: ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management', 'instagram_manage_insights', 'pages_read_engagement'].map((permission) => ({ permission, status: 'granted' })) });
     if (mu.pathname === '/v26.0/me/accounts') return j(200, { data: [{ id: 'p0', name: 'Kişisel', access_token: 'x-tok' }, { id: 'p1', name: 'Infy', access_token: 'page-tok', instagram_business_account: { id: '17841499999', username: 'infyagency' } }] });
   }
   if (mu.pathname === '/v26.0/17841499999/creator_marketplace_creators') {

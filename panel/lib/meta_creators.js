@@ -9,7 +9,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const META_CM_SCOPES = ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management'];
+// instagram_manage_insights + pages_read_engagement: Business Discovery (hızlı ekle / profilden takipçi ve fotoğraf) için gerekli
+export const META_CM_SCOPES = ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management', 'instagram_manage_insights', 'pages_read_engagement'];
 const LOOKUP_FIELDS = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners,recent_media.limit(12){id,media_type,product_type,permalink,creation_time,likes,comments,views,shares}';
 const SEARCH_FIELDS = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges';
 const FOLLOWERS_INS = 'insights.metrics(total_followers).period(overall).time_range(lifetime)';
@@ -375,7 +376,7 @@ export function registerMetaCreators(ctx) {
       const msg = String(e.message || '').slice(0, 200);
       run('UPDATE meta_connections SET last_error=?, updated_at=? WHERE ws=?', `business_discovery ${code || e.status || ''} ${msg}`.trim(), now(), ws);
       if (code === 110 || /username|not found|cannot be found|Invalid user/i.test(msg)) throw new HttpErr(422, `@${handle} bulunamadı ya da işletme/içerik üreticisi hesabı değil (kişisel hesapların verisini Meta vermiyor)`);
-      if (code === 10 || code === 200 || e.status === 403) throw new HttpErr(403, 'Meta bu sorguya izin vermedi (Instagram profil bilgisi için gereken izin eksik): ' + msg);
+      if (code === 10 || code === 200 || e.status === 403) throw new HttpErr(403, 'Instagram profil bilgisi (ad, takipçi, fotoğraf) için Meta bağlantısında instagram_manage_insights ve pages_read_engagement izinleri gerekli: Ayarlar › Entegrasyonlar › Meta › “Yeniden bağlan”.');
       throw new HttpErr(502, 'Meta hatası: ' + msg);
     }
   };
