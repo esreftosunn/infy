@@ -360,13 +360,23 @@ export function registerMetaCreators(ctx) {
   ctx.metaDiscoveryWs = (ws) => { const c = ws ? conn(ws) : one('SELECT * FROM meta_connections WHERE page_token_enc IS NOT NULL AND ig_user_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1'); return c?.page_token_enc && c?.ig_user_id ? c.ws : null; };
   ctx.metaBusinessDiscovery = async (ws, handle, fields) => {
     const c = conn(ws); if (!c?.page_token_enc || !c?.ig_user_id) throw new HttpErr(400, 'Meta bağlantısı gerekli (Ayarlar › Entegrasyonlar › Meta’ya bağlan)');
-    try { const j = await graph(`/${encodeURIComponent(c.ig_user_id)}`, { fields: `business_discovery.username(${handle}){${fields}}` }, decryptToken(c.page_token_enc)); return j.business_discovery || null; }
-    catch (e) {
+    const q = { fields: `business_discovery.username(${handle}){${fields}}` };
+    try {
+      try { const j = await graph(`/${encodeURIComponent(c.ig_user_id)}`, q, decryptToken(c.page_token_enc)); return j.business_discovery || null; }
+      catch (e) { // sayfa anahtarı reddedilirse kullanıcı anahtarıyla bir kez daha (aynı izinler)
+        if (!c.user_token_enc || e.meta?.code === 110 || [4, 17, 32, 613, 80002].includes(e.meta?.code)) throw e;
+        const j = await graph(`/${encodeURIComponent(c.ig_user_id)}`, q, decryptToken(c.user_token_enc)); return j.business_discovery || null;
+      }
+    } catch (e) {
       if (e instanceof HttpErr) throw e;
       const code = e.meta?.code;
       if (code === 190 || e.status === 401) throw metaErr(ws, e);
       if ([4, 17, 32, 613, 80002].includes(code)) throw new HttpErr(429, 'Meta saatlik sorgu sınırına ulaşıldı; biraz sonra tekrar deneyin');
-      throw new HttpErr(422, `@${handle} bulunamadı ya da işletme/içerik üreticisi hesabı değil (kişisel hesapların verisini Meta vermiyor)`);
+      const msg = String(e.message || '').slice(0, 200);
+      run('UPDATE meta_connections SET last_error=?, updated_at=? WHERE ws=?', `business_discovery ${code || e.status || ''} ${msg}`.trim(), now(), ws);
+      if (code === 110 || /username|not found|cannot be found|Invalid user/i.test(msg)) throw new HttpErr(422, `@${handle} bulunamadı ya da işletme/içerik üreticisi hesabı değil (kişisel hesapların verisini Meta vermiyor)`);
+      if (code === 10 || code === 200 || e.status === 403) throw new HttpErr(403, 'Meta bu sorguya izin vermedi (Instagram profil bilgisi için gereken izin eksik): ' + msg);
+      throw new HttpErr(502, 'Meta hatası: ' + msg);
     }
   };
   return ctx;
