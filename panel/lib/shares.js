@@ -36,7 +36,8 @@ export function registerShares(ctx) {
     const def = kindOf(body?.kind); const refId = +body?.ref_id; if (!refId) throw new HttpErr(400, 'Belge seçilmedi');
     def.check(u, ws, refId);
     const opts = def.opts ? def.opts(body.opts || {}) : {};
-    def.render(ws, refId, opts); // belge üretilemiyorsa (ör. plan boş) bağlantı açılmaz
+    const doc = def.render(ws, refId, opts); // belge üretilemiyorsa (ör. plan boş) bağlantı açılmaz
+    out.canvaAuto?.(u, ws, { kind: body.kind, refId, title: doc.title, html: doc.html }); // Canva bağlıysa arka planda düzenlenebilir kopya
     const key = JSON.stringify(opts);
     const ex = active(ws, body.kind, refId).find((s) => (s.opts || '{}') === key);
     if (ex) return { ...pub(ex, req), reused: true };
@@ -48,6 +49,19 @@ export function registerShares(ctx) {
   R('GET', '/api/shares', ({ u, ws, query: q, req }) => {
     const def = kindOf(q.kind); def.check(u, ws, +q.ref_id, true);
     return active(ws, q.kind, +q.ref_id).map((s) => pub(s, req));
+  });
+  // Belgenin Canva kopyaları: GET listeler, POST hemen yeni kopya oluşturur ("Canva'da aç")
+  R('GET', '/api/shares/canva', ({ u, ws, query: q }) => {
+    const def = kindOf(q.kind); def.check(u, ws, +q.ref_id, true);
+    let html = null; try { html = def.render(ws, +q.ref_id, def.opts ? def.opts({ mode: q.mode }) : {}).html; } catch { /* belge şu an üretilemiyor */ }
+    return { connected: !!out.canvaConnected?.(ws), designs: out.canvaDocs ? out.canvaDocs(ws, q.kind, +q.ref_id, html) : [] };
+  });
+  R('POST', '/api/shares/canva', async ({ u, ws, body }) => {
+    const def = kindOf(body?.kind); const refId = +body?.ref_id; def.check(u, ws, refId);
+    if (!out.canvaConnected?.(ws)) throw new HttpErr(400, 'Canva bağlı değil. Ayarlar › Entegrasyonlar’dan Canva’ya bağlanınca belgeler Canva’ya düzenlenebilir tasarım olarak kaydedilir.');
+    const doc = def.render(ws, refId, def.opts ? def.opts(body.opts || {}) : {});
+    const r = await out.canvaAuto(u, ws, { kind: body.kind, refId, title: doc.title, html: doc.html }, { wait: true });
+    audit(u, ws, 'canva’ya kaydet', def.label, refId); return r.same ? { ok: true, same: true, edit_url: r.design.edit_url } : { ok: true, edit_url: r.edit_url, id: r.id };
   });
   R('DELETE', '/api/shares/:token', ({ u, ws, p }) => {
     const s = one('SELECT * FROM doc_shares WHERE token=? AND ws=?', p.token, ws); if (!s) throw new HttpErr(404, 'Bağlantı bulunamadı');

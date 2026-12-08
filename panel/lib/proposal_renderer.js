@@ -342,7 +342,7 @@ html, body { margin: 0; padding: 0; background: #1e1820; font-family: 'Arimo', H
 .cover-star { position: absolute; top: -22px; left: -18px; width: 92px; height: 92px; }
 .cover-squiggle { position: absolute; bottom: -25px; left: -20px; width: 210px; height: 250px; }
 .cover-center { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 42px; padding: 0 120px 60px; }
-.cover-brand-logo { max-width: 310px; max-height: 290px; object-fit: contain; display: block; }
+.cover-brand-logo { width: 400px; height: 320px; object-fit: contain; display: block; flex: none; }
 .cover-brand-fallback { width: 220px; height: 220px; border-radius: 36px; border: 6px solid #111; display: flex; align-items: center; justify-content: center; font-family: 'Paytone One', sans-serif; font-size: 56px; color: #111; background: rgba(255,255,255,.6); }
 .cover-text { max-width: 560px; }
 .cover-title { font-size: 58px; font-weight: 700; line-height: 1.08; letter-spacing: -1.2px; color: #0e0e0e; margin: 0 0 14px; }

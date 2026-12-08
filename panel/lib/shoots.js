@@ -258,7 +258,8 @@ export function registerShoots(ctx) {
     const from = P ? dated[0] : q.from; const to = P ? dated.at(-1) : q.to;
     const perPage = 7;
     const pages = Array.from({ length: Math.ceil(rows.length / perPage) }, (_, i) => rows.slice(i * perPage, i * perPage + perPage));
-    const logo = brand?.logo_url && (/^\/uploads\//.test(brand.logo_url) || /^https:\/\//.test(brand.logo_url)) ? `<img class="blogo" src="${esc(brand.logo_url)}" alt="">` : `<div class="bname">${esc(brand?.name || '')}</div>`;
+    const brandImg = !!(brand?.logo_url && (/^\/uploads\//.test(brand.logo_url) || /^https:\/\//.test(brand.logo_url)));
+    const logo = brandImg ? `<img class="blogo" src="${esc(brand.logo_url)}" alt="">` : `<div class="bname">${esc(brand?.name || '')}</div>`;
     const handleCell = (r) => {
       if (!r.handle) return esc(r.influencer || r.title || '—');
       const base = r.platform === 'tiktok' ? 'https://www.tiktok.com/@' : r.platform === 'youtube' ? 'https://www.youtube.com/@' : 'https://www.instagram.com/';
@@ -280,7 +281,8 @@ body{font-family:Figtree,Helvetica,Arial,sans-serif;color:#26101f;-webkit-print-
 .cover .blob{position:absolute;left:-140px;bottom:-200px;width:760px;height:760px;border-radius:46% 54% 42% 58%/55% 45% 55% 45%;background:#e85bb1}
 .cover .blob img{position:absolute;left:300px;top:300px;width:230px;filter:drop-shadow(0 8px 20px rgba(0,0,0,.18))}
 .cover .right{position:absolute;left:640px;right:60px;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;text-align:center}
-.blogo{max-width:420px;max-height:230px;object-fit:contain}
+.blogo{width:540px;height:290px;object-fit:contain}
+.tlogo{position:absolute;right:90px;top:26px;width:240px;height:76px;object-fit:contain;object-position:right center}
 .bname{font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:72px;text-align:center;line-height:1.05}
 .tag{background:#db0175;color:#fff;font-size:64px;padding:6px 22px 10px;line-height:1}
 .camp{font-size:30px;font-weight:700;color:#26101f;max-width:640px}
@@ -309,7 +311,7 @@ ${opts.viewer ? screenFit(1440) : ''}
 <div class="right">${logo}<div class="tag disp">ÇEKİM PLANI</div>${campaign ? `<div class="camp">${esc(campaign)}</div>` : ''}${from || to ? `<div class="period">${esc([from && trDay(from), to && to !== from && trDay(to)].filter(Boolean).join(' – '))}</div>` : ''}
 ${locs.length ? `<div class="loc">📍 ${locs.slice(0, 3).map(locLine).join('<br>')}${locs.length > 3 ? `<br>+${locs.length - 3} konum` : ''}</div>` : ''}</div></section>
 <section class="pg divider"><div class="ring"></div><img src="/infy-logo-yellow.png" alt=""><h1 class="disp">ÇEKİM TARİHLERİ</h1></section>
-${pages.map((pg) => `<section class="pg table"><table><tr><th>Takipçi sayısı</th><th>Kullanıcı adı</th><th>Tarih</th><th>Saat</th>${showLoc ? '<th>Mekan</th>' : ''}</tr>
+${pages.map((pg) => `<section class="pg table">${brandImg ? `<img class="tlogo" src="${esc(brand.logo_url)}" alt="">` : ''}<table><tr><th>Takipçi sayısı</th><th>Kullanıcı adı</th><th>Tarih</th><th>Saat</th>${showLoc ? '<th>Mekan</th>' : ''}</tr>
 ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td>${r.date ? `<td>${esc(trDay(r.date))}</td>` : '<td class="tbd">Tarih belirlenecek</td>'}<td>${time(r)}</td>${showLoc ? `<td>${r.location ? (mapsOk(r.maps_url) ? `<a href="${esc(r.maps_url)}">${esc(r.location)}</a>` : esc(r.location)) : '—'}</td>` : ''}</tr>`).join('')}</table>
 <div class="foot">${esc(AGENCY.web)}</div><img class="foot2" src="/infy-logo.png" alt=""></section>`).join('')}
 <section class="pg thanks"><img src="/infy-logo-white.png" alt=""><h1 class="disp">Teşekkürler!</h1><p style="bottom:140px">${esc(AGENCY.email)}</p><p style="bottom:90px">${esc(AGENCY.address)}</p></section>
@@ -468,6 +470,7 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td>${r.d
   R('GET', '/api/shoot-plans/:id/pdf', async ({ u, ws, p }) => {
     const { html, title, rows } = planHtml(ws, { plan_id: p.id });
     const pdf = await renderHtmlToPdf(html); audit(u, ws, 'çekim planı pdf indir', 'çekim planı', +p.id, { rows });
+    ctx.canvaAuto?.(u, ws, { kind: 'shoot_plan', refId: +p.id, title, html, pdf });
     return { __pdf: pdf, filename: fileName(title) };
   });
   // Çekim bilgisi: mutabakat + brief + tıklanabilir konum (dikey, Infy şablonu)
@@ -477,7 +480,7 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td>${r.d
   R('GET', '/api/shoot-plans/:id/info/preview', ({ ws, p }) => ({ __html: infoDoc(ws, p.id).html }));
   R('GET', '/api/shoot-plans/:id/info/pdf', async ({ u, ws, p }) => {
     const { html, title } = infoDoc(ws, p.id); const pdf = await renderHtmlToPdf(html);
-    audit(u, ws, 'çekim bilgisi pdf indir', 'çekim planı', +p.id); return { __pdf: pdf, filename: fileName(title) };
+    audit(u, ws, 'çekim bilgisi pdf indir', 'çekim planı', +p.id); ctx.canvaAuto?.(u, ws, { kind: 'shoot_info', refId: +p.id, title, html, pdf }); return { __pdf: pdf, filename: fileName(title) };
   });
   R('POST', '/api/shoot-plans/:id/info/canva', async ({ u, ws, p }) => {
     needW(u);

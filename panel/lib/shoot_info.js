@@ -113,7 +113,7 @@ body{font-family:Figtree,Helvetica,Arial,sans-serif;color:${INK};-webkit-print-c
 .frame{position:absolute;left:96px;right:96px;top:250px;bottom:300px;border:7px solid ${PINK};border-radius:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:60px;padding:80px;text-align:center}
 .star{position:absolute}
 .arc{position:absolute;left:0;width:1080px}
-.blogo{max-width:600px;max-height:340px;object-fit:contain}
+.blogo{width:740px;height:420px;object-fit:contain}
 .bname{font-size:96px;line-height:1.05}
 .cover h1{font-size:128px;line-height:1.02;margin:0}
 .cover .sub{font-size:38px;font-weight:600;margin-top:-20px}

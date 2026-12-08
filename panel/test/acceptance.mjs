@@ -444,6 +444,7 @@ ok('Çekim takvimi: ekle/düzenle/sil, toplu çekim planı (satır satır, payla
   assert.equal((await call('own', '/shares/' + sh.token, null, 'DELETE')).s, 200); assert.equal((await getRaw(`${ROOT}/s/${sh.token}`)).s, 404, 'iptal edilen bağlantı açılmaz');
   // geçmiş çekimler (profil sekmesi): tarihli + tarihsiz hepsi
   const hist = (await call('own', `/shoots?influencer_id=${inf0.id}&any_date=1&desc=1`)).d.rows; assert.ok(hist.some((r) => r.date === null) && hist.some((r) => r.plan_title === 'Aralık çekimleri'));
+  { const cv0 = (await call('own', `/shares/canva?kind=shoot_plan&ref_id=${pid}`)).d; assert.equal(cv0.connected, false); assert.equal(cv0.designs.length, 0); assert.equal((await call('own', '/shares/canva', { kind: 'shoot_plan', ref_id: pid })).s, 400); }
   const del2 = await call('own', '/shoot-plans/' + pid2, null, 'DELETE'); assert.equal(del2.d.shoots_removed, 1);
   assert.equal((await call('own', '/shoot-plans/' + pid2)).s, 404);
   // teklif sunum listesi: üç fiyat görünümü, alış asla yok
@@ -1156,6 +1157,22 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal(imp.d.edit_url, 'https://www.canva.com/d/imp1/edit'); assert.equal(CV.importPdf, '%PDF-'); assert.equal(CV.importMeta.mime_type, 'application/pdf');
     assert.ok(Buffer.from(CV.importMeta.title_base64, 'base64').toString().includes('Çekim Planı'));
     await call('own', '/shoots/' + sx, null, 'DELETE'); }
+  // Belgeler Canva'ya otomatik kaydedilir: indirince arka planda kopya; içerik aynıysa yeni kopya açılmaz, değişince açılır
+  { const infx = (await call('own', '/influencers')).d[0];
+    const pidC = (await call('own', '/shoots/bulk', { brand_id: br.id, plan_title: 'Canva oto', items: [{ influencer_id: infx.id, date: '2027-05-01' }] })).d.plan_id;
+    const waitCv = async (kind) => { for (let i = 0; i < 40; i++) { const d = (await call('own', `/shares/canva?kind=${kind}&ref_id=${pidC}`)).d; if (d.designs[0] && d.designs[0].status !== 'in_progress') return d; await new Promise((r) => setTimeout(r, 150)); } throw new Error('canva kaydı bitmedi'); };
+    const n0 = CV.imports;
+    const dl = await fetch(`${B}/shoot-plans/${pidC}/pdf`, { headers: { cookie: jar.own } }); assert.equal(dl.status, 200); await dl.arrayBuffer();
+    let cv = await waitCv('shoot_plan'); assert.equal(cv.connected, true); assert.equal(cv.designs[0].status, 'success'); assert.equal(cv.designs[0].current, true); assert.equal(cv.designs[0].edit_url, 'https://www.canva.com/d/imp1/edit'); assert.equal(CV.imports, n0 + 1);
+    await (await fetch(`${B}/shoot-plans/${pidC}/pdf`, { headers: { cookie: jar.own } })).arrayBuffer();
+    assert.equal((await call('own', '/shares', { kind: 'shoot_plan', ref_id: pidC })).s, 200); await new Promise((r) => setTimeout(r, 400));
+    assert.equal(CV.imports, n0 + 1, 'içerik aynıysa Canva’ya ikinci kopya açılmaz');
+    await call('own', '/shoot-plans/' + pidC, { title: 'Canva oto 2' }, 'PUT');
+    assert.equal((await call('own', `/shares/canva?kind=shoot_plan&ref_id=${pidC}`)).d.designs[0].current, false, 'panelde değişiklik var');
+    const cn = await call('own', '/shares/canva', { kind: 'shoot_plan', ref_id: pidC }); assert.equal(cn.s, 200); assert.equal(CV.imports, n0 + 2); assert.equal((await call('own', `/shares/canva?kind=shoot_plan&ref_id=${pidC}`)).d.designs[0].current, true);
+    assert.equal((await call('own', '/shares/canva', { kind: 'shoot_info', ref_id: pidC })).s, 200); assert.equal(CV.imports, n0 + 3);
+    assert.equal((await call('fin', '/shares/canva', { kind: 'shoot_info', ref_id: pidC })).s, 403);
+    await call('own', '/shoot-plans/' + pidC, null, 'DELETE'); }
   // Bağlantıyı kes
   await call('own', '/integrations/canva/disconnect', {});
   assert.equal((await call('own', '/integrations')).d.canva.connected, false);

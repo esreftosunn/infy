@@ -47,7 +47,8 @@ export function registerQuoteList(ctx) {
     const campaign = q.pres_campaign || q.opp_title || q.package_name || '';
     const mapsOk = /^https:\/\//i.test(q.pres_maps_url || '');
     const loc = q.pres_location ? (mapsOk ? `<a href="${esc(q.pres_maps_url)}">${esc(q.pres_location)}</a>` : esc(q.pres_location)) : mapsOk ? `<a href="${esc(q.pres_maps_url)}">Konumu haritada aç</a>` : '';
-    const logo = q.brand_logo && (/^\/uploads\//.test(q.brand_logo) || /^https:\/\//.test(q.brand_logo)) ? `<img class="blogo" src="${esc(q.brand_logo)}" alt="">` : `<div class="bname disp">${esc(q.brand)}</div>`;
+    const brandImg = !!(q.brand_logo && (/^\/uploads\//.test(q.brand_logo) || /^https:\/\//.test(q.brand_logo)));
+    const logo = brandImg ? `<img class="blogo" src="${esc(q.brand_logo)}" alt="">` : `<div class="bname disp">${esc(q.brand)}</div>`;
     const content = (g) => Object.entries(g.items).map(([k, n]) => `${n} ${ITEMS[k] || k}`).join(' · ');
     const prof = (g) => {
       if (!g.acc?.handle) return '';
@@ -74,7 +75,7 @@ body{font-family:Figtree,Helvetica,Arial,sans-serif;color:#26101f;-webkit-print-
 .cover .blob{position:absolute;left:-140px;bottom:-200px;width:760px;height:760px;border-radius:46% 54% 42% 58%/55% 45% 55% 45%;background:#e85bb1}
 .cover .blob img{position:absolute;left:300px;top:300px;width:230px;filter:drop-shadow(0 8px 20px rgba(0,0,0,.18))}
 .cover .right{position:absolute;left:640px;right:60px;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;text-align:center}
-.blogo{max-width:420px;max-height:220px;object-fit:contain}.bname{font-size:72px;line-height:1.05}
+.blogo{width:540px;height:280px;object-fit:contain}.tlogo{position:absolute;right:80px;top:40px;width:240px;height:76px;object-fit:contain;object-position:right center}.bname{font-size:72px;line-height:1.05}
 .tag{background:#db0175;color:#fff;font-size:60px;padding:6px 22px 10px;line-height:1}
 .camp{font-size:32px;font-weight:700;max-width:660px}.scope{font-size:24px;color:#5b4a56;font-weight:600}
 .loc{font-size:23px;color:#5b4a56;max-width:660px}.loc a{color:#db0175}
@@ -101,12 +102,12 @@ ${opts.viewer ? screenFit(1440) : ''}
 </style></head><body>
 <section class="pg cover"><div class="corner"></div><div class="blob"><img src="/infy-logo-white.png" alt=""></div>
 <div class="right">${logo}<div class="tag disp">TEKLİF</div>${campaign ? `<div class="camp">${esc(campaign)}</div>` : ''}<div class="scope">${esc(scope)}</div>${loc ? `<div class="loc">📍 ${loc}</div>` : ''}</div></section>
-${pages.map((pg, i) => `<section class="pg list"><h2 class="disp">Influencer listesi${pages.length > 1 ? ` <span style="font-size:.55em;color:#6b5a66">${i + 1}/${pages.length}</span>` : ''}</h2>
+${pages.map((pg, i) => `<section class="pg list">${brandImg ? `<img class="tlogo" src="${esc(q.brand_logo)}" alt="">` : ''}<h2 class="disp">Influencer listesi${pages.length > 1 ? ` <span style="font-size:.55em;color:#6b5a66">${i + 1}/${pages.length}</span>` : ''}</h2>
 <table><tr><th>Influencer</th><th class="n">Takipçi</th><th>Kategori</th><th>İçerik</th>${showRow ? '<th class="n">Fiyat (KDV hariç)</th>' : ''}</tr>
 ${pg.map((g) => `<tr><td><div class="who">${photo(g)}<div>${esc(g.inf?.name || ITEMS[g.item_type] || g.item_type)}<small>${prof(g)}${g.inf?.city ? ` · ${esc(g.inf.city)}` : ''}</small></div></div></td>
 <td class="n">${g.acc ? fmtN(g.acc.followers) : '—'}</td><td>${esc(g.inf?.categories || '—')}</td><td>${esc(content(g))}</td>${showRow ? `<td class="n">${esc(money(g.price))}</td>` : ''}</tr>`).join('')}</table>
 <div class="foot">${esc(AGENCY.web)}</div><img class="foot2" src="/infy-logo.png" alt=""></section>`).join('')}
-<section class="pg terms"><h2 class="disp">${showTot ? 'Bütçe ve koşullar' : 'Koşullar'}</h2>
+<section class="pg terms">${brandImg ? `<img class="tlogo" src="${esc(q.brand_logo)}" alt="">` : ''}<h2 class="disp">${showTot ? 'Bütçe ve koşullar' : 'Koşullar'}</h2>
 ${showTot ? `<div class="tot"><div><small>Toplam (KDV hariç)</small><b>${esc(money(t.net, 2))}</b></div><div><small>KDV (%${esc(q.vat_pct ?? 0)})</small><b>${esc(money(t.vat, 2))}</b></div><div class="big"><small>Genel toplam</small><b>${esc(money(t.total, 2))}</b></div></div>` : ''}
 <ul>${[showRow || showTot ? `Fiyatlar KDV hariçtir${t.fee > 0 ? '; ajans hizmet bedeli fiyatlara dahildir' : ''}.` : '',
   validUntil ? `Teklif geçerlilik tarihi: ${validUntil}` : '', q.payment_term ? `Ödeme vadesi: ${q.payment_term}` : '',
@@ -131,6 +132,7 @@ ${q.client_notes ? `<div class="note">${esc(q.client_notes)}</div>` : ''}
   R('GET', '/api/quotes/:id/list/pdf', async ({ u, ws, p, query }) => {
     const { html, title, mode } = listHtml(ws, p.id, { mode: query.mode });
     const pdf = await renderHtmlToPdf(html); audit(u, ws, 'teklif sunumu pdf indir', 'teklif', +p.id, { mode });
+    ctx.canvaAuto?.(u, ws, { kind: 'quote_list', refId: +p.id, title, html, pdf });
     return { __pdf: pdf, filename: fileName(title) };
   });
   ctx.shareKind?.('quote_list', {

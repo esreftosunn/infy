@@ -541,3 +541,4 @@ tr.sel td{background:#fde8f3}
 .chip span{color:var(--muted,#6b5a66)}.chip:hover{border-color:var(--p)}
 #lgv label.empty input,#lgv label.empty textarea{border-color:#e0a100;background:#fffbea}
 @media (max-width:900px){.planlist{grid-template-columns:1fr}.phead{flex-wrap:wrap}}
+.cvst{margin:2px 0 10px;font-size:13px}.cvst:empty{display:none}

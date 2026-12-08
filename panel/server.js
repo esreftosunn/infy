@@ -28,6 +28,7 @@ import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, CSP_
 import { registerShares } from './lib/shares.js';
 import { registerQuoteList } from './lib/quote_list.js';
 import { registerLegal } from './lib/legal.js';
+import { makeCanvaAuto, canvaDocs } from './lib/canva_auto.js';
 
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
 // .env.local (öncelikli) ve .env dosyalarını yükle (ortam değişkeni zaten tanımlıysa ezme)
@@ -95,6 +96,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
     }
   }
   if (!cols('canva_designs').has('source')) db.exec('ALTER TABLE canva_designs ADD COLUMN source TEXT'); // cekim: çekim planı tasarımları
+  { const cd = cols('canva_designs'); for (const [c, t] of [['ref_kind', 'TEXT'], ['ref_id', 'INTEGER'], ['content_hash', 'TEXT']]) if (!cd.has(c)) db.exec(`ALTER TABLE canva_designs ADD COLUMN ${c} ${t}`); } // belgelerin otomatik Canva kopyaları
   if (!cols('shoots').has('plan_id')) db.exec('ALTER TABLE shoots ADD COLUMN plan_id INTEGER REFERENCES shoot_plans(id) ON DELETE SET NULL'); // çekim planı (marka bazlı liste)
   { const qc = cols('quotes'); for (const c of ['pres_campaign', 'pres_location', 'pres_maps_url', 'pres_price_mode']) if (!qc.has(c)) db.exec(`ALTER TABLE quotes ADD COLUMN ${c} TEXT`); } // teklif sunum listesi
   const ucols = cols('users');
@@ -3817,6 +3819,7 @@ registerShares({ ...FEAT, CSP_SHARE, shareTo: FEAT }); // FEAT.shareKind: markay
 { const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); const MAIL = registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, UPLOADS_DIR, getGmailAccessToken }); registerReceivables({ ...FEAT, MAIL }); }
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);
+FEAT.canvaAuto = makeCanvaAuto({ CANVA, one, run, all, now, renderHtmlToPdf }); FEAT.canvaDocs = (ws, kind, refId, html) => canvaDocs({ all }, ws, kind, refId, html); FEAT.canvaConnected = (ws) => !!CANVA.canvaConnected?.(ws);
 const SHOOTS = { ...FEAT, CANVA };
 registerShoots(SHOOTS);
 registerQuoteList({ ...FEAT, ITEM_TR }); // teklif sunum listesi + özel bağlantı

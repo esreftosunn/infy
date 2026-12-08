@@ -76,6 +76,7 @@ function shell(active, html) {
   $('#app').insertAdjacentHTML('beforeend', tabbar);
   wrapTables($('main'));
   paintBell();
+  if (document.querySelector('.cvst')) setTimeout(() => A.cvRefresh(), 0);
   const tabOn = $('.tabs a.on'); if (tabOn) tabOn.parentElement.scrollLeft = tabOn.offsetLeft - 16;
   window.scrollTo(0, 0);
 }
@@ -581,11 +582,12 @@ async function shootPlanPage(id) {
   const active = rows.filter((r) => r.status !== 'iptal'); const dated = active.filter((r) => r.date).map((r) => r.date);
   const range = dated.length ? (dated[0] === dated.at(-1) ? shootDay(dated[0]) : `${shootDay(dated[0], true)} – ${shootDay(dated.at(-1), true)}`) : 'Tarih henüz yok';
   const info = P.info || {};
-  const sendBtns = (kind, label) => `<button class="btn" onclick='A.share(${jsAttr(kind)},${P.id},{},${jsAttr(label)})' ${active.length ? '' : 'disabled title="Önce plana çekim ekleyin"'}>PDF olarak gönder</button>`;
+  const sendBtns = (kind, label) => `<button class="btn" onclick='A.docShare(${jsAttr(kind)},${P.id},{},${jsAttr(label)})' ${active.length ? '' : 'disabled title="Önce plana çekim ekleyin"'}>PDF olarak gönder</button>`;
   shell('shoots', `<div class="row phead"><a href="#/shoots" class="btn s" aria-label="Çekim takvimine dön">←</a>${brandLogo({ name: P.brand, logo_url: P.brand_logo }, 52)}
     <div class="grow"><h1 style="margin:0">${esc(P.title)}</h1><div class="muted">${esc([P.brand, P.campaign].filter(Boolean).join(' · '))} · ${active.length} çekim · ${esc(range)}${P.location ? ` · 📍 ${P.maps_url ? `<a href="${esc(safeUrl(P.maps_url))}" target="_blank" rel="noopener">${esc(P.location)}</a>` : esc(P.location)}` : ''}</div></div>
-    ${sendBtns('shoot_plan', P.title)}<a class="btn p" href="/api/shoot-plans/${P.id}/pdf" ${active.length ? '' : 'aria-disabled="true" onclick="event.preventDefault();toast(\'Önce plana çekim ekleyin\')"'}>İndir</a></div>
+    ${sendBtns('shoot_plan', P.title)}<a class="btn p" onclick="A.cvSoon()" href="/api/shoot-plans/${P.id}/pdf" ${active.length ? '' : 'aria-disabled="true" onclick="event.preventDefault();toast(\'Önce plana çekim ekleyin\')"'}>İndir</a></div>
   <p class="muted" style="margin:4px 0 12px">“PDF olarak gönder” markaya yalnızca bu planı gösteren özel bir bağlantı oluşturur (Infy ve marka logosu, kampanya, konum, çekim tablosu; fiyat ve iç not yok). <a href="/api/shoot-plans/${P.id}/preview" target="_blank" rel="noopener">Önizle</a>${W ? ` · <button class="linkbtn" onclick="A.planCanva(${P.id},this)">Canva'da düzenle</button>` : ''}</p>
+  <div class="cvst" data-kind="shoot_plan" data-ref="${P.id}"></div>
   <div id="sform"></div>
   <div class="card"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Çekimler</h3>${W ? `<button class="btn p" onclick="A.shootPlan()">+ Influencer ekle</button><button class="btn" onclick="A.shootNew('')">+ Tek çekim</button>` : ''}</div>
     ${rows.length ? `<table class="sptab plantab"><tr><th>Influencer</th><th>Tarih</th><th>Başlangıç</th><th>Bitiş</th><th>Durum</th><th>Mekan</th>${W ? '<th></th>' : ''}</tr>
@@ -605,7 +607,8 @@ async function shootPlanPage(id) {
     <label style="grid-column:1/-1">İç not <span class="muted">(yalnızca ekip görür; sunuma ve markaya gitmez)</span><textarea name="notes" rows="2">${esc(P.notes || '')}</textarea></label>
     <div class="row" style="grid-column:1/-1;margin:0"><button class="btn p">Kaydet</button><span class="muted">Mekan değişirse aynı mekanlı (ya da mekanı boş) çekimler de güncellenir.</span><span class="grow"></span><button type="button" class="btn" onclick="A.planDel(${P.id},${rows.length})">Planı sil</button></div></form>` : ''}
   <div class="card" id="infoCard"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Çekim bilgisi</h3>
-      <a class="btn" href="/api/shoot-plans/${P.id}/info/preview" target="_blank" rel="noopener">Önizle</a>${sendBtns('shoot_info', P.title + ' · Çekim bilgisi').replace(active.length ? '' : 'disabled title="Önce plana çekim ekleyin"', '')}<a class="btn p" href="/api/shoot-plans/${P.id}/info/pdf">İndir</a>${W ? `<button class="btn" onclick="A.infoCanva(${P.id},this)">Canva'da aç</button>` : ''}</div>
+      <a class="btn" href="/api/shoot-plans/${P.id}/info/preview" target="_blank" rel="noopener">Önizle</a>${sendBtns('shoot_info', P.title + ' · Çekim bilgisi').replace(active.length ? '' : 'disabled title="Önce plana çekim ekleyin"', '')}<a class="btn p" onclick="A.cvSoon()" href="/api/shoot-plans/${P.id}/info/pdf">İndir</a>${W ? `<button class="btn" onclick="A.infoCanva(${P.id},this)">Canva'da aç</button>` : ''}</div>
+    <div class="cvst" data-kind="shoot_info" data-ref="${P.id}"></div>
     <p class="muted" style="margin:6px 0 10px">Influencer'a gönderilecek dikey belge: kapak (marka logosu), mutabakat formu (içerik onay süreci, kullanım hakkı, taahhüt), çekim brief'i ve tıklanabilir çekim konumu (planın mekanı ve harita bağlantısı). Fiyat ve iç not girmez.</p>
     ${W ? `<form id="inff"><div class="form" style="padding:0;border:0;box-shadow:none">
       <label>Yeniden paylaşım izni (ay)<input type="number" name="repost_months" min="0" max="60" value="${esc(info.repost_months ?? 6)}"></label>
@@ -650,12 +653,12 @@ A.planDel = async (id, n) => {
 };
 A.planCanva = async (id, btn) => {
   btn.disabled = true; const t = btn.textContent; btn.textContent = 'Canva’ya aktarılıyor…';
-  try { const r = await api('/shoots/plan/canva', { body: { plan_id: id } }); toast('Çekim planı Canva’da açılıyor'); if (r.edit_url) window.open(r.edit_url, '_blank', 'noopener'); }
+  try { const r = await api('/shares/canva', { body: { kind: 'shoot_plan', ref_id: id } }); toast(r.same ? 'Canva’daki kopya güncel; açılıyor' : 'Çekim planı Canva’ya kaydedildi; açılıyor'); if (r.edit_url) window.open(r.edit_url, '_blank', 'noopener'); A.cvRefresh(); }
   finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = t; } }
 };
 A.infoCanva = async (id, btn) => {
   btn.disabled = true; const t = btn.textContent; btn.textContent = 'Canva’ya aktarılıyor…';
-  try { const r = await api(`/shoot-plans/${id}/info/canva`, { body: {} }); toast('Çekim bilgisi Canva’da açılıyor'); if (r.edit_url) window.open(r.edit_url, '_blank', 'noopener'); }
+  try { const r = await api('/shares/canva', { body: { kind: 'shoot_info', ref_id: id } }); toast(r.same ? 'Canva’daki kopya güncel; açılıyor' : 'Çekim bilgisi Canva’ya kaydedildi; açılıyor'); if (r.edit_url) window.open(r.edit_url, '_blank', 'noopener'); A.cvRefresh(); }
   finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = t; } }
 };
 
@@ -668,7 +671,7 @@ function shareList(list, W) {
 }
 A.copyLink = async (url) => { try { await navigator.clipboard.writeText(url); toast('Bağlantı kopyalandı'); } catch { prompt('Bağlantıyı kopyalayın', url); } };
 A.shareRevoke = async (token) => { if (!confirm('Bağlantı iptal edilsin mi? Markada açık olsa bile bir daha açılmaz.')) return; await api('/shares/' + token, { method: 'DELETE' }); toast('Bağlantı iptal edildi'); document.querySelector('.dlgwrap')?.remove(); route(); };
-A.share = async (kind, refId, opts = {}, title = '') => {
+A.docShare = async (kind, refId, opts = {}, title = '') => {
   const r = await api('/shares', { body: { kind, ref_id: refId, opts } });
   document.querySelector('.dlgwrap')?.remove();
   const msg = `${title}: ${r.url}`;
@@ -687,7 +690,22 @@ A.share = async (kind, refId, opts = {}, title = '') => {
   $('#dlgRev').onclick = () => A.shareRevoke(r.token);
   $('#dlgUrl').select(); $('#dlgCopy').focus();
   try { await navigator.clipboard.writeText(r.url); toast('Bağlantı oluşturuldu ve kopyalandı'); } catch { /* izin yoksa kullanıcı kopyalar */ }
+  A.cvSoon();
 };
+// Belgenin Canva kopyası: indirme/gönderme sonrası arka planda kaydedilir; durum satırı kendini yeniler
+A.cvRefresh = async (tries = 0) => {
+  let again = false;
+  for (const el of document.querySelectorAll('.cvst')) {
+    const mode = el.dataset.kind === 'quote_list' ? $('#qlMode')?.value : '';
+    let d; try { d = await api(`/shares/canva?kind=${el.dataset.kind}&ref_id=${el.dataset.ref}${mode ? '&mode=' + mode : ''}`); } catch { continue; }
+    const last = d.designs[0]; const ok = d.designs.find((x) => x.status === 'success');
+    if (!d.connected) { el.innerHTML = `<span class="muted">Canva bağlı değil · <a href="#/integrations">bağlayınca</a> indirdiğin ve gönderdiğin belgeler Canva’ya da düzenlenebilir olarak kaydedilir.</span>`; continue; }
+    if (last?.status === 'in_progress') again = true;
+    el.innerHTML = `<span class="muted">Canva: </span>${last?.status === 'in_progress' ? '<span class="pill w">Canva’ya kaydediliyor…</span> ' : ''}${ok ? `<a href="${esc(safeUrl(ok.edit_url))}" target="_blank" rel="noopener">Canva’da düzenle ↗</a> <span class="muted">· ${esc(new Date(ok.created_at).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}${ok.current ? ' · güncel' : ' · panelde sonradan değişiklik var (indirince ya da gönderince yeni kopya kaydedilir)'}</span>` : last?.status === 'failed' ? `<span class="pill r">Kaydedilemedi</span> <span class="muted">${esc(last.error || '')}</span>` : last ? '' : '<span class="muted">Henüz Canva kopyası yok; indirince ya da gönderince otomatik kaydedilir.</span>'}`;
+  }
+  clearTimeout(A._cvT); if (again && tries < 20) A._cvT = setTimeout(() => A.cvRefresh(tries + 1), 6000);
+};
+A.cvSoon = () => { clearTimeout(A._cvT); A._cvT = setTimeout(() => A.cvRefresh(), 4000); };
 
 // ---------- Influencer profili › Geçmiş çekimler ----------
 const infTabs = (id, on) => `<div class="seg inftabs" role="tablist">${[['', 'Profil'], ['cekimler', 'Geçmiş çekimler']].map(([k, t]) => `<a role="tab" aria-selected="${on === k}" class="btn s ${on === k ? 'p' : ''}" href="#/influencer/${id}${k ? '/' + k : ''}">${t}</a>`).join('')}</div>`;
@@ -1825,7 +1843,7 @@ async function quote(id) {
       <label>Konum<input name="pres_location" value="${esc(q.pres_location || '')}" placeholder="ör. Kadıköy şubesi" ${can('quote.w') ? '' : 'disabled'}></label>
       <label>Harita bağlantısı<input name="pres_maps_url" value="${esc(q.pres_maps_url || '')}" placeholder="https://maps.app.goo.gl/…" ${can('quote.w') ? '' : 'disabled'}></label>
       <label>Fiyat görünümü<select name="pres_price_mode" id="qlMode">${Object.entries(QL_MODES).map(([k, v]) => `<option value="${k}" ${(q.pres_price_mode || 'satir_toplam') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-    </div>${can('quote.w') ? '<div class="row"><button class="btn s">Kaydet</button></div>' : ''}</form>
+    </div><div class="cvst" data-kind="quote_list" data-ref="${q.id}"></div>${can('quote.w') ? `<div class="row"><button class="btn s">Kaydet</button><button type="button" class="btn s" onclick="A.qlCanva(${q.id},this)">Canva'da aç</button></div>` : ''}</form>
   ${shareList(qShares.map((x) => ({ ...x, kind: 'Teklif sunum listesi' })), can('quote.w'))}
   <div class="card" style="margin:12px 0"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Infy PDF sunum teklifi</h3>${can('quote.w') ? `<button class="btn p" onclick="A.quoteToProposal(${q.id},this)">${q.proposals?.length ? 'Güncel fiyatlarla yeni PDF sürümü' : 'PDF sunum oluştur'}</button>` : ''}</div>
     <p class="muted" style="margin:6px 0">16:9 Infy şablonu: kapak, her üretici için profil sayfası, yaş/cinsiyet grafikleri, fiyat özeti. Fiyatlar bu teklif sürümündeki satış fiyatlarıdır.</p>
@@ -1845,7 +1863,7 @@ async function quote(id) {
   ${q.status === 'onaylandı' ? (q.campaign ? `<a class="btn p" href="#/campaign/${q.campaign.id}">Kampanyaya git</a>` : can('campaign.w') ? `<button class="btn p" onclick="A.qconv(${q.id})">Kampanyaya dönüştür</button>` : '') : ''}
   ${q.approved_at ? `<span class="muted">v${q.version} onay tarihi: ${new Date(q.approved_at).toLocaleString('tr-TR')}</span>` : ''}</div>`);
   $('#qlf').onsubmit = async (e) => { e.preventDefault(); await qlSave(id); toast('Sunum ayarları kaydedildi'); };
-  $('#qlMode').onchange = () => { $('#qlPrev').href = `/api/quotes/${id}/list/preview?mode=${$('#qlMode').value}`; };
+  $('#qlMode').onchange = () => { $('#qlPrev').href = `/api/quotes/${id}/list/preview?mode=${$('#qlMode').value}`; A.cvRefresh(); };
   $('#qlPrev').href = `/api/quotes/${id}/list/preview?mode=${$('#qlMode').value}`;
   $('#qe').onsubmit = async (e) => {
     e.preventDefault(); const f = formData(e.target);
@@ -1855,8 +1873,13 @@ async function quote(id) {
 }
 // Teklif sunum listesi: ayarları kaydet → önizle / indir / markaya özel bağlantı
 const qlSave = async (id) => { const f = formData($('#qlf')); if (can('quote.w')) await api(`/quotes/${id}/presentation`, { method: 'PUT', body: f }); return f.pres_price_mode || 'satir_toplam'; };
-A.qlDown = async (id) => { const m = await qlSave(id); location.href = `/api/quotes/${id}/list/pdf?mode=${encodeURIComponent(m)}`; toast('PDF hazırlanıyor…'); };
-A.qlShare = async (id) => { const m = await qlSave(id); const t = document.querySelector('main h1')?.textContent.replace(/^Teklif — /, '').trim() || 'Teklif'; A.share('quote_list', id, { mode: m }, `${t} · ${QL_MODES[m]}`); };
+A.qlDown = async (id) => { const m = await qlSave(id); location.href = `/api/quotes/${id}/list/pdf?mode=${encodeURIComponent(m)}`; toast('PDF hazırlanıyor…'); A.cvSoon(); };
+A.qlCanva = async (id, btn) => {
+  const m = await qlSave(id); btn.disabled = true; const t = btn.textContent; btn.textContent = 'Canva’ya kaydediliyor…';
+  try { const r = await api('/shares/canva', { body: { kind: 'quote_list', ref_id: id, opts: { mode: m } } }); toast(r.same ? 'Canva’daki kopya güncel; açılıyor' : 'Teklif sunumu Canva’ya kaydedildi; açılıyor'); if (r.edit_url) window.open(r.edit_url, '_blank', 'noopener'); A.cvRefresh(); }
+  finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = t; } }
+};
+A.qlShare = async (id) => { const m = await qlSave(id); const t = document.querySelector('main h1')?.textContent.replace(/^Teklif — /, '').trim() || 'Teklif'; A.docShare('quote_list', id, { mode: m }, `${t} · ${QL_MODES[m]}`); };
 A.dupLine = (b) => { const tr = b.closest('tr'); const n = tr.cloneNode(true); n.querySelectorAll('select').forEach((s, i) => (s.value = tr.querySelectorAll('select')[i].value)); tr.after(n); };
 A.qv = async (id) => { const r = await api(`/quotes/${id}/version`, { body: {} }); location.hash = '#/quote/' + r.id; };
 A.qalt = async (id) => { const n = prompt('Alternatif paket adı', 'Paket B'); if (n) { const r = await api(`/quotes/${id}/version`, { body: { package_name: n } }); location.hash = '#/quote/' + r.id; } };
