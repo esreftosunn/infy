@@ -458,7 +458,7 @@ A.shootPlan = () => {
       <td><input type="time" data-f="end_time" value="${esc(r.end_time)}" aria-label="Bitiş saati"></td>
       ${postOn() ? `<td><input type="date" data-f="post_date" value="${esc(r.post_date)}" min="${esc(r.date)}" aria-label="Paylaşım tarihi"></td>` : ''}
       <td><button type="button" class="btn s" data-drop aria-label="${esc(i.name || '')} satırını çıkar">×</button></td></tr>`; }).join('')}</table>`
-      : '<p class="muted">Yukarıdan influencer arayıp ekleyin. Her satırda önce tarih, sonra saat seçilir.</p>';
+      : '<p class="muted">Yukarıdaki listeden influencer seçin (yazarak süzebilirsiniz). Her satırda önce tarih, sonra saat seçilir.</p>';
     el.querySelectorAll('[data-f]').forEach((inp) => inp.onchange = () => {
       const r = SP.rows.find((x) => String(x.k) === inp.closest('tr').dataset.k); const fk = inp.dataset.f; r[fk] = inp.value;
       if (fk === 'post_date') r.postTouched = true;
@@ -503,7 +503,7 @@ A.shootPlan = () => {
       items: SP.rows.map((x) => ({ influencer_id: x.influencer_id, date: x.date, start_time: x.start_time || null, end_time: x.end_time || null, post_date: P ? x.post_date || null : null })) } });
     toast(`${r.created} çekim eklendi${r.posts ? ` · ${r.posts} paylaşım takvime düştü` : ''}`); sessionStorage.sanchor = SP.rows.map((x) => x.date).sort()[0]; route();
   };
-  campBtn(); draw();
+  campBtn(); draw(); res();
   $('#sform').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   $('#spQ').focus({ preventScroll: true });
 };
