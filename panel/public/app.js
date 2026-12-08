@@ -708,7 +708,26 @@ A.cvRefresh = async (tries = 0) => {
 A.cvSoon = () => { clearTimeout(A._cvT); A._cvT = setTimeout(() => A.cvRefresh(), 4000); };
 
 // ---------- Influencer profili › Geçmiş çekimler ----------
-const infTabs = (id, on) => `<div class="seg inftabs" role="tablist">${[['', 'Profil'], ['cekimler', 'Geçmiş çekimler']].map(([k, t]) => `<a role="tab" aria-selected="${on === k}" class="btn s ${on === k ? 'p' : ''}" href="#/influencer/${id}${k ? '/' + k : ''}">${t}</a>`).join('')}</div>`;
+const infTabs = (id, on) => `<div class="seg inftabs" role="tablist">${[['', 'Profil'], ['sonuclar', 'Rapor sonuçları'], ['cekimler', 'Geçmiş çekimler']].map(([k, t]) => `<a role="tab" aria-selected="${on === k}" class="btn s ${on === k ? 'p' : ''}" href="#/influencer/${id}${k ? '/' + k : ''}">${t}</a>`).join('')}</div>`;
+// Influencer profili › Rapor sonuçları: hangi markada ne kadar verimli (rapor ortalamasına göre endeks)
+const VERDICT = { guclu: ['Güçlü', 'g'], ortalama: ['Ortalama', ''], zayif: ['Zayıf', 'r'] };
+const vPill = (k) => k ? `<span class="pill ${VERDICT[k][1]}">${VERDICT[k][0]}</span>` : '<span class="muted">—</span>';
+const ixf = (n) => n == null ? '—' : `${n}`;
+async function influencerResults(id) {
+  const [i, d] = await Promise.all([api('/influencers/' + id), api(`/influencers/${id}/report-results`)]);
+  const S = d.summary; const costOk = can('inf.cost');
+  shell('influencers', `<div class="row">${i.photo_url ? `<img src="${esc(safeUrl(i.photo_url))}" alt="${esc(i.name)}" style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid var(--t)">` : ''}<h1 class="grow" style="margin:0">${esc(i.name)} ${blPill(i)}</h1><span>${i.accounts.map(hlink).join(' ')}</span></div>
+  ${infTabs(id, 'sonuclar')}
+  ${d.rows.length ? `<div class="kpi" style="margin:12px 0"><div>Rapor<b>${S.works}</b></div><div>Marka<b>${S.brands}</b></div><div>Genel endeks<b>${ixf(S.index)}</b><span class="muted">100 = rapordaki ortalama üretici</span></div>${S.best ? `<div>En verimli<b>${esc(S.best.brand)}</b><span class="muted">endeks ${ixf(S.best.index)}</span></div>` : ''}${S.weakest && S.weakest.brand_id !== S.best?.brand_id ? `<div>En zayıf<b>${esc(S.weakest.brand)}</b><span class="muted">endeks ${ixf(S.weakest.index)}</span></div>` : ''}</div>
+  <p class="muted" style="max-width:90ch">Endeks, bu üreticinin o rapordaki video başına izlenmesi ve etkileşim oranının, aynı rapordaki üreticilerin ortalamasına oranıdır (100 = ortalama). ${100 + d.band} ve üstü “Güçlü”, ${100 - d.band} ve altı “Zayıf”. İzlenme/takipçi, kitlesinin ne kadarına ulaştığını; kaydetme+gönderme oranı içeriğin ne kadar değer gördüğünü gösterir.</p>
+  <div class="card"><h3 style="margin-top:0">Marka bazında</h3><table><tr><th>Marka</th><th class="n">Rapor</th><th class="n">Toplam izlenme</th><th class="n">Etkileşim</th><th class="n">Endeks</th><th>Sonuç</th></tr>
+    ${d.brands.map((b) => `<tr><td>${brandLogo({ name: b.brand, logo_url: b.logo_url }, 28)} <a href="#/brand/${b.brand_id}">${esc(b.brand)}</a></td><td class="n">${b.works}</td><td class="n">${numf(b.views)}</td><td class="n">${pctf(b.er)}</td><td class="n"><b>${ixf(b.index)}</b></td><td>${vPill(b.verdict)}</td></tr>`).join('')}</table></div>
+  <div class="card"><h3 style="margin-top:0">Rapor bazında</h3><div class="scroll"><table><tr><th>Rapor</th><th class="n">İzlenme</th><th class="n">Hikâye</th><th class="n">Beğeni</th><th class="n">Yorum</th><th class="n">Kaydetme</th><th class="n">Gönderme</th><th class="n">Etkileşim</th><th class="n">İzlenme / takipçi</th><th class="n">Kaydet+gönder</th><th class="n">Sıra</th><th class="n">Endeks</th>${costOk ? '<th class="n">1.000 izlenme maliyeti</th>' : ''}<th>Sonuç</th></tr>
+    ${d.rows.map((x) => `<tr><td><a href="#/report/${x.report_id}"><b>${esc(x.brand)}</b></a><div class="muted">${esc(x.title)}${x.period ? ' · ' + esc(x.period) : ''}</div></td><td class="n">${numf(x.views)}${x.report_avg_views ? `<div class="muted">ort. ${numf(x.report_avg_views)}</div>` : ''}</td><td class="n">${numf(x.story_views)}${x.story_rate != null ? `<div class="muted">%${numf(x.story_rate)} takipçi</div>` : ''}</td><td class="n">${numf(x.likes)}</td><td class="n">${numf(x.comments)}</td><td class="n">${numf(x.saves)}</td><td class="n">${numf(x.shares)}</td>
+      <td class="n">${pctf(x.er)}${x.report_er != null ? `<div class="muted">ort. ${pctf(x.report_er)}</div>` : ''}</td><td class="n">${x.view_rate != null ? '%' + numf(x.view_rate) : '—'}</td><td class="n">${x.save_share_rate != null ? '%' + numf(x.save_share_rate) : '—'}</td><td class="n">${x.rank ? `${x.rank}/${x.creators}` : '—'}</td><td class="n"><b>${ixf(x.index)}</b><div class="muted">izl. ${ixf(x.views_index)} · etk. ${ixf(x.er_index)}</div></td>
+      ${costOk ? `<td class="n">${x.cost?.cpm != null ? money(x.cost.cpm, 'TRY') + `<div class="muted">${x.cost.same_brand ? 'bu markanın teklifi' : 'tahmini · ' + esc(x.cost.from_brand) + ' teklifi'}</div>` : '—'}</td>` : ''}<td>${vPill(x.verdict)}</td></tr>`).join('')}</table></div></div>`
+  : `<div class="card muted" style="margin-top:12px">Bu üretici henüz bir sonuç raporunda yok. Raporlar › Yeni rapor ile video bağlantıları ya da elle girilen sonuçlar eklendiğinde marka bazında verimi burada görünür.</div>`}`);
+}
 async function influencerShoots(id) {
   const [i, d] = await Promise.all([api('/influencers/' + id), api(`/shoots?influencer_id=${id}&any_date=1&desc=1`)]);
   const today = isoD(new Date());
@@ -1503,6 +1522,7 @@ async function uploadImageFile(file) {
 }
 async function influencer(id, sub) {
   if (sub === 'cekimler') return influencerShoots(id);
+  if (sub === 'sonuclar') return influencerResults(id);
   const [i, sc, perfR, metaS] = await Promise.all([api('/influencers/' + id), api(`/influencers/${id}/scorecard`), api('/influencer-performance').catch(() => ({ rows: {} })), api('/integrations/meta').catch(() => null)]); const showCost = can('inf.cost');
   const demo = (() => { try { return i.demographics ? JSON.parse(i.demographics) : {}; } catch { return {}; } })();
   const g = demo.gender || {}; const ag = demo.age || {};
@@ -3390,8 +3410,8 @@ A.qcSave = async (btn) => {
 
 
 // ---------- Raporlar: Instagram video sonuçları, sıralamalar, geçmiş analizi, yapay zekâ yorumu ----------
-const RM = ['views', 'likes', 'comments', 'saves', 'shares'];
-const RM_TR = { views: 'İzlenme', likes: 'Beğeni', comments: 'Yorum', saves: 'Kaydetme', shares: 'Gönderme' };
+const RM = ['views', 'likes', 'comments', 'saves', 'shares', 'story_views'];
+const RM_TR = { views: 'İzlenme', likes: 'Beğeni', comments: 'Yorum', saves: 'Kaydetme', shares: 'Gönderme', story_views: 'Hikâye görüntülenme' };
 const pctf = (n) => n == null ? '—' : '%' + numf(n);
 const dchip = (n) => n == null ? '<span class="muted">—</span>' : `<span class="dchip ${n >= 15 ? 'up' : n <= -15 ? 'down' : 'flat'}">${n > 0 ? '+' : ''}%${numf(n)}</span>`;
 const stBadge = (s) => s ? `<span class="stb ${s.key}">${esc(s.label)}</span>` : '';
@@ -3538,7 +3558,7 @@ function totalsHtml(v) {
   ${[...v.people].sort((a, b) => (b.views ?? -1) - (a.views ?? -1)).map((x) => `<tr><td>${esc(x.name)}</td><td class="n">${x.posts}</td>${RM.map((k) => `<td class="n">${numf(x[k])}</td>`).join('')}<td class="n">${numf(x.avg_views)}</td><td class="n">${pctf(x.er)}</td></tr>`).join('')}
   <tr class="sum"><td>Toplam</td><td class="n">${T.posts}</td>${RM.map((k) => `<td class="n">${numf(T[k])}</td>`).join('')}<td class="n">${numf(T.avg_views)}</td><td class="n">${pctf(T.er)}</td></tr></table></div>
   <h2>Video bazında</h2><div class="scroll"><table><tr><th>Üretici</th><th>Video</th><th>Yayın</th>${RM.map((k) => `<th class="n">${RM_TR[k]}</th>`).join('')}<th class="n">Etkileşim</th></tr>
-  ${v.posts.map((p) => `<tr><td>${esc(p.influencer || '')}${p.handle ? ' ' + hlink({ platform: 'instagram', handle: p.handle }) : p.influencer ? '' : '—'}</td><td><a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener">${esc(p.shortcode || 'bağlantı')}</a></td><td>${esc(p.posted_at || '—')}</td>${RM.map((k) => `<td class="n">${numf(p[k])}</td>`).join('')}<td class="n">${pctf(p.er)}</td></tr>`).join('')}</table></div>
+  ${v.posts.map((p) => `<tr><td>${esc(p.influencer || '')}${p.handle ? ' ' + hlink({ platform: 'instagram', handle: p.handle }) : p.influencer ? '' : '—'}</td><td><a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener">${esc(p.shortcode || (p.url && !p.shortcode ? 'profil · elle girildi' : 'bağlantı'))}</a></td><td>${esc(p.posted_at || '—')}</td>${RM.map((k) => `<td class="n">${numf(p[k])}</td>`).join('')}<td class="n">${pctf(p.er)}</td></tr>`).join('')}</table></div>
   ${v.notes_method.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}`;
 }
 function compareHtml(v) {
@@ -3576,14 +3596,14 @@ function postsHtml(v, canW) {
 A.rAddRow = () => {
   const tb = $('.rpt tbody') || $('.rpt'); const n = document.querySelectorAll('.rpt tr[data-id]').length + 1;
   const tr = document.createElement('tr'); tr.dataset.id = '';
-  tr.innerHTML = `<td class="muted">${n}</td><td><input name="url" type="url" placeholder="https://www.instagram.com/reel/…" aria-label="${n}. video bağlantısı"></td><td><select name="influencer_id"><option value="">— seç —</option>${(RV._infs || []).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><input name="handle" placeholder="@hesap" style="margin-top:4px"></td>${RM.map((k) => `<td class="n"><input name="${k}" type="number" min="0" step="1" style="width:96px" aria-label="${RM_TR[k]}"></td>`).join('')}<td><button class="btn s" onclick="A.rDelRow(this)">Sil</button></td>`;
+  tr.innerHTML = `<td class="muted">${n}</td><td><input name="url" type="url" placeholder="Video ya da profil bağlantısı" aria-label="${n}. video bağlantısı"></td><td><select name="influencer_id"><option value="">— seç —</option>${(RV._infs || []).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><input name="handle" placeholder="@hesap" style="margin-top:4px"></td>${RM.map((k) => `<td class="n"><input name="${k}" type="number" min="0" step="1" style="width:96px" aria-label="${RM_TR[k]}"></td>`).join('')}<td><button class="btn s" onclick="A.rDelRow(this)">Sil</button></td>`;
   tb.appendChild(tr); tr.querySelector('input').focus();
 };
 A.rDelRow = (b) => { const tr = b.closest('tr'); if (document.querySelectorAll('.rpt tr[data-id]').length <= 1) return toast('Raporda en az bir video kalmalı'); tr.remove(); };
 const rCollect = () => [...document.querySelectorAll('.rpt tr[data-id]')].map((tr) => {
   const g = (n) => tr.querySelector(`[name="${n}"]`)?.value ?? '';
   return { id: tr.dataset.id ? +tr.dataset.id : undefined, url: g('url').trim(), influencer_id: g('influencer_id') ? +g('influencer_id') : null, handle: g('handle'), ...Object.fromEntries(RM.map((k) => [k, g(k) === '' ? null : +g(k)])) };
-}).filter((x) => x.url);
+}).filter((x) => x.url || x.influencer_id || x.handle);
 A.rSave = async (btn) => {
   btn.disabled = true;
   try { const before = new Set(RV.posts.map((p) => p.shortcode)); const v = await api('/reports/' + RV.id, { method: 'PUT', body: { posts: rCollect() } }); toast('Kaydedildi');

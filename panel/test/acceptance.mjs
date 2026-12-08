@@ -1206,7 +1206,8 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   // Doğrulama
   assert.equal((await call('pm', '/reports', { posts: [{ url: 'https://www.instagram.com/reel/AAA111aa/' }] })).s, 400); // marka yok
   assert.equal((await call('pm', '/reports', { brand_id: rb.id, posts: [] })).s, 400);
-  assert.equal((await call('pm', '/reports', { brand_id: rb.id, posts: [{ url: 'https://www.instagram.com/' + h0 + '/' }] })).s, 400); // video kodu yok
+  assert.equal((await call('pm', '/reports', { brand_id: rb.id, posts: [{ url: 'https://www.instagram.com/explore/tags/kahve/' }] })).s, 400); // video kodu yok, profil de değil
+  assert.equal((await call('pm', '/reports', { brand_id: rb.id, posts: [{ handle: 'gecersiz kullanici!' }] })).s, 400);
   assert.equal((await call('pm', '/reports', { brand_id: rb.id, posts: [{ url: 'javascript:alert(1)' }] })).s, 400);
   assert.equal((await call('pm', '/reports', { brand_id: rb.id, posts: [{ url: 'https://www.instagram.com/reel/AAA111aa/' }, { url: 'https://instagram.com/reels/AAA111aa/?igsh=x' }] })).s, 400); // aynı video
   assert.equal((await call('fin', '/reports', { brand_id: rb.id, posts: [{ url: 'https://www.instagram.com/reel/AAA111aa/' }] })).s, 403);
@@ -1271,6 +1272,23 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('own', '/reports/' + rep.d.id)).d.posts.find((p) => p.id === A1.id).saves, 900); // okuma kaydetmez
   const ins = (await call('pm', '/insights/ai', {})).d; assert.equal(ins.insight.genel, 'Üreticilerin çoğu istikrarlı.'); assert.equal((await call('own', '/insights')).d.insight.engine, 'claude');
   srv.kill(); await new Promise((r) => setTimeout(r, 300)); srv = await start();
+  // Video bağlantısı olmayan sonuç (e-tablodan): kullanıcı adı ya da profil bağlantısı + hikâye görüntülenme + takipçi; profil › Rapor sonuçları
+  { const rb2 = (await call('own', '/brands', { name: 'Elle Rapor Markası' })).d.id;
+    const m1 = await call('pm', '/reports', { brand_id: rb2, title: 'Elle sonuçlar', fetch: false, posts: [
+      { handle: '@' + h0, views: 300000, likes: 9000, comments: 100, saves: 4000, shares: 11000, story_views: 40000, followers: 200000 },
+      { url: 'https://www.instagram.com/' + h1 + '/', views: 100000, likes: 1000, comments: 50, story_views: 20000, followers: 100000 },
+      { influencer_id: five[2], views: 50000, likes: 500, comments: 10 }] });
+    assert.equal(m1.s, 200, JSON.stringify(m1.d)); const mv = (await call('own', '/reports/' + m1.d.id)).d;
+    assert.equal(mv.posts.length, 3); assert.ok(mv.posts.every((p) => !p.shortcode && p.influencer_id)); assert.equal(mv.posts[0].story_views, 40000); assert.equal(mv.posts[0].followers, 200000); assert.equal(mv.totals.story_views, 60000);
+    assert.equal(mv.gaps.not_fetched, 0, 'elle satırlar Instagram’dan çekilmeyi beklemez'); assert.ok(mv.rankings.story_views[0].value === 40000);
+    const up2 = await call('pm', '/reports/' + m1.d.id, { posts: mv.posts.map((p) => ({ id: p.id, url: p.url, influencer_id: p.influencer_id, views: p.views, likes: p.likes, comments: p.comments, saves: p.saves, shares: p.shares, story_views: p.story_views })) }, 'PUT');
+    assert.equal(up2.s, 200, JSON.stringify(up2.d)); assert.equal(up2.d.posts.length, 3); assert.equal(up2.d.posts[0].followers, 200000, 'düzenlemede takipçi korunur');
+    const rr = (await call('own', `/influencers/${five[0]}/report-results`)).d; const mine = rr.rows.find((x) => x.report_id === m1.d.id);
+    assert.ok(mine.views_index > 100 && mine.verdict === 'guclu'); assert.equal(mine.view_rate, 150); assert.equal(mine.story_rate, 20); assert.equal(mine.rank, 1); assert.equal(mine.creators, 3);
+    assert.ok(rr.brands.some((b) => b.brand_id === rb2 && b.verdict === 'guclu'));
+    const weak = (await call('own', `/influencers/${five[2]}/report-results`)).d.rows.find((x) => x.report_id === m1.d.id); assert.equal(weak.verdict, 'zayif');
+    assert.equal((await call('pm', `/influencers/${five[0]}/report-results`)).d.rows[0].cost, undefined, 'maliyet yalnızca inf.cost');
+    assert.equal((await call('pm', '/reports/' + m1.d.id, null, 'DELETE')).s, 200); }
   // Silme
   assert.equal((await call('pm', '/reports/' + old.d.id, null, 'DELETE')).s, 200); assert.equal((await call('own', '/reports/' + old.d.id)).s, 404);
   ok('Raporlar: Instagram linkleri (1. satır + eklenen satırlar), herkese açık izlenme/beğeni/yorum çekildi (sayfalama, gizli beğeni, bulunamayan hesap), kişi bazında 5 ayrı sıralama, toplu sonuçlar, marka ve üretici geçmişine göre performans durumu, kaydetme/gönderme elle ve ekran görüntüsünden, müşteri çıktısında iç not yok, Claude yorumu ve geçmiş analizi');

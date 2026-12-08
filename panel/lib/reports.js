@@ -5,9 +5,9 @@
 // Sıralamalar, toplu sonuçlar, geçmiş iş birlikleriyle karşılaştırma ve Claude/OpenAI yorumu üretir.
 import { parseMetrics } from './features.js';
 
-export const RMETRICS = ['views', 'likes', 'comments', 'saves', 'shares'];
-export const RMETRIC_TR = { views: 'İzlenme', likes: 'Beğeni', comments: 'Yorum', saves: 'Kaydetme', shares: 'Gönderme' };
-const DELIV_KEY = { views: 'izlenme', likes: 'beğeni', comments: 'yorum', saves: 'kaydetme', shares: 'gönderme' };
+export const RMETRICS = ['views', 'likes', 'comments', 'saves', 'shares', 'story_views'];
+export const RMETRIC_TR = { views: 'İzlenme', likes: 'Beğeni', comments: 'Yorum', saves: 'Kaydetme', shares: 'Gönderme', story_views: 'Hikâye görüntülenme' };
+const DELIV_KEY = { views: 'izlenme', likes: 'beğeni', comments: 'yorum', saves: 'kaydetme', shares: 'gönderme', story_views: 'hikaye' };
 export const PERF_BAND = 15; // geçmiş ortalamasına göre ±%15 "beklenen seviyede"
 const MAX_POSTS = 60;
 
@@ -128,7 +128,7 @@ export function registerReports(ctx) {
       no_saves_shares: posts.filter((p) => p.saves == null || p.shares == null).length,
       fetch_errors: posts.filter((p) => p.fetch_error).length,
       unmatched: posts.filter((p) => !p.influencer_id).length,
-      not_fetched: posts.filter((p) => p.platform === 'instagram' && !p.fetched_at).length,
+      not_fetched: posts.filter((p) => p.platform === 'instagram' && p.shortcode && !p.fetched_at).length,
     };
     const out = {
       id: r.id, title: r.title, period_start: r.period_start, period_end: r.period_end, notes: client ? undefined : r.notes, created_at: r.created_at, updated_at: r.updated_at,
@@ -146,7 +146,18 @@ export function registerReports(ctx) {
   }
 
   // ---------- Kayıt ----------
+  // Video bağlantısı olmayan sonuçlar (e-tablodan, ekran görüntüsünden): profil bağlantısı ya da yalnızca kullanıcı adıyla “elle” satır
+  const profileHandle = (raw) => { try { const u = new URL(String(raw || '').trim()); if (!/^((www|m)\.)?instagram\.com$/i.test(u.hostname)) return null; return /^\/([A-Za-z0-9._]{1,30})\/?$/.exec(u.pathname)?.[1]?.toLowerCase() || null; } catch { return null; } };
   function cleanPost(x, ws) {
+    const ph = !String(x.url || '').trim() ? cleanHandle(x.handle) || null : profileHandle(x.url);
+    if (ph || (!String(x.url || '').trim() && x.influencer_id)) {
+      let influencer_id = x.influencer_id ? +x.influencer_id : null; if (influencer_id) owned('influencers', influencer_id, ws);
+      let handle = ph; if (handle && !validHandle(handle)) throw new HttpErr(400, `Geçersiz kullanıcı adı: @${handle}`);
+      if (!influencer_id && handle) influencer_id = one("SELECT a.influencer_id FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=? AND a.platform='instagram' AND lower(replace(a.handle,'@',''))=? LIMIT 1", ws, handle)?.influencer_id || null;
+      if (influencer_id && !handle) handle = cleanHandle(one("SELECT handle FROM accounts WHERE influencer_id=? AND platform='instagram' ORDER BY followers DESC LIMIT 1", influencer_id)?.handle) || null;
+      if (!handle) throw new HttpErr(400, 'Bağlantısız sonuç için üretici ya da @kullanıcı adı gerekli');
+      return { url: `https://www.instagram.com/${handle}/`, shortcode: null, platform: 'instagram', influencer_id, handle, manual: true, followers: nint(x.followers), vals: Object.fromEntries(RMETRICS.map((k) => [k, nint(x[k])])) };
+    }
     const parsed = parseIgUrl(x.url);
     if (!parsed) throw new HttpErr(400, `Geçersiz bağlantı: ${String(x.url || '').slice(0, 80) || '(boş)'}`);
     if (parsed.invalid) throw new HttpErr(400, `Instagram bağlantısında video kodu bulunamadı: ${String(x.url).slice(0, 80)}. Videonun “Bağlantıyı kopyala” adresini yapıştır.`);
@@ -157,28 +168,28 @@ export function registerReports(ctx) {
     if (!influencer_id && handle) influencer_id = one("SELECT a.influencer_id FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=? AND a.platform='instagram' AND lower(replace(a.handle,'@',''))=? LIMIT 1", ws, handle)?.influencer_id || null;
     if (influencer_id && !handle) handle = cleanHandle(one("SELECT handle FROM accounts WHERE influencer_id=? AND platform='instagram' ORDER BY followers DESC LIMIT 1", influencer_id)?.handle) || null;
     const vals = Object.fromEntries(RMETRICS.map((k) => [k, nint(x[k])]));
-    return { url: parsed.url, shortcode: parsed.shortcode, platform: parsed.platform, influencer_id, handle, vals };
+    return { url: parsed.url, shortcode: parsed.shortcode, platform: parsed.platform, influencer_id, handle, followers: nint(x.followers), vals };
   }
   function savePosts(u, ws, reportId, list, { replace }) {
     if (!Array.isArray(list)) return;
-    const rows = list.filter((x) => String(x?.url || '').trim());
+    const rows = list.filter((x) => String(x?.url || '').trim() || x?.handle || x?.influencer_id);
     const existing = all('SELECT * FROM report_posts WHERE report_id=?', reportId);
     if (rows.length + (replace ? 0 : existing.length) > MAX_POSTS) throw new HttpErr(400, `Bir raporda en fazla ${MAX_POSTS} video olabilir`);
     const seen = new Set(); const keep = new Set();
     rows.forEach((x, i) => {
       const c = cleanPost(x, ws);
-      const dupKey = c.shortcode || c.url; if (seen.has(dupKey)) throw new HttpErr(400, `Aynı video iki kez eklenmiş: ${c.url}`); seen.add(dupKey);
-      const prev = x.id ? existing.find((e) => e.id === +x.id) : existing.find((e) => (e.shortcode || e.url) === dupKey);
+      const dupKey = c.manual ? `m:${i}` : c.shortcode || c.url; if (seen.has(dupKey)) throw new HttpErr(400, `Aynı video iki kez eklenmiş: ${c.url}`); seen.add(dupKey);
+      const prev = x.id ? existing.find((e) => e.id === +x.id) : c.manual ? null : existing.find((e) => (e.shortcode || e.url) === dupKey);
       if (prev) {
         const src = J(prev.sources, {});
         for (const k of RMETRICS) if (c.vals[k] !== prev[k]) src[k] = c.vals[k] == null ? undefined : 'elle';
-        run(`UPDATE report_posts SET sort=?, url=?, shortcode=?, platform=?, influencer_id=?, handle=?, views=?, likes=?, comments=?, saves=?, shares=?, sources=?, fetched_at=CASE WHEN shortcode IS ? THEN fetched_at ELSE NULL END WHERE id=?`,
-          i, c.url, c.shortcode, c.platform, c.influencer_id, c.handle, c.vals.views, c.vals.likes, c.vals.comments, c.vals.saves, c.vals.shares, JSON.stringify(src), c.shortcode, prev.id);
+        run(`UPDATE report_posts SET sort=?, url=?, shortcode=?, platform=?, influencer_id=?, handle=?, views=?, likes=?, comments=?, saves=?, shares=?, story_views=?, followers=COALESCE(?, followers), sources=?, fetched_at=CASE WHEN shortcode IS ? THEN fetched_at ELSE NULL END WHERE id=?`,
+          i, c.url, c.shortcode, c.platform, c.influencer_id, c.handle, c.vals.views, c.vals.likes, c.vals.comments, c.vals.saves, c.vals.shares, c.vals.story_views, c.followers, JSON.stringify(src), c.shortcode, prev.id);
         keep.add(prev.id);
       } else {
         const src = Object.fromEntries(RMETRICS.filter((k) => c.vals[k] != null).map((k) => [k, 'elle']));
-        keep.add(run('INSERT INTO report_posts(report_id,sort,url,shortcode,platform,influencer_id,handle,views,likes,comments,saves,shares,sources,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-          reportId, i, c.url, c.shortcode, c.platform, c.influencer_id, c.handle, c.vals.views, c.vals.likes, c.vals.comments, c.vals.saves, c.vals.shares, JSON.stringify(src), now()).lastInsertRowid);
+        keep.add(run('INSERT INTO report_posts(report_id,sort,url,shortcode,platform,influencer_id,handle,views,likes,comments,saves,shares,story_views,followers,sources,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          reportId, i, c.url, c.shortcode, c.platform, c.influencer_id, c.handle, c.vals.views, c.vals.likes, c.vals.comments, c.vals.saves, c.vals.shares, c.vals.story_views, c.followers, JSON.stringify(src), now()).lastInsertRowid);
       }
     });
     if (replace) for (const e of existing) if (!keep.has(e.id)) run('DELETE FROM report_posts WHERE id=?', e.id);
@@ -206,8 +217,8 @@ export function registerReports(ctx) {
   R('POST', '/api/reports', async ({ u, ws, body }) => {
     need(u, 'deliv.w');
     const h = cleanHeader(body, ws);
-    const posts = (Array.isArray(body.posts) ? body.posts : []).filter((x) => String(x?.url || '').trim());
-    if (!posts.length) throw new HttpErr(400, 'En az bir video bağlantısı ekleyin');
+    const posts = (Array.isArray(body.posts) ? body.posts : []).filter((x) => String(x?.url || '').trim() || x?.handle || x?.influencer_id);
+    if (!posts.length) throw new HttpErr(400, 'En az bir video bağlantısı ya da üretici sonucu ekleyin');
     run('BEGIN');
     let id;
     try {
@@ -220,12 +231,52 @@ export function registerReports(ctx) {
     return { id, fetch: fetched };
   });
   R('GET', '/api/reports/:id', ({ ws, p }) => reportView(repOf(p.id, ws)));
+  // Influencer profili › Rapor sonuçları: hangi markada nasıl verdi (rapor ortalamasına göre endeks, izlenme/takipçi, etkileşim)
+  R('GET', '/api/influencers/:id/report-results', ({ u, ws, p }) => {
+    const inf = owned('influencers', p.id, ws);
+    const acc = one("SELECT handle, followers FROM accounts WHERE influencer_id=? AND platform='instagram' ORDER BY followers DESC LIMIT 1", inf.id);
+    const reps = all(`SELECT DISTINCT r.id, r.title, r.brand_id, r.campaign_id, r.period_start, r.period_end, r.created_at, b.name brand, b.logo_url FROM report_posts rp JOIN reports r ON r.id=rp.report_id JOIN brands b ON b.id=r.brand_id
+      WHERE r.ws=? AND rp.influencer_id=? ORDER BY COALESCE(r.period_end, substr(r.created_at,1,10)) DESC, r.id DESC`, ws, inf.id);
+    const costOk = can(u, 'inf.cost');
+    const costFor = (brandId) => { // aynı markanın teklifindeki alış, yoksa son teklifteki alış (içerik başına)
+      const q = (sql, ...a) => one(`SELECT l.unit_cost, l.qty, b.name brand FROM quote_lines l JOIN quotes q ON q.id=l.quote_id JOIN brands b ON b.id=q.brand_id WHERE q.ws=? AND l.influencer_id=? AND l.unit_cost>0 ${sql} ORDER BY q.id DESC LIMIT 1`, ws, inf.id, ...a);
+      const x = q('AND q.brand_id=?', brandId) || q(''); return x ? { amount: x.unit_cost, same_brand: !!q('AND q.brand_id=?', brandId), from_brand: x.brand } : null;
+    };
+    const verdict = (ix) => ix == null ? null : ix >= 100 + PERF_BAND ? 'guclu' : ix <= 100 - PERF_BAND ? 'zayif' : 'ortalama';
+    const rows = reps.map((r) => {
+      const v = reportView(repOf(r.id, ws));
+      const me = v.people.find((x) => x.influencer_id === inf.id) || {};
+      const others = v.people.filter((x) => x.avg_views != null);
+      const avgV = others.length ? others.reduce((s, x) => s + x.avg_views, 0) / others.length : null;
+      const ers = v.people.filter((x) => x.er != null); const avgE = ers.length ? ers.reduce((s, x) => s + x.er, 0) / ers.length : null;
+      const mine = v.posts.filter((x) => x.influencer_id === inf.id);
+      const fol = mine.map((x) => x.followers).find((x) => x) || acc?.followers || null;
+      const ix = me.avg_views != null && avgV ? Math.round(me.avg_views / avgV * 100) : null;
+      const eix = me.er != null && avgE ? Math.round(me.er / avgE * 100) : null;
+      const score = [ix, eix].filter((x) => x != null); const comb = score.length ? Math.round(score.reduce((a, b) => a + b, 0) / score.length) : null;
+      const cost = costOk ? costFor(r.brand_id) : null;
+      return { report_id: r.id, title: r.title, brand_id: r.brand_id, brand: r.brand, logo_url: r.logo_url, period: r.period_end || r.period_start || r.created_at.slice(0, 10), posts: me.posts || mine.length,
+        views: me.views, story_views: me.story_views, likes: me.likes, comments: me.comments, saves: me.saves, shares: me.shares, er: me.er, er_full: me.er_full, followers: fol,
+        view_rate: me.views != null && fol ? r2(me.views / fol * 100) : null, story_rate: me.story_views != null && fol ? r2(me.story_views / fol * 100) : null,
+        save_share_rate: me.views ? (me.saves != null || me.shares != null ? r2(((me.saves || 0) + (me.shares || 0)) / me.views * 100) : null) : null,
+        rank: v.rankings.views.find((x) => x.influencer_id === inf.id)?.rank ?? null, creators: v.people.length, report_avg_views: avgV == null ? null : Math.round(avgV), report_er: avgE == null ? null : r2(avgE),
+        views_index: ix, er_index: eix, index: comb, verdict: verdict(comb),
+        cost: cost ? { amount: cost.amount, same_brand: cost.same_brand, from_brand: cost.from_brand, cpm: me.views ? r2(cost.amount / me.views * 1000) : null } : undefined };
+    });
+    const byBrand = new Map();
+    for (const x of rows) { if (!byBrand.has(x.brand_id)) byBrand.set(x.brand_id, { brand_id: x.brand_id, brand: x.brand, logo_url: x.logo_url, works: 0, views: 0, idx: [], er: [] }); const g = byBrand.get(x.brand_id); g.works++; g.views += x.views || 0; if (x.index != null) g.idx.push(x.index); if (x.er != null) g.er.push(x.er); }
+    const brands = [...byBrand.values()].map((g) => { const index = g.idx.length ? Math.round(avg(g.idx)) : null; return { brand_id: g.brand_id, brand: g.brand, logo_url: g.logo_url, works: g.works, views: g.views, er: g.er.length ? r2(avg(g.er)) : null, index, verdict: verdict(index) }; })
+      .sort((a, b) => (b.index ?? -1) - (a.index ?? -1));
+    const allIdx = rows.map((x) => x.index).filter((x) => x != null);
+    return { influencer: { id: inf.id, name: inf.name, handle: acc?.handle, followers: acc?.followers }, rows, brands, band: PERF_BAND,
+      summary: { works: rows.length, brands: brands.length, index: allIdx.length ? Math.round(avg(allIdx)) : null, best: brands.find((b) => b.index != null) || null, weakest: brands.filter((b) => b.index != null).at(-1) || null } };
+  });
   R('PUT', '/api/reports/:id', ({ u, ws, p, body }) => {
     need(u, 'deliv.w'); const r = repOf(p.id, ws); const h = cleanHeader(body, ws, r);
     run('BEGIN');
     try {
       run('UPDATE reports SET brand_id=?, campaign_id=?, title=?, period_start=?, period_end=?, notes=?, updated_at=? WHERE id=?', h.brand_id, h.campaign_id, h.title, h.period_start, h.period_end, h.notes, now(), r.id);
-      if (body.posts !== undefined) { if (!body.posts.filter((x) => String(x?.url || '').trim()).length) throw new HttpErr(400, 'Raporda en az bir video kalmalı'); savePosts(u, ws, r.id, body.posts, { replace: true }); }
+      if (body.posts !== undefined) { if (!body.posts.filter((x) => String(x?.url || '').trim() || x?.handle || x?.influencer_id).length) throw new HttpErr(400, 'Raporda en az bir video kalmalı'); savePosts(u, ws, r.id, body.posts, { replace: true }); }
       run('COMMIT');
     } catch (e) { run('ROLLBACK'); throw e; }
     audit(u, ws, 'güncelle', 'rapor', r.id, body.posts !== undefined ? { posts: body.posts.length } : undefined);
@@ -436,7 +487,7 @@ table{width:100%;border-collapse:collapse;font-size:11.5px}td,th{padding:5px 6px
 ${bc.past_posts ? `<p>Markanın önceki ${bc.past_works} işine göre video başına izlenme ${bc.delta_views == null ? '—' : (bc.delta_views > 0 ? '+' : '') + '%' + numf(bc.delta_views)}, etkileşim oranı ${bc.delta_er == null ? '—' : (bc.delta_er > 0 ? '+' : '') + '%' + numf(bc.delta_er)} · <b>${esc(bc.status.label)}</b></p>` : ''}
 <h2>Üretici sıralamaları</h2><div class="grid">${RMETRICS.map(rankTable).join('')}</div>
 <h2>Video bazında</h2><table><tr><th>Üretici</th><th>Video</th><th>Tarih</th>${RMETRICS.map((k) => `<th class="n">${RMETRIC_TR[k]}</th>`).join('')}<th class="n">ER</th></tr>
-${v.posts.map((p) => `<tr><td>${esc(p.influencer || (p.handle ? '@' + p.handle : '—'))}</td><td><a href="${esc(p.url)}">${esc(p.shortcode || 'bağlantı')}</a></td><td>${esc(p.posted_at || '—')}</td>${RMETRICS.map((k) => `<td class="n">${numf(p[k])}</td>`).join('')}<td class="n">${p.er == null ? '—' : '%' + numf(p.er)}</td></tr>`).join('')}</table>
+${v.posts.map((p) => `<tr><td>${esc(p.influencer || (p.handle ? '@' + p.handle : '—'))}</td><td><a href="${esc(p.url)}">${esc(p.shortcode || 'profil')}</a></td><td>${esc(p.posted_at || '—')}</td>${RMETRICS.map((k) => `<td class="n">${numf(p[k])}</td>`).join('')}<td class="n">${p.er == null ? '—' : '%' + numf(p.er)}</td></tr>`).join('')}</table>
 ${v.notes_method.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></html>`;
   }
   R('GET', '/api/reports/:id/export', ({ u, ws, p }) => {

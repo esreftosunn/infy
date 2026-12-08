@@ -96,6 +96,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
     }
   }
   if (!cols('canva_designs').has('source')) db.exec('ALTER TABLE canva_designs ADD COLUMN source TEXT'); // cekim: çekim planı tasarımları
+  if (!cols('report_posts').has('story_views')) db.exec('ALTER TABLE report_posts ADD COLUMN story_views INTEGER'); // hikâye görüntülenme (rapor)
   { const cd = cols('canva_designs'); for (const [c, t] of [['ref_kind', 'TEXT'], ['ref_id', 'INTEGER'], ['content_hash', 'TEXT']]) if (!cd.has(c)) db.exec(`ALTER TABLE canva_designs ADD COLUMN ${c} ${t}`); } // belgelerin otomatik Canva kopyaları
   if (!cols('shoots').has('plan_id')) db.exec('ALTER TABLE shoots ADD COLUMN plan_id INTEGER REFERENCES shoot_plans(id) ON DELETE SET NULL'); // çekim planı (marka bazlı liste)
   { const qc = cols('quotes'); for (const c of ['pres_campaign', 'pres_location', 'pres_maps_url', 'pres_price_mode']) if (!qc.has(c)) db.exec(`ALTER TABLE quotes ADD COLUMN ${c} TEXT`); } // teklif sunum listesi
