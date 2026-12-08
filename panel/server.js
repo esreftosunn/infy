@@ -69,7 +69,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!icols.has('demographics')) db.exec('ALTER TABLE influencers ADD COLUMN demographics TEXT');
   if (!cols('accounts').has('avg_views')) db.exec('ALTER TABLE accounts ADD COLUMN avg_views INTEGER');
   if (!cols('accounts').has('meta_data')) db.exec('ALTER TABLE accounts ADD COLUMN meta_data TEXT'); // Meta üretici pazar yeri ayrıntısı (JSON)
-  { const ic = cols('influencers'); for (const [c, t] of [['gender', 'TEXT'], ['nationality', 'TEXT'], ['agency', 'TEXT'], ['tax_status', 'TEXT'], ['list_budget', 'REAL'], ['barter', 'INTEGER DEFAULT 0'], ['blacklisted', 'INTEGER DEFAULT 0'], ['blacklist_reason', 'TEXT'], ['payment_method', 'TEXT']]) if (!ic.has(c)) db.exec(`ALTER TABLE influencers ADD COLUMN ${c} ${t}`);
+  { const ic = cols('influencers'); for (const [c, t] of [['gender', 'TEXT'], ['nationality', 'TEXT'], ['agency', 'TEXT'], ['tax_status', 'TEXT'], ['list_budget', 'REAL'], ['list_budget_sell', 'REAL'], ['barter', 'INTEGER DEFAULT 0'], ['blacklisted', 'INTEGER DEFAULT 0'], ['blacklist_reason', 'TEXT'], ['payment_method', 'TEXT']]) if (!ic.has(c)) db.exec(`ALTER TABLE influencers ADD COLUMN ${c} ${t}`);
     if (!ic.has('payment_method')) for (const r of db.prepare("SELECT id, tax_status FROM influencers WHERE COALESCE(tax_status,'')<>''").all()) { const m = methodFromTaxStatus(r.tax_status); if (m) db.prepare('UPDATE influencers SET payment_method=? WHERE id=?').run(m, r.id); } }
   { const pc = cols('influencer_payables'); for (const [c, t] of [['payment_method', 'TEXT'], ['parasut_tx_ext', 'TEXT'], ['parasut_account_ext', 'TEXT']]) if (!pc.has(c)) db.exec(`ALTER TABLE influencer_payables ADD COLUMN ${c} ${t}`); }
   if (!cols('deliverables').has('delivered_at')) db.exec('ALTER TABLE deliverables ADD COLUMN delivered_at TEXT');
@@ -370,7 +370,7 @@ function parseCsv(text) {
   if (cur || row.length) { row.push(cur); rows.push(row); }
   return rows.filter((r) => r.some((c) => String(c).trim()));
 }
-const IMPORT_FIELDS = ['name', 'platform', 'handle', 'url', 'followers', 'avg_views', 'er', 'city', 'language', 'nationality', 'gender', 'categories', 'manager', 'agency', 'contact_email', 'contact_phone', 'list_budget', 'tax_status', 'reels_buy', 'reels_sell', 'story_buy', 'story_sell', 'tiktok_buy', 'tiktok_sell', 'youtube_buy', 'youtube_sell', 'currency', 'metric_source'];
+const IMPORT_FIELDS = ['name', 'platform', 'handle', 'url', 'followers', 'avg_views', 'er', 'city', 'language', 'nationality', 'gender', 'categories', 'manager', 'agency', 'contact_email', 'contact_phone', 'list_budget', 'list_budget_sell', 'tax_status', 'reels_buy', 'reels_sell', 'story_buy', 'story_sell', 'tiktok_buy', 'tiktok_sell', 'youtube_buy', 'youtube_sell', 'currency', 'metric_source'];
 // "400K", "1,5M", "12.000", 45000 → sayı
 const numK = (v) => {
   if (v === '' || v == null) return null;
@@ -407,7 +407,7 @@ const num = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 function guessMap(headers) {
-  const syn = { name: ['ad', 'isim', 'ad soyad', 'name'], platform: ['platform'], handle: ['kullanıcı adı', 'kullanici adi', 'handle', 'username', 'hesap'], url: ['link', 'profil', 'url', 'profil linki', 'kullanıcı adı (bağlantı)', 'hesap (bağlantı)'], followers: ['takipçi', 'takipci', 'followers', 'takipçi sayısı'], avg_views: ['ortalama izlenmesi', 'ortalama izlenme', 'ort. izlenme', 'izlenme', 'avg views'], er: ['etkileşim oranı', 'etkilesim orani', 'etkileşim', 'er', 'engagement'], city: ['şehir', 'sehir', 'city'], language: ['dil', 'language'], nationality: ['uyruk', 'uyruğu'], gender: ['cinsiyet', 'gender'], categories: ['kategori', 'kategoriler', 'category', 'alan', 'alanı'], manager: ['menajer', 'manager'], agency: ['ajansı', 'ajans', 'agency'], contact_email: ['e-posta', 'eposta', 'mail', 'email', 'mail adresi', 'e-posta adresi'], list_budget: ['bütçesi', 'bütçe', 'ücret', 'ücreti', 'budget'], tax_status: ['resmiyet durumu', 'resmiyet', 'fatura durumu'], contact_phone: ['telefon', 'phone'], reels_buy: ['reels alış', 'reels alis'], reels_sell: ['reels satış', 'reels satis'], story_buy: ['story alış', 'story alis'], story_sell: ['story satış', 'story satis'], tiktok_buy: ['tiktok alış', 'tiktok alis'], tiktok_sell: ['tiktok satış', 'tiktok satis'], currency: ['para birimi', 'currency'], metric_source: ['kaynak', 'source'] };
+  const syn = { name: ['ad', 'isim', 'ad soyad', 'name'], platform: ['platform'], handle: ['kullanıcı adı', 'kullanici adi', 'handle', 'username', 'hesap'], url: ['link', 'profil', 'url', 'profil linki', 'kullanıcı adı (bağlantı)', 'hesap (bağlantı)'], followers: ['takipçi', 'takipci', 'followers', 'takipçi sayısı'], avg_views: ['ortalama izlenmesi', 'ortalama izlenme', 'ort. izlenme', 'izlenme', 'avg views'], er: ['etkileşim oranı', 'etkilesim orani', 'etkileşim', 'er', 'engagement'], city: ['şehir', 'sehir', 'city'], language: ['dil', 'language'], nationality: ['uyruk', 'uyruğu'], gender: ['cinsiyet', 'gender'], categories: ['kategori', 'kategoriler', 'category', 'alan', 'alanı'], manager: ['menajer', 'manager'], agency: ['ajansı', 'ajans', 'agency'], contact_email: ['e-posta', 'eposta', 'mail', 'email', 'mail adresi', 'e-posta adresi'], list_budget: ['bütçesi', 'bütçe', 'ücret', 'ücreti', 'budget', 'bütçe alış', 'bütçe (alış)', 'alış bütçesi'], list_budget_sell: ['bütçe satış', 'bütçe (satış)', 'satış bütçesi', 'bütçesi satış'], tax_status: ['resmiyet durumu', 'resmiyet', 'fatura durumu'], contact_phone: ['telefon', 'phone'], reels_buy: ['reels alış', 'reels alis'], reels_sell: ['reels satış', 'reels satis'], story_buy: ['story alış', 'story alis'], story_sell: ['story satış', 'story satis'], tiktok_buy: ['tiktok alış', 'tiktok alis'], tiktok_sell: ['tiktok satış', 'tiktok satis'], currency: ['para birimi', 'currency'], metric_source: ['kaynak', 'source'] };
   const m = {}; headers.forEach((h, i) => { const n = trNorm(h); for (const [f, ss] of Object.entries(syn)) if (!(f in m) && ss.some((s) => trNorm(s) === n)) m[f] = i; });
   if (!('url' in m)) { const i = headers.findIndex((h) => /\(bağlantı\)$/.test(String(h))); if (i >= 0) m.url = i; }
   return m;
@@ -880,7 +880,8 @@ R('POST', '/api/influencers', async ({ u, ws, body }) => {
   { const g = (k, n) => String(body[k] ?? '').trim().slice(0, n);
     if (body.gender || body.agency || body.nationality) run('UPDATE influencers SET gender=?, agency=?, nationality=? WHERE id=?', g('gender', 30), g('agency', 120), g('nationality', 60), id);
     if (body.payment_method && PAY_METHODS[body.payment_method]) run('UPDATE influencers SET payment_method=? WHERE id=?', body.payment_method, id);
-    if (can(u, 'inf.cost') && ((body.list_budget != null && body.list_budget !== '') || body.barter)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', num(body.list_budget), body.barter && body.barter !== '0' ? 1 : 0, id); }
+    if (can(u, 'inf.cost') && ((body.list_budget != null && body.list_budget !== '') || body.barter)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', num(body.list_budget), body.barter && body.barter !== '0' ? 1 : 0, id);
+    if (num(body.list_budget_sell) != null) run('UPDATE influencers SET list_budget_sell=? WHERE id=?', num(body.list_budget_sell), id); }
   let nPrice = 0;
   for (const t of ['reels', 'story', 'tiktok', 'youtube']) {
     const sell = num(body['sell_' + t]), buy = can(u, 'inf.cost') ? num(body['buy_' + t]) : null;
@@ -947,7 +948,8 @@ R('PUT', '/api/influencers/:id', async ({ u, ws, p, body }) => {
     run('UPDATE influencers SET payment_method=? WHERE id=?', pm, cur.id);
     run('UPDATE influencers SET gender=?, nationality=?, agency=?, tax_status=?, blacklisted=?, blacklist_reason=? WHERE id=?', g('gender', 30), g('nationality', 60), g('agency', 120), g('tax_status', 120),
       body.blacklisted !== undefined ? (body.blacklisted && body.blacklisted !== '0' ? 1 : 0) : cur.blacklisted || 0, g('blacklist_reason', 300), cur.id);
-    if (can(u, 'inf.cost') && (body.list_budget !== undefined || body.barter !== undefined)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', body.list_budget !== undefined ? num(body.list_budget) : cur.list_budget, body.barter !== undefined ? (body.barter && body.barter !== '0' ? 1 : 0) : cur.barter || 0, cur.id); }
+    if (can(u, 'inf.cost') && (body.list_budget !== undefined || body.barter !== undefined)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', body.list_budget !== undefined ? num(body.list_budget) : cur.list_budget, body.barter !== undefined ? (body.barter && body.barter !== '0' ? 1 : 0) : cur.barter || 0, cur.id);
+    if (body.list_budget_sell !== undefined) run('UPDATE influencers SET list_budget_sell=? WHERE id=?', num(body.list_budget_sell), cur.id); }
   audit(u, ws, 'güncelle', 'influencer', +p.id, { fields: Object.keys(body).filter((k) => k !== 'notes' && String(body[k] ?? '') !== String(cur[k] ?? '')) });
   return { ok: true, photo_url: one('SELECT photo_url FROM influencers WHERE id=?', cur.id).photo_url, warning: imgWarn };
 });
@@ -1015,6 +1017,7 @@ R('POST', '/api/import/commit', ({ u, ws, body }) => {
         run(`UPDATE influencers SET city=COALESCE(NULLIF(city,''),?), categories=COALESCE(NULLIF(categories,''),?), gender=COALESCE(NULLIF(gender,''),?), nationality=COALESCE(NULLIF(nationality,''),?), agency=COALESCE(NULLIF(agency,''),?), tax_status=COALESCE(NULLIF(tax_status,''),?), contact_email=COALESCE(NULLIF(contact_email,''),?) WHERE id=?`,
           o.city || '', cats(o), o.gender || '', o.nationality || '', yesNo(o.agency), o.tax_status && o.tax_status !== '-' ? o.tax_status : '', o.contact_email || '', o.target);
         if (costOk && (bd.amt != null || bd.barter)) run('UPDATE influencers SET list_budget=?, barter=? WHERE id=?', bd.amt, bd.barter, o.target);
+        if (num(o.list_budget_sell) != null) run('UPDATE influencers SET list_budget_sell=? WHERE id=?', num(o.list_budget_sell), o.target);
         { const pm = methodFromTaxStatus(o.tax_status); if (pm) run('UPDATE influencers SET payment_method=? WHERE id=? AND payment_method IS NULL', pm, o.target); }
         return;
       }
@@ -1023,6 +1026,7 @@ R('POST', '/api/import/commit', ({ u, ws, body }) => {
         id = run('INSERT INTO influencers(ws,name,city,language,categories,manager,contact_email,contact_phone,gender,nationality,agency,tax_status,list_budget,barter,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
           ws, o.name || o.handle, o.city || '', o.language || 'Türkçe', cats(o), o.manager || '', o.contact_email || '', o.contact_phone || '', o.gender || '', String(o.nationality || '').trim(), yesNo(o.agency), o.tax_status && o.tax_status !== '-' ? o.tax_status : '', costOk ? bd.amt : null, costOk ? bd.barter : 0, now()).lastInsertRowid;
         created[idx] = id;
+        if (num(o.list_budget_sell) != null) run('UPDATE influencers SET list_budget_sell=? WHERE id=?', num(o.list_budget_sell), id);
         { const pm = methodFromTaxStatus(o.tax_status); if (pm) run('UPDATE influencers SET payment_method=? WHERE id=?', pm, id); }
       }
       if (o.handle) run('INSERT INTO accounts(influencer_id,platform,handle,url,followers,avg_views,er,metric_source,metric_updated) VALUES(?,?,?,?,?,?,?,?,?)', id, o.platform, o.handle, o.url || '', fol, av, er, fol != null || av != null ? src : null, fol != null || av != null ? today() : null);
