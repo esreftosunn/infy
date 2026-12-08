@@ -24,7 +24,10 @@ import { registerProfit } from './lib/profit.js';
 import { registerPerformance } from './lib/performance.js';
 import { registerAssistant } from './lib/assistant.js';
 import { registerMetaCreators } from './lib/meta_creators.js';
-import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, safeFetchImage, findPageImage } from './lib/security.js';
+import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, CSP_SHARE, safeFetchImage, findPageImage } from './lib/security.js';
+import { registerShares } from './lib/shares.js';
+import { registerQuoteList } from './lib/quote_list.js';
+import { registerLegal } from './lib/legal.js';
 
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
 // .env.local (öncelikli) ve .env dosyalarını yükle (ortam değişkeni zaten tanımlıysa ezme)
@@ -92,6 +95,8 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
     }
   }
   if (!cols('canva_designs').has('source')) db.exec('ALTER TABLE canva_designs ADD COLUMN source TEXT'); // cekim: çekim planı tasarımları
+  if (!cols('shoots').has('plan_id')) db.exec('ALTER TABLE shoots ADD COLUMN plan_id INTEGER REFERENCES shoot_plans(id) ON DELETE SET NULL'); // çekim planı (marka bazlı liste)
+  { const qc = cols('quotes'); for (const c of ['pres_campaign', 'pres_location', 'pres_maps_url', 'pres_price_mode']) if (!qc.has(c)) db.exec(`ALTER TABLE quotes ADD COLUMN ${c} TEXT`); } // teklif sunum listesi
   const ucols = cols('users');
   if (!ucols.has('must_change_pw')) db.exec('ALTER TABLE users ADD COLUMN must_change_pw INTEGER DEFAULT 0');
   if (!ucols.has('pw_changed_at')) db.exec('ALTER TABLE users ADD COLUMN pw_changed_at TEXT');
@@ -3628,9 +3633,9 @@ R('POST', '/api/bulk-delete', ({ u, ws, body }) => {
         const pr = one('SELECT id, title, version FROM proposals WHERE id=? AND ws=?', x.id, ws); if (!pr) continue;
         run('DELETE FROM proposals WHERE id=?', pr.id); audit(u, ws, 'sil', 'PDF sunum', pr.id, { name: `${pr.title} v${pr.version}` }); deleted.proposal++;
       } else if (x.kind === 'shoot') {
-        const sh = one('SELECT id, date FROM shoots WHERE id=? AND ws=?', x.id, ws); if (!sh) continue;
+        const sh = one('SELECT id, date, plan_id FROM shoots WHERE id=? AND ws=?', x.id, ws); if (!sh) continue;
         const pr = SHOOTS.dropShootPosts(ws, sh.id);
-        run('DELETE FROM shoots WHERE id=?', sh.id); audit(u, ws, 'sil', 'çekim', sh.id, { date: sh.date, posts_removed: pr }); deleted.shoot++;
+        run('DELETE FROM shoots WHERE id=?', sh.id); audit(u, ws, 'sil', 'çekim', sh.id, { date: sh.date, posts_removed: pr }); deleted.shoot++; SHOOTS.prunePlan(ws, sh.plan_id);
       } else if (x.kind === 'report') {
         const r = one('SELECT id, title FROM reports WHERE id=? AND ws=?', x.id, ws); if (!r) continue;
         run('DELETE FROM reports WHERE id=?', r.id); audit(u, ws, 'sil', 'rapor', r.id, { title: r.title }); deleted.report++;
@@ -3807,12 +3812,15 @@ R('POST', '/api/client/:token/deliverables/:id/decision', ({ p, body }) => {
 // ---------- Kampanya sonrası özellikler (lib/features.js) ----------
 const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
 registerFeatures(FEAT);
+registerShares({ ...FEAT, CSP_SHARE, shareTo: FEAT }); // FEAT.shareKind: markaya özel bağlantılar (/s/<token>)
 { const CASH = registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll }); FEAT.parasutCashOut = CASH.cashOut; }
 { const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); const MAIL = registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, UPLOADS_DIR, getGmailAccessToken }); registerReceivables({ ...FEAT, MAIL }); }
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);
 const SHOOTS = { ...FEAT, CANVA };
 registerShoots(SHOOTS);
+registerQuoteList({ ...FEAT, ITEM_TR }); // teklif sunum listesi + özel bağlantı
+registerLegal({ ...FEAT, DOCS_DIR }); // Hukuk: sözleşme şablonları
 FEAT.listShoots = (ws, q) => SHOOTS.upcomingShoots(ws, q.from, q.to);
 registerPosts(FEAT); // FEAT.listPosts: içerik takvimi ve Bugün sayfası
 SHOOTS.validatePost = FEAT.validatePost; SHOOTS.insertPost = FEAT.insertPost; // çekimden paylaşım takvimine
@@ -3845,6 +3853,7 @@ http.createServer(async (req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { error: 'Geçersiz adres' }); }
   try {
+    if (/^\/s\/[A-Za-z0-9_-]{32}(\/pdf)?$/.test(url.pathname)) url.pathname = '/api' + url.pathname; // markaya özel bağlantı
     if (url.pathname.startsWith('/uploads/')) {
       const f = path.join(UPLOADS_DIR, path.basename(url.pathname));
       if (!/^[\w.-]+$/.test(path.basename(url.pathname)) || !f.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(f)) return send(res, 404, 'Bulunamadı', 'text/plain');
@@ -3913,7 +3922,7 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': out.type || 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(out.filename || 'dosya')}`, 'Cache-Control': 'no-store', ...baseHeaders(IS_HTTPS()) });
       return res.end(out.__file);
     }
-    if (out?.__html) return send(res, 200, out.__html, 'text/html; charset=utf-8', { 'Content-Security-Policy': CSP_DOC });
+    if (out?.__html) return send(res, 200, out.__html, 'text/html; charset=utf-8', { 'Content-Security-Policy': out.csp || CSP_DOC });
     send(res, 200, out);
   } catch (e) {
     const known = typeof e.code === 'number' && e.code >= 400 && e.code < 600;

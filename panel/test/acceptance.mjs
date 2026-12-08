@@ -401,6 +401,104 @@ ok('Yapılacaklar: 3 bölüm, alt maddeler, düzenleme/silme, 7 gün sonra otoma
     for (const x of [...po, ...p1]) await call('own', '/posts/' + x.id, null, 'DELETE'); }
 }
 ok('Çekim takvimi: ekle/düzenle/sil, toplu çekim planı (satır satır, paylaşım takvimine otomatik), saat-tarih-bağlantı doğrulaması, rol yetkisi, filtre ve sıralama, Infy çekim planı sunumu (iç not yok), Canva bağlı değilken uyarı');
+// 9b3. Çekim planları (marka bazlı liste) + markaya özel bağlantı + çekim bilgisi + teklif sunum listesi + hukuk
+{
+  const br0 = (await call('own', '/brands')).d[0]; const inf0 = (await call('own', '/influencers')).d[0];
+  const br2 = (await call('own', '/brands', { name: 'İkinci Marka Plan' })).d.id;
+  const getRaw = async (url, who) => { const r = await fetch(url, { headers: who ? { cookie: jar[who] } : {} }); return { s: r.status, h: r.headers, b: Buffer.from(await r.arrayBuffer()) }; };
+  const b1 = await call('own', '/shoots/bulk', { brand_id: br0.id, plan_title: 'Aralık çekimleri', location: 'Moda Şubesi', address: 'Moda Cd. 1', maps_url: 'https://maps.app.goo.gl/abc', items: [{ influencer_id: inf0.id, date: '2027-04-02', start_time: '11:00' }, { influencer_id: inf0.id }] });
+  assert.equal(b1.s, 200, JSON.stringify(b1.d)); const pid = b1.d.plan_id; assert.ok(pid);
+  const b2 = await call('own', '/shoots/bulk', { brand_id: br2, items: [{ influencer_id: inf0.id, date: '2027-04-03' }] }); const pid2 = b2.d.plan_id; assert.ok(pid2 && pid2 !== pid);
+  assert.equal((await call('own', '/shoots/bulk', { plan_id: pid2, brand_id: br0.id, items: [{ influencer_id: inf0.id }] })).s, 400, 'başka markanın planına çekim eklenemez');
+  assert.equal((await call('own', '/shoots/bulk', { plan_id: pid, items: [{ influencer_id: inf0.id, date: '2027-04-05' }] })).d.plan_id, pid, 'mevcut plana eklenir');
+  let pl = (await call('pm', '/shoot-plans?brand_id=' + br0.id)).d;
+  assert.ok(pl.some((x) => x.id === pid && x.n === 3 && x.undated === 1 && x.title === 'Aralık çekimleri' && x.first_date === '2027-04-02'), JSON.stringify(pl));
+  assert.ok(!pl.some((x) => x.id === pid2), 'diğer markanın planı bu markanın listesine karışmaz');
+  let pd = (await call('own', '/shoot-plans/' + pid)).d; assert.equal(pd.rows.length, 3); assert.ok(pd.rows.every((r) => r.brand_id === br0.id && r.location === 'Moda Şubesi')); assert.equal(pd.rows.at(-1).date, null, 'tarihsiz çekim sonda');
+  const one1 = (await call('own', '/shoots', { brand_id: br0.id, influencer_id: inf0.id, date: '2027-04-06' })).d; assert.equal(one1.plan_id, pid, 'plan verilmezse markanın son planına');
+  assert.equal((await call('own', '/shoots/' + one1.id, { location: 'Özel Mekan', plan_id: pid2 }, 'PUT')).s, 400, 'çekim başka markanın planına taşınamaz');
+  assert.equal((await call('own', '/shoots/' + one1.id, { location: 'Özel Mekan' }, 'PUT')).s, 200);
+  const up = await call('own', '/shoot-plans/' + pid, { location: 'Yeni Şube', notes: 'İÇ PLAN NOTU', info: { brief: [{ title: 'İçerik', text: 'Date formatında içerik istiyoruz. Başlığı kendi tarzınıza göre yorumlayabilirsiniz.' }], notes: 'Teras manzarası çok beğeniliyor\nSessiz ortam', ad_months: 3, repost_months: 6 } }, 'PUT');
+  assert.equal(up.s, 200, JSON.stringify(up.d)); assert.equal(up.d.shoots_updated, 3, 'planın mekanı aynı mekanlı çekimlere yayılır');
+  pd = (await call('own', '/shoot-plans/' + pid)).d; assert.equal(pd.rows.find((r) => r.id === one1.id).location, 'Özel Mekan', 'çekime özel mekan korunur'); assert.equal(pd.plan.info.ad_months, 3);
+  assert.equal((await call('own', '/shoot-plans/' + pid, { brand_id: br2 }, 'PUT')).s, 400, 'çekimi olan planın markası değişmez');
+  assert.equal((await call('own', '/shoot-plans/' + pid, { maps_url: 'javascript:alert(1)' }, 'PUT')).s, 400);
+  const prev = (await call('own', `/shoot-plans/${pid}/preview`)).d;
+  assert.ok(prev.includes('Aralık çekimleri') && prev.includes('Tarih belirlenecek') && prev.includes('Yeni Şube') && prev.includes('https://maps.app.goo.gl/abc') && !prev.includes('İÇ PLAN NOTU') && !prev.includes('İkinci Marka Plan'));
+  const info = (await call('own', `/shoot-plans/${pid}/info/preview`)).d;
+  assert.ok(info.includes('MUTABAKAT FORMU') && info.includes('Reklam Kullanım Süresi: 3 ay') && info.includes('6 ay süreyle') && info.includes('1. İçerik') && info.includes('EK NOTLAR') && info.includes('Teras manzarası') && info.includes('href="https://maps.app.goo.gl/abc"') && info.includes('Çekim Konumu') && !info.includes('İÇ PLAN NOTU'));
+  for (const path of [`/shoot-plans/${pid}/pdf`, `/shoot-plans/${pid}/info/pdf`]) { const r = await getRaw(B + path, 'own'); assert.equal(r.s, 200); assert.equal(r.b.subarray(0, 4).toString(), '%PDF'); }
+  // markaya özel bağlantı
+  assert.equal((await call('fin', '/shares', { kind: 'shoot_plan', ref_id: pid })).s, 403, 'finans rolü bağlantı oluşturamaz');
+  assert.equal((await call('own', '/shares', { kind: 'shoot_plan', ref_id: 999999 })).s, 404);
+  const sh = (await call('own', '/shares', { kind: 'shoot_plan', ref_id: pid })).d; assert.match(sh.url, /\/s\/[A-Za-z0-9_-]{32}$/);
+  assert.equal((await call('pm', '/shares', { kind: 'shoot_plan', ref_id: pid })).d.token, sh.token, 'aynı belge için var olan bağlantı döner');
+  const ROOT = `http://localhost:${PORT}`;
+  const v = await getRaw(`${ROOT}/s/${sh.token}`); const vh = v.b.toString();
+  assert.equal(v.s, 200); assert.ok(vh.includes('PDF indir') && vh.includes(`/s/${sh.token}/pdf`) && vh.includes('Aralık çekimleri') && !vh.includes('İkinci Marka Plan') && !vh.includes('İÇ PLAN NOTU'));
+  assert.ok(!/script-src/.test(v.h.get('content-security-policy')) && /default-src 'none'/.test(v.h.get('content-security-policy')), 'paylaşım sayfasında betik çalışmaz');
+  const vp = await getRaw(`${ROOT}/s/${sh.token}/pdf`); assert.equal(vp.s, 200); assert.equal(vp.b.subarray(0, 4).toString(), '%PDF'); assert.match(vp.h.get('content-disposition'), /attachment/);
+  assert.equal((await getRaw(`${ROOT}/s/${'x'.repeat(32)}`)).s, 404); assert.equal((await getRaw(`${ROOT}/s/kisa`)).s, 404);
+  assert.ok((await call('own', `/shares?kind=shoot_plan&ref_id=${pid}`)).d[0].views >= 1);
+  const si = (await call('pm', '/shares', { kind: 'shoot_info', ref_id: pid })).d; const sv = (await getRaw(`${ROOT}/s/${si.token}`)).b.toString(); assert.ok(sv.includes('MUTABAKAT FORMU') && sv.includes('maps.app.goo.gl/abc'));
+  assert.equal((await call('own', '/shares/' + sh.token, null, 'DELETE')).s, 200); assert.equal((await getRaw(`${ROOT}/s/${sh.token}`)).s, 404, 'iptal edilen bağlantı açılmaz');
+  // geçmiş çekimler (profil sekmesi): tarihli + tarihsiz hepsi
+  const hist = (await call('own', `/shoots?influencer_id=${inf0.id}&any_date=1&desc=1`)).d.rows; assert.ok(hist.some((r) => r.date === null) && hist.some((r) => r.plan_title === 'Aralık çekimleri'));
+  const del2 = await call('own', '/shoot-plans/' + pid2, null, 'DELETE'); assert.equal(del2.d.shoots_removed, 1);
+  assert.equal((await call('own', '/shoot-plans/' + pid2)).s, 404);
+  // teklif sunum listesi: üç fiyat görünümü, alış asla yok
+  assert.equal((await call('own', `/quotes/${qid}/presentation`, { pres_campaign: 'Kış Menüsü', pres_location: 'Kadıköy Şube', pres_maps_url: 'https://maps.app.goo.gl/q', pres_price_mode: 'satir' }, 'PUT')).s, 200);
+  assert.equal((await call('own', `/quotes/${qid}/presentation`, { pres_maps_url: 'http://x' }, 'PUT')).s, 400);
+  const qd = (await call('own', '/quotes/' + qid)).d; const costs = (qd.lines || []).map((l) => l.unit_cost).filter((x) => x > 0);
+  const ql = (m) => call('own', `/quotes/${qid}/list/preview${m ? '?mode=' + m : ''}`).then((r) => r.d);
+  const both = await ql('satir_toplam'), rowsOnly = await ql(), totOnly = await ql('toplam');
+  assert.ok(both.includes('Fiyat (KDV hariç)') && both.includes('Genel toplam') && both.includes('Kış Menüsü') && both.includes('href="https://maps.app.goo.gl/q"'));
+  assert.ok(rowsOnly.includes('Fiyat (KDV hariç)') && !rowsOnly.includes('Genel toplam'), 'kayıtlı görünüm: yalnızca influencer başına');
+  assert.ok(!totOnly.includes('Fiyat (KDV hariç)') && totOnly.includes('Genel toplam'));
+  for (const h of [both, rowsOnly, totOnly]) assert.ok(!/unit_cost|internal_notes|alış/i.test(h));
+  const fmt0 = (n) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: qd.currency || 'TRY', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(n);
+  for (const c of costs) { const sells = (qd.lines || []).map((l) => l.unit_price); if (!sells.includes(c)) assert.ok(!both.includes(fmt0(c)), 'alış fiyatı sunumda yok: ' + c); }
+  assert.equal((await getRaw(`${B}/quotes/${qid}/list/pdf?mode=toplam`, 'own')).b.subarray(0, 4).toString(), '%PDF');
+  { const ir = (await call('own', '/users', { name: 'IR Plan', email: 'irplan@infy.local', role: 'ir' })).d; await call('irp', '/login', { email: 'irplan@infy.local', password: ir.temp_password }); await call('irp', '/me/password', { current: ir.temp_password, new: 'IrPlanSifre2026' });
+    assert.equal((await call('irp', '/shares', { kind: 'quote_list', ref_id: qid })).s, 403, 'teklif yetkisi olmayan bağlantı açamaz'); assert.equal((await call('irp', '/legal/templates')).s, 200, 'influencer ilişkileri hukuk alanını görür'); }
+  const qs1 = (await call('own', '/shares', { kind: 'quote_list', ref_id: qid, opts: { mode: 'toplam' } })).d; const qs2 = (await call('own', '/shares', { kind: 'quote_list', ref_id: qid, opts: { mode: 'satir_toplam' } })).d;
+  assert.notEqual(qs1.token, qs2.token, 'farklı fiyat görünümü ayrı bağlantı');
+  const qv = (await getRaw(`${ROOT}/s/${qs1.token}`)).b.toString(); assert.ok(qv.includes('Genel toplam') && !qv.includes('Fiyat (KDV hariç)') && !/unit_cost|alış/i.test(qv));
+  // Hukuk: metin ve Word şablonu, panel verisiyle doldurma, alış ücreti yalnızca inf.cost
+  const { trWords, docxFields } = await import('../lib/legal.js'); const { writeZip, readZip } = await import('../lib/zip.js');
+  assert.equal(trWords(20500), 'yirmi bin beş yüz'); assert.equal(trWords(1000), 'bin'); assert.equal(trWords(1250000), 'bir milyon iki yüz elli bin'); assert.equal(trWords(111), 'yüz on bir');
+  assert.equal((await call('fin', '/legal/templates')).s, 403, 'finans rolü hukuk alanını görmez');
+  const camp = (await call('own', '/campaigns')).d.find((c) => c.quote_id) || (await call('own', '/campaigns')).d[0];
+  const cq = (await call('own', '/quotes/' + camp.quote_id)).d; const cinf = (cq.lines || []).find((l) => l.influencer_id && l.unit_cost > 0)?.influencer_id;
+  const tt = await call('own', '/legal/templates', { name: 'Influencer Sözleşmesi', party: 'influencer', body: 'İŞ BİRLİĞİ SÖZLEŞMESİ\n{{ajans_unvani}} ile {{ Influencer Adı }} ({{influencer_kullanici_adi}}) arasında {{kampanya_adi}} için.\nÜcret: {{ucret}} ({{ucret_yazi}})\nTCKN: {{tckn}}' });
+  assert.equal(tt.s, 200, JSON.stringify(tt.d)); const tkeys = tt.d.fields.map((f) => f.key);
+  for (const k of ['ajans_unvani', 'influencer_adi', 'ucret', 'tckn']) assert.ok(tkeys.includes(k), k);
+  assert.equal(tt.d.fields.find((f) => f.key === 'tckn').auto, false);
+  const pre = (who) => call(who, '/legal/prefill', { template_id: tt.d.id, influencer_id: cinf, campaign_id: camp.id }).then((r) => r.d.fields);
+  const fOwn = await pre('own'), fPm = await pre('pm');
+  if (cinf) { assert.ok(fOwn.find((f) => f.key === 'ucret').value.endsWith('TL')); assert.ok(fOwn.find((f) => f.key === 'ucret_yazi').value.includes('Türk lirası')); }
+  assert.equal(fPm.find((f) => f.key === 'ucret').value, ''); assert.equal(fPm.find((f) => f.key === 'ucret').locked, true, 'alış ücreti maliyet yetkisi olmayana dolmaz');
+  const co = await call('own', '/legal/contracts', { template_id: tt.d.id, influencer_id: cinf, campaign_id: camp.id, values: { tckn: '12345678901' } }); assert.equal(co.s, 200, JSON.stringify(co.d));
+  const dx = await getRaw(`${B}/legal/contracts/${co.d.id}/docx`, 'own'); assert.equal(dx.s, 200); assert.equal(dx.b.subarray(0, 2).toString(), 'PK');
+  const dxml = readZip(dx.b).find((f) => f.name === 'word/document.xml').data.toString(); assert.ok(dxml.includes('12345678901') && dxml.includes('Fameboosters') && !dxml.includes('{{'));
+  assert.equal((await getRaw(`${B}/legal/contracts/${co.d.id}/pdf`, 'own')).b.subarray(0, 4).toString(), '%PDF');
+  if (cinf) { assert.equal((await getRaw(`${B}/legal/contracts/${co.d.id}/docx`, 'pm')).s, 403, 'ücretli sözleşme yalnızca inf.cost'); assert.ok((await call('pm', '/legal/contracts')).d.find((c) => c.id === co.d.id).locked); }
+  const cp = await call('pm', '/legal/contracts', { template_id: tt.d.id, influencer_id: inf0.id, values: { ucret: '99.999 TL', tckn: '1' } }); assert.equal(cp.s, 200);
+  const pmx = readZip((await getRaw(`${B}/legal/contracts/${cp.d.id}/docx`, 'pm')).b).find((f) => f.name === 'word/document.xml').data.toString(); assert.ok(!pmx.includes('99.999'), 'pm alış ücretini yazamaz');
+  // Word şablonu: Word'ün parçaladığı alan ({{marka_ + unvani}}) da doldurulur
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  const docXml = `<?xml version="1.0" encoding="UTF-8"?><w:document ${W}><w:body><w:p><w:r><w:t>Taraf: {{marka_</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>unvani}}</w:t></w:r><w:r><w:t xml:space="preserve"> VKN {{marka_vergi_no}} &amp; {{Özel Şart}}</w:t></w:r></w:p></w:body></w:document>`;
+  const dbuf = writeZip([{ name: '[Content_Types].xml', data: '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>' }, { name: 'word/document.xml', data: docXml }]);
+  assert.deepEqual(docxFields(dbuf).map((f) => f.key), ['marka_unvani', 'marka_vergi_no', 'ozel_sart']);
+  assert.equal((await call('own', '/legal/templates', { name: 'Bozuk', data: Buffer.from('merhaba').toString('base64'), filename: 'x.docx' })).s, 400);
+  const wt = (await call('own', '/legal/templates', { name: 'Marka Sözleşmesi', party: 'marka', data: dbuf.toString('base64'), filename: 'marka.docx' })).d; assert.equal(wt.format, 'docx');
+  await call('own', `/brands/${br0.id}`, { legal_name: 'Deneme Gıda A.Ş.', tax_number: '1234567890' }, 'PUT');
+  const wc = (await call('own', '/legal/contracts', { template_id: wt.id, brand_id: br0.id, values: { ozel_sart: 'Münhasırlık <3 ay>' } })).d;
+  const wx = readZip((await getRaw(`${B}/legal/contracts/${wc.id}/docx`, 'own')).b).find((f) => f.name === 'word/document.xml').data.toString();
+  assert.ok(!wx.includes('{{') && wx.includes('Münhasırlık &lt;3 ay&gt;') && (wx.includes('Deneme Gıda A.Ş.') || wx.includes(br0.name)), wx);
+  assert.equal((await getRaw(`${B}/legal/contracts/${wc.id}/pdf`, 'own')).s, 400, 'Word sözleşmesi Word olarak iner');
+}
+ok('Çekim planları: marka bazlı liste, markalar karışmaz, plana ekleme/taşıma kuralları, mekan yayılımı; çekim bilgisi (mutabakat + brief + tıklanabilir konum) ve plan sunumu PDF; markaya özel bağlantı (betiksiz sayfa, PDF indir, iptal); teklif sunum listesi üç fiyat görünümü ve alış yok; hukuk: metin/Word şablonu doldurma, parçalı alan, alış ücreti yalnızca inf.cost');
 // 9c. Paraşüt OAuth2 + PKCE (S256) + mükerrer fatura/gelir engeli
 assert.equal(integ.parasut.env, 'staging');
 assert.ok(integ.parasut.redirect_uri.endsWith('/api/integrations/parasut/callback'));
@@ -852,7 +950,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const dl = await fetch(B + '/admin/backups/' + bk.name, { headers: { cookie: jar.own } }); const dlb = Buffer.from(await dl.arrayBuffer());
   assert.equal(dlb.subarray(0, 15).toString('latin1'), 'SQLite format 3');
   fs.writeFileSync('/tmp/infy-backup-check.db', dlb); const bdb = new DatabaseSync('/tmp/infy-backup-check.db');
-  assert.equal(bdb.prepare('SELECT COUNT(*) n FROM users').get().n, 4); assert.ok(bdb.prepare('SELECT COUNT(*) n FROM influencer_payables').get().n === 5); bdb.close();
+  assert.equal(bdb.prepare('SELECT COUNT(*) n FROM users').get().n, 5); assert.ok(bdb.prepare('SELECT COUNT(*) n FROM influencer_payables').get().n === 5); bdb.close();
   assert.equal((await call('own', '/admin/backups/..%2Finfy.db')).s, 400);
   const au = (await call('own', '/audit?entity=' + encodeURIComponent('influencer ödemesi'))).d; assert.ok(au.some((a) => a.action === 'influencer ödemesi yapıldı'));
   assert.ok((await call('own', '/audit?q=' + encodeURIComponent('giriş'))).d.length >= 1);
@@ -1334,7 +1432,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal((await imp(ck, 'CanliSahip2026x', 'evet')).s, 400);
     assert.equal((await imp(ck, 'CanliSahip2026x', 'TASI', Buffer.from('bozuk'))).s, 400);
     const done = await imp(ck, 'CanliSahip2026x'); assert.equal(done.s, 200, JSON.stringify(done.d)); assert.ok(done.d.backup_before);
-    assert.equal(done.d.counts.sessions, undefined); assert.equal(done.d.uploads, Object.keys(pkg.uploads).length);
+    assert.equal(done.d.counts.sessions, undefined); assert.equal(done.d.uploads, Object.keys(pkg.uploads).length + Object.keys(pkg.private_docs || {}).length); assert.ok(Object.keys(pkg.private_docs || {}).some((n) => n.startsWith('legal-')), 'sözleşme dosyaları taşınır');
     assert.equal((await c5('/me')).s, 401); // tüm oturumlar kapandı
     ck = '';
     assert.equal((await c5('/login', { email: 'sahip@infy.local', password: 'CanliSahip2026x' })).s, 401); // canlıdaki eski şifre geçersiz

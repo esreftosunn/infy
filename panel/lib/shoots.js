@@ -14,6 +14,8 @@ const isDate = (v) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) return
 const isTime = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ''));
 const trDay = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString('tr-TR', { day: '2-digit', month: 'long', weekday: 'long', timeZone: 'UTC' }).replace(/^(\d+ \S+) (\S+)$/, '$1 $2');
 const fmtN = (n) => n == null ? '—' : Number(n).toLocaleString('tr-TR');
+import { screenFit, fileName } from './shares.js';
+import { infoHtml, cleanInfo, INFO_DEFAULTS } from './shoot_info.js';
 
 // Canva marka şablonuyla çekim planı: şablondaki veri alanları panel değerlerine eşlenir (ör. marka, logo, donem,
 // cekim1_kullanici, cekim1_takipci, cekim1_tarih, cekim1_saat, cekim1_mekan, cekim1_foto). Şablonda kaç çekim satırı
@@ -56,24 +58,25 @@ const shootSlots = (mapping) => Math.max(0, ...Object.values(mapping || {}).filt
 
 export function registerShoots(ctx) {
   const { R, all, one, run, now, can, owned, audit, HttpErr, renderHtmlToPdf, CANVA } = ctx;
+  const canW = (u) => can(u, 'campaign.w') || can(u, 'deliv.w');
   const needW = (u) => { if (!(can(u, 'campaign.w') || can(u, 'deliv.w'))) throw new HttpErr(403, 'Bu işlem için yetkiniz yok'); };
 
-  const SELECT = `SELECT s.*, i.name influencer, i.photo_url influencer_photo, b.name brand, b.logo_url brand_logo, c.name campaign, us.name assignee,
+  const SELECT = `SELECT s.*, i.name influencer, i.photo_url influencer_photo, b.name brand, b.logo_url brand_logo, c.name campaign, us.name assignee, sp.title plan_title,
       (SELECT a.handle FROM accounts a WHERE a.influencer_id=s.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC LIMIT 1) handle,
       (SELECT a.platform FROM accounts a WHERE a.influencer_id=s.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC LIMIT 1) platform,
       (SELECT a.followers FROM accounts a WHERE a.influencer_id=s.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC LIMIT 1) followers,
       (SELECT COUNT(*) FROM posts po WHERE po.ws=s.ws AND po.shoot_id=s.id AND po.status<>'iptal') post_count
-    FROM shoots s LEFT JOIN influencers i ON i.id=s.influencer_id LEFT JOIN brands b ON b.id=s.brand_id LEFT JOIN campaigns c ON c.id=s.campaign_id LEFT JOIN users us ON us.id=s.assignee_id`;
+    FROM shoots s LEFT JOIN influencers i ON i.id=s.influencer_id LEFT JOIN brands b ON b.id=s.brand_id LEFT JOIN campaigns c ON c.id=s.campaign_id LEFT JOIN users us ON us.id=s.assignee_id LEFT JOIN shoot_plans sp ON sp.id=s.plan_id`;
   function query(ws, q = {}) {
     const where = ['s.ws=?']; const args = [ws];
     if (isDate(q.from)) { where.push('s.date>=?'); args.push(q.from); }
     if (isDate(q.to)) { where.push('s.date<=?'); args.push(q.to); }
-    for (const [k, col] of [['brand_id', 's.brand_id'], ['campaign_id', 's.campaign_id'], ['influencer_id', 's.influencer_id'], ['assignee_id', 's.assignee_id']]) if (q[k]) { where.push(col + '=?'); args.push(+q[k]); }
+    for (const [k, col] of [['brand_id', 's.brand_id'], ['campaign_id', 's.campaign_id'], ['influencer_id', 's.influencer_id'], ['assignee_id', 's.assignee_id'], ['plan_id', 's.plan_id']]) if (q[k]) { where.push(col + '=?'); args.push(+q[k]); }
     if (q.status && STATUS[q.status]) { where.push('s.status=?'); args.push(q.status); }
     if (q.active) where.push("s.status NOT IN ('iptal')");
     // tarihi henüz belirlenmemiş çekimler ayrı listelenir; takvim/plan/sunum yalnızca tarihli çekimleri alır
-    where.push(q.undated ? 's.date IS NULL' : 's.date IS NOT NULL');
-    return all(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY s.date, COALESCE(s.start_time,'99:99'), s.id LIMIT 2000`, ...args);
+    if (!q.any_date) where.push(q.undated ? 's.date IS NULL' : 's.date IS NOT NULL');
+    return all(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY s.date IS NULL, s.date${q.desc ? ' DESC' : ''}, COALESCE(s.start_time,'99:99'), s.id LIMIT 2000`, ...args);
   }
   ctx.upcomingShoots = (ws, from, to) => query(ws, { from, to, active: 1 });
   // Çekim silinince ondan açılmış ve henüz paylaşılmamış paylaşımlar silinir; paylaşılmış olanlar kalır (bağ koparılır)
@@ -102,7 +105,52 @@ export function registerShoots(ctx) {
     const maps = t('maps_url', 500); if (maps && !/^https:\/\//i.test(maps)) throw new HttpErr(400, 'Harita bağlantısı https:// ile başlamalı');
     return { date, start_time: start, end_time: end, influencer_id, campaign_id, brand_id, assignee_id, status, title: t('title', 160), location: t('location', 200), address: t('address', 400), maps_url: maps, contact: t('contact', 200), notes: t('notes', 2000) };
   }
-  const COLS = ['date', 'start_time', 'end_time', 'influencer_id', 'campaign_id', 'brand_id', 'assignee_id', 'status', 'title', 'location', 'address', 'maps_url', 'contact', 'notes'];
+  const COLS = ['date', 'start_time', 'end_time', 'influencer_id', 'campaign_id', 'brand_id', 'assignee_id', 'status', 'title', 'location', 'address', 'maps_url', 'contact', 'notes', 'plan_id'];
+
+  // ---- Çekim planları: bir markaya yönelik çekim listesi. Markalı her çekim bir plana bağlıdır; planlar markalar arasında karışmaz. ----
+  const PLAN_SELECT = `SELECT p.*, b.name brand, b.logo_url brand_logo, c.name campaign, us.name assignee,
+      (SELECT COUNT(*) FROM shoots s WHERE s.plan_id=p.id) n,
+      (SELECT COUNT(*) FROM shoots s WHERE s.plan_id=p.id AND s.date IS NULL AND s.status<>'iptal') undated,
+      (SELECT COUNT(*) FROM shoots s WHERE s.plan_id=p.id AND s.status='cekildi') done,
+      (SELECT MIN(s.date) FROM shoots s WHERE s.plan_id=p.id AND s.status<>'iptal') first_date,
+      (SELECT MAX(s.date) FROM shoots s WHERE s.plan_id=p.id AND s.status<>'iptal') last_date
+    FROM shoot_plans p LEFT JOIN brands b ON b.id=p.brand_id LEFT JOIN campaigns c ON c.id=p.campaign_id LEFT JOIN users us ON us.id=p.assignee_id`;
+  const planOf = (ws, id) => { const p = one(`${PLAN_SELECT} WHERE p.id=? AND p.ws=?`, +id, ws); if (!p) throw new HttpErr(404, 'Çekim planı bulunamadı'); return p; };
+  const defTitle = (ws, brandId, campaignId) => {
+    const b = brandId ? one('SELECT name FROM brands WHERE id=?', brandId)?.name : ''; const c = campaignId ? one('SELECT name FROM campaigns WHERE id=?', campaignId)?.name : '';
+    return `${b || 'Marka'} Çekim Planı${c && c !== b ? ' · ' + c : ''}`.slice(0, 160);
+  };
+  function createPlan(u, ws, d, title) {
+    return Number(run(`INSERT INTO shoot_plans(ws,brand_id,campaign_id,title,location,address,maps_url,assignee_id,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      ws, d.brand_id, d.campaign_id || null, String(title || '').trim().slice(0, 160) || defTitle(ws, d.brand_id, d.campaign_id), d.location || '', d.address || '', d.maps_url || '', d.assignee_id || null, u?.id || null, now(), now()).lastInsertRowid);
+  }
+  // Çekimin planı: verilen plan (aynı marka olmalı) → yoksa markanın aynı kampanyalı son planı (mode='latest') ya da yeni plan
+  function resolvePlan(u, ws, d, planId, mode = 'latest', title = '') {
+    if (planId) {
+      const p = one('SELECT * FROM shoot_plans WHERE id=? AND ws=?', +planId, ws); if (!p) throw new HttpErr(404, 'Çekim planı bulunamadı');
+      if (d.brand_id && p.brand_id && d.brand_id !== p.brand_id) throw new HttpErr(400, 'Bu çekim planı başka bir markaya ait; çekim yalnızca kendi markasının planına eklenebilir');
+      d.brand_id = p.brand_id || d.brand_id; if (!d.campaign_id && p.campaign_id) d.campaign_id = p.campaign_id;
+      if (!d.location && !d.address && !d.maps_url) { d.location = p.location || ''; d.address = p.address || ''; d.maps_url = p.maps_url || ''; }
+      return p.id;
+    }
+    if (!d.brand_id) return null;
+    if (mode === 'latest') { const p = one('SELECT id FROM shoot_plans WHERE ws=? AND brand_id=? AND campaign_id IS ? ORDER BY id DESC', ws, d.brand_id, d.campaign_id || null); if (p) return p.id; }
+    return createPlan(u, ws, d, title);
+  }
+  ctx.resolveShootPlan = resolvePlan;
+  // Son çekimi silinen/taşınan, içine bilgi girilmemiş plan kendiliğinden kalkar (boş “Marka Çekim Planı” birikmesin)
+  ctx.prunePlan = (ws, planId) => {
+    if (!planId) return false;
+    const p = one('SELECT * FROM shoot_plans WHERE id=? AND ws=?', planId, ws); if (!p) return false;
+    if (one('SELECT id FROM shoots WHERE plan_id=? LIMIT 1', p.id) || (p.info && p.info !== '{}') || p.notes || one("SELECT token FROM doc_shares WHERE ws=? AND kind IN ('shoot_plan','shoot_info') AND ref_id=? AND revoked=0 LIMIT 1", ws, p.id)) return false;
+    run('DELETE FROM shoot_plans WHERE id=?', p.id); return true;
+  };
+  // Eski kayıtlar: planı olmayan markalı çekimler marka + kampanya bazında plana toplanır (bir kez; yeni çekimler hep plana bağlanır)
+  for (const g of all('SELECT ws, brand_id, campaign_id, COUNT(*) n FROM shoots WHERE plan_id IS NULL AND brand_id IS NOT NULL GROUP BY ws, brand_id, campaign_id')) {
+    const loc = one("SELECT location, address, maps_url, COUNT(*) n FROM shoots WHERE ws=? AND brand_id=? AND campaign_id IS ? AND plan_id IS NULL GROUP BY location, address, maps_url ORDER BY n DESC", g.ws, g.brand_id, g.campaign_id) || {};
+    const pid = createPlan(null, g.ws, { brand_id: g.brand_id, campaign_id: g.campaign_id, location: loc.location, address: loc.address, maps_url: loc.maps_url });
+    run('UPDATE shoots SET plan_id=? WHERE ws=? AND brand_id=? AND campaign_id IS ? AND plan_id IS NULL', pid, g.ws, g.brand_id, g.campaign_id);
+  }
 
   R('GET', '/api/shoots', ({ ws, query: q }) => ({ rows: query(ws, q), undated: q.undated ? undefined : query(ws, { ...q, from: null, to: null, undated: 1 }), statuses: STATUS }));
   R('GET', '/api/team', ({ ws }) => all('SELECT id, name FROM users WHERE COALESCE(disabled,0)=0 ORDER BY name'));
@@ -120,10 +168,11 @@ export function registerShoots(ctx) {
   R('POST', '/api/shoots', ({ u, ws, body }) => {
     needW(u); const d = clean(ws, body);
     const pd = body?.post ? postDraft(ws, d, body.post) : null; // önce doğrula, sonra yaz
+    d.plan_id = resolvePlan(u, ws, d, body?.plan_id, body?.plan_id === 'new' ? 'new' : 'latest');
     const id = insertShoot(u, ws, d);
     const post_id = pd ? ctx.insertPost(u, ws, { ...pd, shoot_id: id }) : null;
     audit(u, ws, 'oluştur', 'çekim', id, { date: d.date, influencer_id: d.influencer_id, campaign_id: d.campaign_id, post: pd?.date });
-    return { id, post_id, post_pending: !!(body?.post && !d.date) };
+    return { id, plan_id: d.plan_id, post_id, post_pending: !!(body?.post && !d.date) };
   });
   // Toplu çekim planı: satır satır influencer + tarih + saat; ortak marka/kampanya/mekan/sorumlu. İsteğe bağlı paylaşım takvimine de ekler.
   R('POST', '/api/shoots/bulk', ({ u, ws, body }) => {
@@ -133,6 +182,9 @@ export function registerShoots(ctx) {
     if (items.length > 200) throw new HttpErr(400, 'Tek seferde en fazla 200 çekim planlanabilir');
     const common = ['brand_id', 'campaign_id', 'assignee_id', 'status', 'location', 'address', 'maps_url', 'contact', 'notes', 'start_time', 'end_time'];
     const P = body.posts && body.posts.enabled !== false ? body.posts : null;
+    let plan = body.plan_id && body.plan_id !== 'new' ? one('SELECT * FROM shoot_plans WHERE id=? AND ws=?', +body.plan_id, ws) : null;
+    if (body.plan_id && body.plan_id !== 'new' && !plan) throw new HttpErr(404, 'Çekim planı bulunamadı');
+    if (plan) { if (body.brand_id && plan.brand_id && +body.brand_id !== plan.brand_id) throw new HttpErr(400, 'Bu çekim planı başka bir markaya ait'); body.brand_id = plan.brand_id; if (!body.campaign_id) body.campaign_id = plan.campaign_id; if (!body.location && !body.address && !body.maps_url) Object.assign(body, { location: plan.location, address: plan.address, maps_url: plan.maps_url }); }
     const rows = items.map((it, i) => {
       try {
         const b = { ...Object.fromEntries(common.map((k) => [k, body[k]])), ...Object.fromEntries(Object.entries(it || {}).filter(([, v]) => v !== '' && v != null)) };
@@ -142,13 +194,22 @@ export function registerShoots(ctx) {
       } catch (e) { throw new HttpErr(e.status || 400, `${i + 1}. satır: ${e.message}`); }
     });
     const ids = []; const postIds = [];
-    for (const r of rows) { const id = insertShoot(u, ws, r.d); ids.push(id); if (r.pd) postIds.push(ctx.insertPost(u, ws, { ...r.pd, shoot_id: id })); }
+    // Toplu plan = bir markaya yönelik çekim listesi: verilen plana eklenir ya da yeni plan açılır
+    let planId = plan?.id || null;
+    if (!planId && rows[0].d.brand_id) planId = createPlan(u, ws, { ...rows[0].d, location: body.location, address: body.address, maps_url: body.maps_url }, body.plan_title);
+    for (const r of rows) { if (planId && r.d.brand_id !== rows[0].d.brand_id) throw new HttpErr(400, 'Bir çekim planındaki tüm çekimler aynı markaya ait olmalı'); }
+    for (const r of rows) { r.d.plan_id = r.d.brand_id ? planId : null; const id = insertShoot(u, ws, r.d); ids.push(id); if (r.pd) postIds.push(ctx.insertPost(u, ws, { ...r.pd, shoot_id: id })); }
     const undated = rows.filter((r) => !r.d.date).length;
     audit(u, ws, 'toplu planla', 'çekim', null, { count: ids.length, undated, posts: postIds.length, brand_id: rows[0].d.brand_id, campaign_id: rows[0].d.campaign_id });
-    return { ok: true, created: ids.length, ids, posts: postIds.length, undated };
+    if (planId) run('UPDATE shoot_plans SET updated_at=? WHERE id=?', now(), planId);
+    return { ok: true, created: ids.length, ids, posts: postIds.length, undated, plan_id: planId };
   });
   R('PUT', '/api/shoots/:id', ({ u, ws, p, body }) => {
     needW(u); const cur = owned('shoots', p.id, ws); const d = clean(ws, body, cur);
+    // plan: açıkça verilen plana taşınır; marka değiştiyse yeni markanın planına geçer; yoksa olduğu planda kalır
+    if (body?.plan_id) d.plan_id = resolvePlan(u, ws, d, body.plan_id === 'new' ? null : body.plan_id, body.plan_id === 'new' ? 'new' : 'latest');
+    else if (d.brand_id !== cur.brand_id || !cur.plan_id) d.plan_id = resolvePlan(u, ws, d, null, 'latest');
+    else d.plan_id = cur.plan_id;
     run(`UPDATE shoots SET ${COLS.map((k) => k + '=?').join(',')}, updated_at=? WHERE id=?`, ...COLS.map((k) => d[k]), now(), cur.id);
     // Bağlı paylaşımlar (çekimden otomatik açılanlar): çekim kayınca aynı gün sayısı kadar kayar, iptal olunca iptal olur. Paylaşılmış olanlara dokunulmaz.
     let posts_moved = 0, posts_cancelled = 0, post_id = null;
@@ -158,6 +219,7 @@ export function registerShoots(ctx) {
     }
     // tarih sonradan girildiyse (ya da düzenlemede istendiyse) ve bağlı paylaşım yoksa paylaşım takvimine eklenir
     if (body?.post && d.date && d.status !== 'iptal' && !one(`SELECT id FROM posts WHERE ws=? AND shoot_id=? AND status<>'iptal'`, ws, cur.id)) { const pd = postDraft(ws, d, body.post); if (pd) post_id = ctx.insertPost(u, ws, { ...pd, shoot_id: cur.id }); }
+    if (cur.plan_id && cur.plan_id !== d.plan_id) ctx.prunePlan(ws, cur.plan_id);
     if (d.status === 'iptal' && cur.status !== 'iptal') posts_cancelled = Number(run(`UPDATE posts SET status='iptal', updated_at=? WHERE ws=? AND shoot_id=? AND status NOT IN ('paylasildi','iptal')`, now(), ws, cur.id).changes);
     if (d.date !== cur.date || d.start_time !== cur.start_time || d.status !== cur.status) audit(u, ws, 'güncelle', 'çekim', cur.id, { date: d.date !== cur.date ? { from: cur.date, to: d.date } : undefined, status: d.status !== cur.status ? { from: cur.status, to: d.status } : undefined, posts_moved, posts_cancelled });
     return { ok: true, posts_moved, posts_cancelled, post_id };
@@ -166,20 +228,34 @@ export function registerShoots(ctx) {
     needW(u); const cur = owned('shoots', p.id, ws);
     const posts_removed = ctx.dropShootPosts(ws, cur.id);
     run('DELETE FROM shoots WHERE id=?', cur.id); audit(u, ws, 'sil', 'çekim', cur.id, { date: cur.date, posts_removed });
-    return { ok: true, posts_removed };
+    return { ok: true, posts_removed, plan_removed: ctx.prunePlan(ws, cur.plan_id) };
   });
 
   // ---- Infy "Çekim Planı" sunumu (Canva'daki şablonla aynı düzen: kapak, ara sayfa, tablo, teşekkürler) ----
   function planRows(ws, q) {
+    if (q.plan_id) { const P = planCtx(ws, q.plan_id); return P.rows; }
     if (!q.brand_id && !q.campaign_id) throw new HttpErr(400, 'Çekim planı için marka ya da kampanya seçin');
     const rows = query(ws, { ...q, active: 1 });
     if (!rows.length) throw new HttpErr(400, 'Seçilen marka/kampanya ve tarihlerde çekim yok');
     return rows;
   }
-  function planHtml(ws, q) {
-    const rows = planRows(ws, q);
-    const brand = q.brand_id ? one('SELECT name, logo_url FROM brands WHERE id=? AND ws=?', +q.brand_id, ws) : one('SELECT b.name, b.logo_url FROM campaigns c JOIN brands b ON b.id=c.brand_id WHERE c.id=? AND c.ws=?', +q.campaign_id, ws);
+  // Plan sunumu: planın iptal olmayan tüm çekimleri (tarihi belirlenecek olanlar en sonda “Tarih belirlenecek”)
+  function planCtx(ws, planId) {
+    const plan = planOf(ws, planId);
+    const rows = all(`${SELECT} WHERE s.ws=? AND s.plan_id=? AND s.status<>'iptal' ORDER BY s.date IS NULL, s.date, COALESCE(s.start_time,'99:99'), s.id`, ws, plan.id);
+    if (!rows.length) throw new HttpErr(400, 'Bu planda henüz çekim yok');
+    return { plan, rows };
+  }
+  function planHtml(ws, q, opts = {}) {
+    const P = q.plan_id ? planCtx(ws, q.plan_id) : null;
+    const rows = P ? P.rows : planRows(ws, q);
+    const brand = P ? { name: P.plan.brand, logo_url: P.plan.brand_logo } : q.brand_id ? one('SELECT name, logo_url FROM brands WHERE id=? AND ws=?', +q.brand_id, ws) : one('SELECT b.name, b.logo_url FROM campaigns c JOIN brands b ON b.id=c.brand_id WHERE c.id=? AND c.ws=?', +q.campaign_id, ws);
+    const campaign = P ? P.plan.campaign : q.campaign_id ? one('SELECT name FROM campaigns WHERE id=? AND ws=?', +q.campaign_id, ws)?.name : '';
+    const locs = []; const seen = new Set();
+    for (const l of [P?.plan, ...rows].filter(Boolean)) { const k = (l.location || '') + '|' + (l.address || ''); if ((l.location || l.address) && !seen.has(k)) { seen.add(k); locs.push(l); } }
     const showLoc = new Set(rows.map((r) => r.location || '')).size > 1;
+    const dated = rows.filter((r) => r.date).map((r) => r.date);
+    const from = P ? dated[0] : q.from; const to = P ? dated.at(-1) : q.to;
     const perPage = 7;
     const pages = Array.from({ length: Math.ceil(rows.length / perPage) }, (_, i) => rows.slice(i * perPage, i * perPage + perPage));
     const logo = brand?.logo_url && (/^\/uploads\//.test(brand.logo_url) || /^https:\/\//.test(brand.logo_url)) ? `<img class="blogo" src="${esc(brand.logo_url)}" alt="">` : `<div class="bname">${esc(brand?.name || '')}</div>`;
@@ -189,8 +265,10 @@ export function registerShoots(ctx) {
       return `<a href="${esc(base + encodeURIComponent(r.handle) + (r.platform === 'instagram' || !r.platform ? '/' : ''))}">${esc(r.handle)}</a>`;
     };
     const time = (r) => r.start_time ? esc(r.start_time + (r.end_time ? '–' + r.end_time : '')) : '—';
-    const title = `${brand?.name || ''} Çekim Planı`;
-    const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>${esc(title)}</title>
+    const mapsOk = (u) => /^https:\/\//i.test(String(u || ''));
+    const locLine = (l) => { const t = esc([l.location, l.address].filter(Boolean).join(' — ')); return mapsOk(l.maps_url) ? `<a href="${esc(l.maps_url)}">${t}</a>` : t; };
+    const title = P?.plan.title || `${brand?.name || ''} Çekim Planı`;
+    const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
 @page{size:1440px 810px;margin:0}
@@ -201,11 +279,13 @@ body{font-family:Figtree,Helvetica,Arial,sans-serif;color:#26101f;-webkit-print-
 .disp{font-family:'Bricolage Grotesque',Figtree,sans-serif;font-weight:800;letter-spacing:-.01em}
 .cover .blob{position:absolute;left:-140px;bottom:-200px;width:760px;height:760px;border-radius:46% 54% 42% 58%/55% 45% 55% 45%;background:#e85bb1}
 .cover .blob img{position:absolute;left:300px;top:300px;width:230px;filter:drop-shadow(0 8px 20px rgba(0,0,0,.18))}
-.cover .right{position:absolute;left:640px;right:60px;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px}
+.cover .right{position:absolute;left:640px;right:60px;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;text-align:center}
 .blogo{max-width:420px;max-height:230px;object-fit:contain}
 .bname{font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:72px;text-align:center;line-height:1.05}
 .tag{background:#db0175;color:#fff;font-size:64px;padding:6px 22px 10px;line-height:1}
+.camp{font-size:30px;font-weight:700;color:#26101f;max-width:640px}
 .period{font-size:26px;color:#5b4a56;font-weight:600}
+.loc{font-size:22px;color:#5b4a56;max-width:660px;line-height:1.35}.loc a{color:#db0175}
 .corner{position:absolute;right:-60px;top:-60px;width:180px;height:180px;background:#db0175;transform:rotate(45deg)}
 .divider{display:flex;align-items:center;justify-content:center;background:#f7f7f7}
 .divider img{position:absolute;width:880px;opacity:.55;left:50%;top:50%;transform:translate(-50%,-50%)}
@@ -216,18 +296,21 @@ table{width:100%;border-collapse:collapse;font-size:25px}
 th{background:#db0175;color:#fff;font-weight:700;letter-spacing:.06em;font-size:21px;padding:18px 16px;border:2px solid #26101f;text-transform:uppercase}
 td{padding:15px 16px;border:2px solid #26101f;text-align:center;font-weight:600}
 td a{color:#26101f;text-decoration:underline;text-underline-offset:4px}
+td.tbd{color:#9a6a86;font-style:italic}
 .foot{position:absolute;left:90px;bottom:34px;font-size:20px;color:#db0175}
 .foot2{position:absolute;right:70px;bottom:26px;height:46px}
 .thanks{background:#db0175;color:#fff}
 .thanks img{position:absolute;right:90px;top:70px;width:190px}
 .thanks h1{position:absolute;left:90px;bottom:200px;font-size:120px;margin:0;color:#fff}
 .thanks p{position:absolute;left:90px;font-size:22px;margin:0}
+${opts.viewer ? screenFit(1440) : ''}
 </style></head><body>
 <section class="pg cover"><div class="corner"></div><div class="blob"><img src="/infy-logo-white.png" alt=""></div>
-<div class="right">${logo}<div class="tag disp">ÇEKİM PLANI</div>${q.from || q.to ? `<div class="period">${esc([q.from && trDay(q.from), q.to && trDay(q.to)].filter(Boolean).join(' – '))}</div>` : ''}</div></section>
+<div class="right">${logo}<div class="tag disp">ÇEKİM PLANI</div>${campaign ? `<div class="camp">${esc(campaign)}</div>` : ''}${from || to ? `<div class="period">${esc([from && trDay(from), to && to !== from && trDay(to)].filter(Boolean).join(' – '))}</div>` : ''}
+${locs.length ? `<div class="loc">📍 ${locs.slice(0, 3).map(locLine).join('<br>')}${locs.length > 3 ? `<br>+${locs.length - 3} konum` : ''}</div>` : ''}</div></section>
 <section class="pg divider"><div class="ring"></div><img src="/infy-logo-yellow.png" alt=""><h1 class="disp">ÇEKİM TARİHLERİ</h1></section>
 ${pages.map((pg) => `<section class="pg table"><table><tr><th>Takipçi sayısı</th><th>Kullanıcı adı</th><th>Tarih</th><th>Saat</th>${showLoc ? '<th>Mekan</th>' : ''}</tr>
-${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td><td>${esc(trDay(r.date))}</td><td>${time(r)}</td>${showLoc ? `<td>${esc(r.location || '—')}</td>` : ''}</tr>`).join('')}</table>
+${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td>${r.date ? `<td>${esc(trDay(r.date))}</td>` : '<td class="tbd">Tarih belirlenecek</td>'}<td>${time(r)}</td>${showLoc ? `<td>${r.location ? (mapsOk(r.maps_url) ? `<a href="${esc(r.maps_url)}">${esc(r.location)}</a>` : esc(r.location)) : '—'}</td>` : ''}</tr>`).join('')}</table>
 <div class="foot">${esc(AGENCY.web)}</div><img class="foot2" src="/infy-logo.png" alt=""></section>`).join('')}
 <section class="pg thanks"><img src="/infy-logo-white.png" alt=""><h1 class="disp">Teşekkürler!</h1><p style="bottom:140px">${esc(AGENCY.email)}</p><p style="bottom:90px">${esc(AGENCY.address)}</p></section>
 </body></html>`;
@@ -237,8 +320,8 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td><td>$
   R('GET', '/api/shoots/plan/pdf', async ({ u, ws, query: q }) => {
     const { html, title, rows } = planHtml(ws, q);
     const pdf = await renderHtmlToPdf(html);
-    audit(u, ws, 'çekim planı pdf indir', 'çekim', null, { rows, brand_id: q.brand_id || null, campaign_id: q.campaign_id || null });
-    return { __pdf: pdf, filename: `${title.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ_ -]+/g, '').trim().replace(/\s+/g, '_') || 'Cekim_Plani'}.pdf` };
+    audit(u, ws, 'çekim planı pdf indir', 'çekim', null, { rows, brand_id: q.brand_id || null, campaign_id: q.campaign_id || null, plan_id: q.plan_id || null });
+    return { __pdf: pdf, filename: fileName(title) };
   });
   R('POST', '/api/shoots/plan/canva', async ({ u, ws, body }) => {
     needW(u);
@@ -247,7 +330,7 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td><td>$
     const pdf = await renderHtmlToPdf(html);
     const des = await CANVA.canvaImport(ws, pdf, title);
     run(`INSERT INTO canva_designs(ws,campaign_id,status,design_id,title,edit_url,view_url,part,parts,source,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      ws, body.campaign_id ? +body.campaign_id : null, 'success', des.id, des.title || title, des.edit_url, des.view_url, 1, 1, 'cekim', u.id, now(), now());
+      ws, body.campaign_id ? +body.campaign_id : (body.plan_id ? one('SELECT campaign_id FROM shoot_plans WHERE id=?', +body.plan_id)?.campaign_id ?? null : null), 'success', des.id, des.title || title, des.edit_url, des.view_url, 1, 1, 'cekim', u.id, now(), now());
     audit(u, ws, 'çekim planını canva’ya aktar', 'çekim', null, { rows, design: des.id });
     return { ok: true, ...des };
   });
@@ -285,8 +368,8 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td><td>$
     const t = tplRow(ws); if (!t) throw new HttpErr(400, 'Önce çekim planı için bir Canva marka şablonu seçip alanları eşleyin.');
     const mapping = JSON.parse(t.mapping || '{}');
     const rows = planRows(ws, body);
-    const brand = body.brand_id ? one('SELECT name, logo_url FROM brands WHERE id=? AND ws=?', +body.brand_id, ws) : one('SELECT b.name, b.logo_url FROM campaigns c JOIN brands b ON b.id=c.brand_id WHERE c.id=? AND c.ws=?', +body.campaign_id, ws);
-    const dates = rows.map((r) => r.date).sort();
+    const brand = body.plan_id ? (({ brand: name, brand_logo: logo_url }) => ({ name, logo_url }))(planOf(ws, body.plan_id)) : body.brand_id ? one('SELECT name, logo_url FROM brands WHERE id=? AND ws=?', +body.brand_id, ws) : one('SELECT b.name, b.logo_url FROM campaigns c JOIN brands b ON b.id=c.brand_id WHERE c.id=? AND c.ws=?', +body.campaign_id, ws);
+    const dates = rows.map((r) => r.date).filter(Boolean).sort(); if (!dates.length) dates.push(new Date().toISOString().slice(0, 10));
     const from = isDate(body.from) && body.from > dates[0] ? body.from : dates[0]; const to = isDate(body.to) && body.to < dates.at(-1) ? body.to : dates.at(-1);
     const general = {
       marka: brand?.name || '—', baslik: `${brand?.name || ''} Çekim Planı`.trim(), donem: from === to ? trDay(from) : `${trDay(from)} – ${trDay(to)}`,
@@ -294,7 +377,7 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td><td>$
     };
     const PLAT = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' };
     const vals = (r) => ({
-      kullanici: r.handle ? '@' + r.handle : r.influencer || r.title || '—', ad: r.influencer || r.title || '—', takipci: fmtN(r.followers), tarih: trDay(r.date),
+      kullanici: r.handle ? '@' + r.handle : r.influencer || r.title || '—', ad: r.influencer || r.title || '—', takipci: fmtN(r.followers), tarih: r.date ? trDay(r.date) : 'Tarih belirlenecek',
       saat: r.start_time ? r.start_time + (r.end_time ? '–' + r.end_time : '') : '—', mekan: r.location || '—', adres: r.address || '—', platform: PLAT[r.platform] || r.platform || '—',
     });
     const slots = shootSlots(mapping);
@@ -332,4 +415,81 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td><td>$
     if (rows.some((r) => r.status === 'in_progress' && r.job_id) && CANVA?.canvaConnected?.(ws)) { await CANVA.canvaRefreshPending(ws, rows); rows = q(); }
     return rows.map(({ job_id, ...r }) => r);
   });
+
+  // ---- Çekim planları ----
+  R('GET', '/api/shoot-plans', ({ ws, query: q }) => {
+    const where = ['p.ws=?']; const args = [ws];
+    if (q.brand_id) { where.push('p.brand_id=?'); args.push(+q.brand_id); }
+    if (q.campaign_id) { where.push('p.campaign_id=?'); args.push(+q.campaign_id); }
+    return all(`${PLAN_SELECT} WHERE ${where.join(' AND ')} ORDER BY n=0, COALESCE(last_date, substr(p.updated_at,1,10)) DESC, p.id DESC LIMIT 500`, ...args).map(({ info, ...p }) => p);
+  });
+  R('GET', '/api/shoot-plans/:id', ({ ws, p }) => {
+    const plan = planOf(ws, p.id);
+    const rows = all(`${SELECT} WHERE s.ws=? AND s.plan_id=? ORDER BY s.date IS NULL, s.date, COALESCE(s.start_time,'99:99'), s.id`, ws, plan.id);
+    const camp = plan.campaign_id ? one('SELECT c.brief, q.ad_usage_months FROM campaigns c LEFT JOIN quotes q ON q.id=c.quote_id WHERE c.id=?', plan.campaign_id) : null;
+    return { plan: { ...plan, info: { ...INFO_DEFAULTS(camp), ...JSON.parse(plan.info || '{}') } }, rows, campaign_brief: camp?.brief || '', statuses: STATUS };
+  });
+  const planBody = (ws, b, cur = {}) => {
+    const v = (k) => (b[k] !== undefined ? b[k] : cur[k]);
+    const t = (k, n) => String(v(k) ?? '').trim().slice(0, n);
+    const brand_id = v('brand_id') ? +v('brand_id') : null; if (!brand_id) throw new HttpErr(400, 'Çekim planı için marka seçin'); owned('brands', brand_id, ws);
+    const campaign_id = v('campaign_id') ? +v('campaign_id') : null; if (campaign_id) { const c = owned('campaigns', campaign_id, ws); if (c.brand_id && c.brand_id !== brand_id) throw new HttpErr(400, 'Seçilen kampanya bu markanın değil'); }
+    const assignee_id = v('assignee_id') ? +v('assignee_id') : null;
+    const maps = t('maps_url', 500); if (maps && !/^https:\/\//i.test(maps)) throw new HttpErr(400, 'Harita bağlantısı https:// ile başlamalı');
+    return { brand_id, campaign_id, assignee_id, title: t('title', 160), location: t('location', 200), address: t('address', 400), maps_url: maps, notes: t('notes', 3000),
+      info: b.info !== undefined ? JSON.stringify(cleanInfo(b.info, HttpErr)) : cur.info ?? null };
+  };
+  R('POST', '/api/shoot-plans', ({ u, ws, body }) => {
+    needW(u); const d = planBody(ws, body || {});
+    const id = createPlan(u, ws, d, d.title);
+    run('UPDATE shoot_plans SET notes=?, info=? WHERE id=?', d.notes, d.info, id);
+    audit(u, ws, 'oluştur', 'çekim planı', id, { brand_id: d.brand_id }); return { id };
+  });
+  R('PUT', '/api/shoot-plans/:id', ({ u, ws, p, body }) => {
+    needW(u); const cur = owned('shoot_plans', p.id, ws); const d = planBody(ws, body || {}, cur);
+    if (d.brand_id !== cur.brand_id && one('SELECT id FROM shoots WHERE plan_id=? LIMIT 1', cur.id)) throw new HttpErr(400, 'Çekimi olan planın markası değiştirilemez; çekimleri olan bir plan yalnızca kendi markasına aittir');
+    if (!d.title) d.title = defTitle(ws, d.brand_id, d.campaign_id);
+    run('UPDATE shoot_plans SET brand_id=?, campaign_id=?, assignee_id=?, title=?, location=?, address=?, maps_url=?, notes=?, info=?, updated_at=? WHERE id=?', d.brand_id, d.campaign_id, d.assignee_id, d.title, d.location, d.address, d.maps_url, d.notes, d.info, now(), cur.id);
+    // planın mekanı/kampanyası değişince, plandaki aynı (ya da boş) değerli çekimler de güncellenir; çekime özel girilen farklı mekan korunur
+    let moved = 0;
+    for (const k of ['location', 'address', 'maps_url']) if (body[k] !== undefined && d[k] !== (cur[k] || '')) moved += Number(run(`UPDATE shoots SET ${k}=?, updated_at=? WHERE plan_id=? AND (${k} IS NULL OR ${k}='' OR ${k}=?)`, d[k], now(), cur.id, cur[k] || '').changes);
+    if (body.campaign_id !== undefined && d.campaign_id !== cur.campaign_id) run('UPDATE shoots SET campaign_id=?, updated_at=? WHERE plan_id=? AND campaign_id IS ?', d.campaign_id, now(), cur.id, cur.campaign_id);
+    audit(u, ws, 'güncelle', 'çekim planı', cur.id, { fields: Object.keys(body || {}) }); return { ok: true, shoots_updated: moved };
+  });
+  R('DELETE', '/api/shoot-plans/:id', ({ u, ws, p }) => {
+    needW(u); const cur = owned('shoot_plans', p.id, ws);
+    let posts_removed = 0; const ids = all('SELECT id FROM shoots WHERE plan_id=? AND ws=?', cur.id, ws).map((x) => x.id);
+    for (const id of ids) { posts_removed += ctx.dropShootPosts(ws, id); run('DELETE FROM shoots WHERE id=?', id); }
+    ctx.shareRevokeAll?.(ws, 'shoot_plan', cur.id); ctx.shareRevokeAll?.(ws, 'shoot_info', cur.id);
+    run('DELETE FROM shoot_plans WHERE id=?', cur.id); audit(u, ws, 'sil', 'çekim planı', cur.id, { shoots: ids.length, posts_removed });
+    return { ok: true, shoots_removed: ids.length, posts_removed };
+  });
+  R('GET', '/api/shoot-plans/:id/preview', ({ ws, p }) => ({ __html: planHtml(ws, { plan_id: p.id }).html }));
+  R('GET', '/api/shoot-plans/:id/pdf', async ({ u, ws, p }) => {
+    const { html, title, rows } = planHtml(ws, { plan_id: p.id });
+    const pdf = await renderHtmlToPdf(html); audit(u, ws, 'çekim planı pdf indir', 'çekim planı', +p.id, { rows });
+    return { __pdf: pdf, filename: fileName(title) };
+  });
+  // Çekim bilgisi: mutabakat + brief + tıklanabilir konum (dikey, Infy şablonu)
+  const infoDoc = (ws, id, opts = {}) => { const plan = planOf(ws, id); const camp = plan.campaign_id ? one('SELECT c.brief, q.ad_usage_months FROM campaigns c LEFT JOIN quotes q ON q.id=c.quote_id WHERE c.id=?', plan.campaign_id) : null;
+    const rows = all(`${SELECT} WHERE s.ws=? AND s.plan_id=? AND s.status<>'iptal' ORDER BY s.date IS NULL, s.date, s.id`, ws, plan.id);
+    return infoHtml({ plan, info: { ...INFO_DEFAULTS(camp), ...JSON.parse(plan.info || '{}') }, rows, agency: AGENCY, viewer: opts.viewer }); };
+  R('GET', '/api/shoot-plans/:id/info/preview', ({ ws, p }) => ({ __html: infoDoc(ws, p.id).html }));
+  R('GET', '/api/shoot-plans/:id/info/pdf', async ({ u, ws, p }) => {
+    const { html, title } = infoDoc(ws, p.id); const pdf = await renderHtmlToPdf(html);
+    audit(u, ws, 'çekim bilgisi pdf indir', 'çekim planı', +p.id); return { __pdf: pdf, filename: fileName(title) };
+  });
+  R('POST', '/api/shoot-plans/:id/info/canva', async ({ u, ws, p }) => {
+    needW(u);
+    if (!CANVA?.canvaConnected?.(ws)) throw new HttpErr(400, 'Canva bağlı değil. Ayarlar › Entegrasyonlar’dan Canva’ya bağlanınca çekim bilgisi Canva’da düzenlenebilir tasarım olarak açılır. Şimdilik PDF’i indirip Canva’ya sürükleyebilirsiniz.');
+    const plan = planOf(ws, p.id); const { html, title } = infoDoc(ws, p.id);
+    const des = await CANVA.canvaImport(ws, await renderHtmlToPdf(html), title);
+    run(`INSERT INTO canva_designs(ws,campaign_id,status,design_id,title,edit_url,view_url,part,parts,source,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ws, plan.campaign_id || null, 'success', des.id, des.title || title, des.edit_url, des.view_url, 1, 1, 'cekim_bilgisi', u.id, now(), now());
+    audit(u, ws, 'çekim bilgisini canva’ya aktar', 'çekim planı', plan.id, { design: des.id }); return { ok: true, ...des };
+  });
+  // Markaya özel bağlantılar
+  const shareCheck = (u, ws, id, read) => { if (!read) needW(u); owned('shoot_plans', id, ws); };
+  ctx.shareKind?.('shoot_plan', { label: 'çekim planı', check: shareCheck, render: (ws, id, o) => planHtml(ws, { plan_id: id }, o) });
+  ctx.shareKind?.('shoot_info', { label: 'çekim bilgisi', check: shareCheck, render: (ws, id, o) => infoDoc(ws, id, o) });
 }

@@ -128,6 +128,11 @@ export const CSP_DOC = [
   "font-src https://fonts.gstatic.com data:", "img-src 'self' data: https:", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'",
   'sandbox allow-scripts allow-modals allow-popups',
 ].join('; ');
+// Markaya giden özel bağlantı sayfası (/s/<token>): betik yok, yalnızca ajansın ürettiği belge + "PDF indir" bağlantısı
+export const CSP_SHARE = [
+  "default-src 'none'", "style-src 'unsafe-inline' https://fonts.googleapis.com", "font-src https://fonts.gstatic.com data:", "img-src 'self' data: https:",
+  "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+].join('; ');
 // Chromium PDF üretimi: dış/yerel kaynak yok (görseller önceden data: olarak gömülür)
 export const CSP_PDF = "default-src 'none'; img-src data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:";
 export function baseHeaders(https) {
