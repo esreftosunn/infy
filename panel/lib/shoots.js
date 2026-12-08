@@ -10,7 +10,7 @@ const AGENCY = {
   web: process.env.AGENCY_WEB || 'www.infy.com.tr',
 };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+const isDate = (v) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) return false; const t = new Date(v + 'T12:00:00Z'); return !isNaN(t) && t.toISOString().slice(0, 10) === v; };
 const isTime = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ''));
 const trDay = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString('tr-TR', { day: '2-digit', month: 'long', weekday: 'long', timeZone: 'UTC' }).replace(/^(\d+ \S+) (\S+)$/, '$1 $2');
 const fmtN = (n) => n == null ? '—' : Number(n).toLocaleString('tr-TR');
@@ -61,7 +61,8 @@ export function registerShoots(ctx) {
   const SELECT = `SELECT s.*, i.name influencer, i.photo_url influencer_photo, b.name brand, b.logo_url brand_logo, c.name campaign, us.name assignee,
       (SELECT a.handle FROM accounts a WHERE a.influencer_id=s.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC LIMIT 1) handle,
       (SELECT a.platform FROM accounts a WHERE a.influencer_id=s.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC LIMIT 1) platform,
-      (SELECT a.followers FROM accounts a WHERE a.influencer_id=s.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC LIMIT 1) followers
+      (SELECT a.followers FROM accounts a WHERE a.influencer_id=s.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC LIMIT 1) followers,
+      (SELECT COUNT(*) FROM posts po WHERE po.ws=s.ws AND po.shoot_id=s.id AND po.status<>'iptal') post_count
     FROM shoots s LEFT JOIN influencers i ON i.id=s.influencer_id LEFT JOIN brands b ON b.id=s.brand_id LEFT JOIN campaigns c ON c.id=s.campaign_id LEFT JOIN users us ON us.id=s.assignee_id`;
   function query(ws, q = {}) {
     const where = ['s.ws=?']; const args = [ws];
@@ -70,6 +71,8 @@ export function registerShoots(ctx) {
     for (const [k, col] of [['brand_id', 's.brand_id'], ['campaign_id', 's.campaign_id'], ['influencer_id', 's.influencer_id'], ['assignee_id', 's.assignee_id']]) if (q[k]) { where.push(col + '=?'); args.push(+q[k]); }
     if (q.status && STATUS[q.status]) { where.push('s.status=?'); args.push(q.status); }
     if (q.active) where.push("s.status NOT IN ('iptal')");
+    // tarihi henüz belirlenmemiş çekimler ayrı listelenir; takvim/plan/sunum yalnızca tarihli çekimleri alır
+    where.push(q.undated ? 's.date IS NULL' : 's.date IS NOT NULL');
     return all(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY s.date, COALESCE(s.start_time,'99:99'), s.id LIMIT 2000`, ...args);
   }
   ctx.upcomingShoots = (ws, from, to) => query(ws, { from, to, active: 1 });
@@ -81,7 +84,7 @@ export function registerShoots(ctx) {
 
   function clean(ws, b, cur = {}) {
     const v = (k) => (b[k] !== undefined ? b[k] : cur[k]);
-    const date = v('date'); if (!isDate(date)) throw new HttpErr(400, 'Çekim tarihi gerekli');
+    const rawDate = v('date'); const date = rawDate ? String(rawDate) : null; if (date && !isDate(date)) throw new HttpErr(400, 'Çekim tarihi YYYY-AA-GG biçiminde olmalı');
     const start = v('start_time') || null; const end = v('end_time') || null;
     if (start && !isTime(start)) throw new HttpErr(400, 'Başlangıç saati SS:DD biçiminde olmalı');
     if (end && !isTime(end)) throw new HttpErr(400, 'Bitiş saati SS:DD biçiminde olmalı');
@@ -101,13 +104,14 @@ export function registerShoots(ctx) {
   }
   const COLS = ['date', 'start_time', 'end_time', 'influencer_id', 'campaign_id', 'brand_id', 'assignee_id', 'status', 'title', 'location', 'address', 'maps_url', 'contact', 'notes'];
 
-  R('GET', '/api/shoots', ({ ws, query: q }) => ({ rows: query(ws, q), statuses: STATUS }));
+  R('GET', '/api/shoots', ({ ws, query: q }) => ({ rows: query(ws, q), undated: q.undated ? undefined : query(ws, { ...q, from: null, to: null, undated: 1 }), statuses: STATUS }));
   R('GET', '/api/team', ({ ws }) => all('SELECT id, name FROM users WHERE COALESCE(disabled,0)=0 ORDER BY name'));
   const insertShoot = (u, ws, d) => run(`INSERT INTO shoots(ws,${COLS.join(',')},created_by,created_at,updated_at) VALUES(?,${COLS.map(() => '?').join(',')},?,?,?)`, ws, ...COLS.map((k) => d[k]), u.id, now(), now()).lastInsertRowid;
   const addDays = (iso, n) => { const t = new Date(iso + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
   // Çekimden paylaşım takvimine: aynı influencer + marka/kampanya, paylaşım tarihi = verilen tarih ya da çekim + N gün
   function postDraft(ws, d, p = {}) {
     if (!ctx.validatePost) throw new HttpErr(500, 'Paylaşım takvimi hazır değil');
+    if (!d.date) return null; // çekim tarihi yoksa paylaşım, tarih girilince açılır
     const off = Number.isFinite(+p.offset_days) ? Math.max(0, Math.min(90, Math.round(+p.offset_days))) : 3;
     const date = isDate(p.date) ? p.date : addDays(d.date, off);
     if (date < d.date) throw new HttpErr(400, 'Paylaşım tarihi çekim tarihinden önce olamaz');
@@ -119,13 +123,13 @@ export function registerShoots(ctx) {
     const id = insertShoot(u, ws, d);
     const post_id = pd ? ctx.insertPost(u, ws, { ...pd, shoot_id: id }) : null;
     audit(u, ws, 'oluştur', 'çekim', id, { date: d.date, influencer_id: d.influencer_id, campaign_id: d.campaign_id, post: pd?.date });
-    return { id, post_id };
+    return { id, post_id, post_pending: !!(body?.post && !d.date) };
   });
   // Toplu çekim planı: satır satır influencer + tarih + saat; ortak marka/kampanya/mekan/sorumlu. İsteğe bağlı paylaşım takvimine de ekler.
   R('POST', '/api/shoots/bulk', ({ u, ws, body }) => {
     needW(u);
     const items = Array.isArray(body?.items) ? body.items : [];
-    if (!items.length) throw new HttpErr(400, 'En az bir influencer seçip tarih verin');
+    if (!items.length) throw new HttpErr(400, 'En az bir influencer seçin');
     if (items.length > 200) throw new HttpErr(400, 'Tek seferde en fazla 200 çekim planlanabilir');
     const common = ['brand_id', 'campaign_id', 'assignee_id', 'status', 'location', 'address', 'maps_url', 'contact', 'notes', 'start_time', 'end_time'];
     const P = body.posts && body.posts.enabled !== false ? body.posts : null;
@@ -139,21 +143,24 @@ export function registerShoots(ctx) {
     });
     const ids = []; const postIds = [];
     for (const r of rows) { const id = insertShoot(u, ws, r.d); ids.push(id); if (r.pd) postIds.push(ctx.insertPost(u, ws, { ...r.pd, shoot_id: id })); }
-    audit(u, ws, 'toplu planla', 'çekim', null, { count: ids.length, posts: postIds.length, brand_id: rows[0].d.brand_id, campaign_id: rows[0].d.campaign_id });
-    return { ok: true, created: ids.length, ids, posts: postIds.length };
+    const undated = rows.filter((r) => !r.d.date).length;
+    audit(u, ws, 'toplu planla', 'çekim', null, { count: ids.length, undated, posts: postIds.length, brand_id: rows[0].d.brand_id, campaign_id: rows[0].d.campaign_id });
+    return { ok: true, created: ids.length, ids, posts: postIds.length, undated };
   });
   R('PUT', '/api/shoots/:id', ({ u, ws, p, body }) => {
     needW(u); const cur = owned('shoots', p.id, ws); const d = clean(ws, body, cur);
     run(`UPDATE shoots SET ${COLS.map((k) => k + '=?').join(',')}, updated_at=? WHERE id=?`, ...COLS.map((k) => d[k]), now(), cur.id);
     // Bağlı paylaşımlar (çekimden otomatik açılanlar): çekim kayınca aynı gün sayısı kadar kayar, iptal olunca iptal olur. Paylaşılmış olanlara dokunulmaz.
-    let posts_moved = 0, posts_cancelled = 0;
-    if (d.date !== cur.date) {
+    let posts_moved = 0, posts_cancelled = 0, post_id = null;
+    if (d.date && cur.date && d.date !== cur.date) {
       const delta = Math.round((Date.parse(d.date + 'T12:00:00Z') - Date.parse(cur.date + 'T12:00:00Z')) / 864e5);
       posts_moved = Number(run(`UPDATE posts SET date=date(date, ?), updated_at=? WHERE ws=? AND shoot_id=? AND status NOT IN ('paylasildi','iptal')`, `${delta >= 0 ? '+' : ''}${delta} days`, now(), ws, cur.id).changes);
     }
+    // tarih sonradan girildiyse (ya da düzenlemede istendiyse) ve bağlı paylaşım yoksa paylaşım takvimine eklenir
+    if (body?.post && d.date && d.status !== 'iptal' && !one(`SELECT id FROM posts WHERE ws=? AND shoot_id=? AND status<>'iptal'`, ws, cur.id)) { const pd = postDraft(ws, d, body.post); if (pd) post_id = ctx.insertPost(u, ws, { ...pd, shoot_id: cur.id }); }
     if (d.status === 'iptal' && cur.status !== 'iptal') posts_cancelled = Number(run(`UPDATE posts SET status='iptal', updated_at=? WHERE ws=? AND shoot_id=? AND status NOT IN ('paylasildi','iptal')`, now(), ws, cur.id).changes);
     if (d.date !== cur.date || d.start_time !== cur.start_time || d.status !== cur.status) audit(u, ws, 'güncelle', 'çekim', cur.id, { date: d.date !== cur.date ? { from: cur.date, to: d.date } : undefined, status: d.status !== cur.status ? { from: cur.status, to: d.status } : undefined, posts_moved, posts_cancelled });
-    return { ok: true, posts_moved, posts_cancelled };
+    return { ok: true, posts_moved, posts_cancelled, post_id };
   });
   R('DELETE', '/api/shoots/:id', ({ u, ws, p }) => {
     needW(u); const cur = owned('shoots', p.id, ws);

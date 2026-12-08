@@ -354,6 +354,22 @@ ok('Yapılacaklar: 3 bölüm, alt maddeler, düzenleme/silme, 7 gün sonra otoma
   assert.equal((await call('own', '/shoots/plan?from=2026-12-01')).s, 400, 'marka/kampanya seçilmeden plan yok');
   assert.equal((await call('own', '/shoots/' + s1, null, 'DELETE')).s, 200);
   assert.equal((await call('own', '/shoots/' + s2, null, 'DELETE')).s, 200);
+  // Tarihi sonra belirlenecek çekim: tarihsiz kaydedilir, takvimde değil “undated” listesinde durur; tarih girilince yerleşir ve istenirse paylaşım açılır
+  { const ub = await call('own', '/shoots/bulk', { brand_id: br0.id, location: 'Bağdat Cd.', posts: { enabled: true, offset_days: 2, content_type: 'reels' }, items: [{ influencer_id: inf0.id }, { influencer_id: inf0.id, date: '2027-02-01', start_time: '10:00' }] });
+    assert.equal(ub.s, 200, JSON.stringify(ub.d)); assert.equal(ub.d.created, 2); assert.equal(ub.d.undated, 1); assert.equal(ub.d.posts, 1, 'tarihsiz satıra paylaşım açılmaz');
+    const [uid, did] = ub.d.ids;
+    const lst = (await call('own', '/shoots?from=2027-01-01&to=2027-12-31')).d;
+    assert.deepEqual(lst.rows.map((x) => x.id), [did]); assert.ok(lst.undated.some((x) => x.id === uid && x.date === null && x.location === 'Bağdat Cd.' && x.post_count === 0));
+    const one1 = await call('own', '/shoots', { influencer_id: inf0.id, start_time: '15:00', post: { offset_days: 3 } }); assert.equal(one1.s, 200); assert.equal(one1.d.post_id, null); assert.equal(one1.d.post_pending, true);
+    assert.equal((await call('own', '/shoots/' + uid, { date: '2027-03-05', start_time: '11:00', end_time: '12:30', post: { offset_days: 3, content_type: 'reels' } }, 'PUT')).d.post_id > 0, true);
+    const moved = (await call('own', '/shoots?from=2027-03-05&to=2027-03-05')).d; assert.equal(moved.rows[0].id, uid); assert.equal(moved.rows[0].start_time, '11:00'); assert.equal(moved.rows[0].post_count, 1);
+    assert.equal((await call('own', '/posts?from=2027-03-08&to=2027-03-08')).d.rows.filter((x) => x.shoot_id === uid).length, 1, 'tarih girilince paylaşım çekim + 3 gün');
+    assert.equal((await call('own', '/shoots/' + uid, { date: '2027-03-06', post: { offset_days: 3 } }, 'PUT')).d.post_id, null, 'bağlı paylaşım varken ikinci açılmaz');
+    assert.equal((await call('own', '/posts?from=2027-03-09&to=2027-03-09')).d.rows.filter((x) => x.shoot_id === uid).length, 1, 'tarih değişince bağlı paylaşım kayar');
+    assert.equal((await call('own', '/shoots/' + did, { date: '' }, 'PUT')).s, 200, 'tarih sonradan kaldırılabilir');
+    assert.ok((await call('own', '/shoots?from=2027-01-01&to=2027-12-31')).d.undated.some((x) => x.id === did));
+    assert.equal((await call('own', '/shoots/' + did, { date: '2027-02-31' }, 'PUT')).s, 400);
+    for (const id of [uid, did, one1.d.id]) assert.equal((await call('own', '/shoots/' + id, null, 'DELETE')).s, 200); }
   // Toplu çekim planı: satır satır influencer + tarih + saat, ortak marka/mekan; paylaşım takvimine otomatik düşer
   { const infsAll = (await call('own', '/influencers')).d; const [ia, ib] = [infsAll[0], infsAll[1]];
     assert.equal((await call('own', '/shoots/bulk', { items: [] })).s, 400);

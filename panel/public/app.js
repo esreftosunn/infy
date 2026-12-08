@@ -287,7 +287,8 @@ async function shootsPage(_id, _sub, qs = {}) {
   const qp = new URLSearchParams(Object.entries({ from, to, ...f }).filter(([, v]) => v)).toString();
   const W = can('campaign.w') || can('deliv.w');
   const [d, brandsL, camps, infs, team, ctpl, cdes] = await Promise.all([api('/shoots?' + qp), api('/brands'), api('/campaigns'), api('/influencers'), api('/team'), W ? api('/shoots/canva/template').catch(() => null) : null, W ? api('/shoots/canva/designs').catch(() => []) : []]);
-  SH_CTX = { rows: d.rows, brandsL, camps, infs, team, from, to, f };
+  const undated = d.undated || [];
+  SH_CTX = { rows: d.rows, undated, brandsL, camps, infs, team, from, to, f };
   const opt = (list, sel, lab = (x) => x.name) => list.map((x) => `<option value="${x.id}" ${String(sel) === String(x.id) ? 'selected' : ''}>${esc(lab(x))}</option>`).join('');
   const handle = (s) => hlink(s);
   const place = (s) => s.location || s.address ? (s.maps_url ? `<a href="${esc(safeUrl(s.maps_url))}" target="_blank" rel="noopener">${esc(s.location || s.address)}</a>` : esc(s.location || s.address)) : '';
@@ -320,6 +321,7 @@ async function shootsPage(_id, _sub, qs = {}) {
     <select name="influencer_id"><option value="">Tüm influencerlar</option>${opt(infs, f.influencer_id)}</select>
     <select name="assignee_id"><option value="">Tüm sorumlular</option>${opt(team, f.assignee_id)}</select>
   </form>
+  ${undatedCard(undated, W)}
   ${W && view !== 'ay' ? `<div class="row" style="margin:6px 0">${bsAllBox('shoots', d.rows.map((x) => x.id))}<span class="muted">Bu görünümdeki tüm çekimleri seç</span></div>${bsBar('shoots', 'çekim')}` : ''}
   ${body}
   <div class="card plancard"><h3>Çekim planı (Infy şablonu)</h3>
@@ -328,6 +330,27 @@ async function shootsPage(_id, _sub, qs = {}) {
     <p class="muted" style="margin:4px 0 0">“Canva'da düzenle”, sunumu Canva hesabınıza düzenlenebilir tasarım olarak aktarır; düzenleyip Canva'dan paylaşabilirsiniz (Canva bağlantısı gerekir). “Tabloyu kopyala” satırları Canva'daki mevcut tablonuza yapıştırmak içindir.</p>` : ''}</div>
   ${W ? shootCanvaTplCard(ctpl, cdes, planReady) : ''}`);
 }
+// Tarihi henüz belirlenmemiş çekimler: plan kaydedilir, tarih/saat sonradan satırda girilir
+function undatedCard(rows, W) {
+  if (!rows.length) return '';
+  return `<div class="card" id="undated"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Tarihi belirlenecek çekimler <span class="pill w">${rows.length}</span></h3>
+    ${W ? `<label class="row" style="margin:0;gap:6px"><input type="checkbox" id="udPost" checked> Tarih girilince paylaşım takvimine de ekle (çekimden 3 gün sonra, Reels)</label>` : ''}</div>
+    <p class="muted" style="margin:4px 0 8px">Bu çekimler takvimde görünmez. Tarihi ve saati girip “Kaydet”e basınca ilgili güne yerleşir.</p>
+    <table class="sptab"><tr><th>Influencer</th><th>Marka · kampanya</th><th>Mekan</th>${W ? '<th>Tarih</th><th>Başlangıç</th><th>Bitiş</th><th></th>' : ''}</tr>
+    ${rows.map((s) => `<tr data-id="${s.id}"><td><div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar({ name: s.influencer || s.title, photo_url: s.influencer_photo })}<div><b>${esc(s.influencer || s.title || '')}</b><div>${hlink(s)}</div></div></div></td>
+      <td class="muted">${esc([s.brand, s.campaign].filter(Boolean).join(' · ') || '—')}</td><td class="muted">${esc(s.location || s.address || '—')}</td>
+      ${W ? `<td><input type="date" data-f="date" aria-label="${esc(s.influencer || s.title || '')} çekim tarihi"></td><td><input type="time" data-f="start_time" value="${esc(s.start_time || '')}" aria-label="Başlangıç saati"></td><td><input type="time" data-f="end_time" value="${esc(s.end_time || '')}" aria-label="Bitiş saati"></td>
+      <td class="nw"><button class="btn s p" onclick="A.udSave(${s.id},this)">Kaydet</button> <button class="btn s" onclick="A.shootEdit(${s.id})">Düzenle</button></td>` : ''}</tr>`).join('')}</table></div>`;
+}
+A.udSave = async (id, btn) => {
+  const tr = btn.closest('tr'); const g = (k) => tr.querySelector(`[data-f=${k}]`).value;
+  if (!g('date')) { toast('Önce çekim tarihini seçin'); tr.querySelector('[data-f=date]').focus(); return; }
+  const cur = SH_CTX.undated.find((x) => x.id === id) || {};
+  const body = { date: g('date'), start_time: g('start_time'), end_time: g('end_time') };
+  if ($('#udPost')?.checked && !cur.post_count) body.post = { offset_days: 3, content_type: 'reels', platform: poPlatFor('reels') };
+  btn.disabled = true;
+  try { const r = await api('/shoots/' + id, { method: 'PUT', body }); toast(`Çekim ${shootDay(body.date)} gününe yerleşti${r.post_id ? ' · paylaşım takvime düştü' : ''}`); route(); } finally { if (btn.isConnected) btn.disabled = false; }
+};
 // Çekim planı · Canva marka şablonuyla (Autofill): şablon seç, alanları eşle, seçili marka/kampanyanın çekimleriyle doldur
 function shootCanvaTplCard(ct, designs, planReady) {
   const t = ct?.template;
@@ -378,12 +401,12 @@ A.shootNav = (dir) => {
 };
 A.shootFilter = (form) => { sessionStorage.sf = JSON.stringify(Object.fromEntries(Object.entries(formData(form)).filter(([, v]) => v))); route(); };
 A.shootNew = (date) => A.shootForm({ date: date || isoD(new Date()), status: 'planlandi', brand_id: SH_CTX?.f.brand_id, campaign_id: SH_CTX?.f.campaign_id, assignee_id: ME.user.id });
-A.shootEdit = (id) => A.shootForm(SH_CTX.rows.find((x) => x.id === id));
+A.shootEdit = (id) => A.shootForm(SH_CTX.rows.find((x) => x.id === id) || SH_CTX.undated.find((x) => x.id === id));
 A.shootForm = (s) => {
   const { brandsL, camps, infs, team } = SH_CTX;
   const opt = (list, sel) => list.map((x) => `<option value="${x.id}" ${String(sel ?? '') === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
   $('#sform').innerHTML = `<form class="card form" id="shform"><h3 style="grid-column:1/-1;margin:0">${s.id ? 'Çekimi düzenle' : 'Yeni çekim'}</h3>
-    <label>Tarih*<input type="date" name="date" value="${esc(s.date || '')}" required></label>
+    <label>Tarih <span class="muted">(boş bırakılabilir)</span><input type="date" name="date" value="${esc(s.date || '')}"></label>
     <label>Başlangıç saati<input type="time" name="start_time" value="${esc(s.start_time || '')}"></label>
     <label>Bitiş saati<input type="time" name="end_time" value="${esc(s.end_time || '')}"></label>
     <label>Durum<select name="status">${Object.entries(SH_ST).map(([k, [t]]) => `<option value="${k}" ${s.status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -397,7 +420,7 @@ A.shootForm = (s) => {
     <label>Mekanda iletişim<input name="contact" value="${esc(s.contact || '')}" placeholder="Ad, telefon"></label>
     <label>Başlık (influencer yoksa)<input name="title" value="${esc(s.title || '')}" placeholder="ör. Ürün çekimi"></label>
     <label style="grid-column:1/-1">Not<textarea name="notes" rows="2">${esc(s.notes || '')}</textarea></label>
-    ${s.id ? '' : `<div class="sppost" style="grid-column:1/-1"><label class="row" style="margin:0;gap:6px"><input type="checkbox" name="post_on" value="1" checked> Paylaşım takvimine de ekle</label><label class="row" style="margin:0;gap:6px">Paylaşım tarihi <input type="date" name="post_date"></label><label class="row" style="margin:0;gap:6px">İçerik <select name="post_type">${poTypeOpts('reels')}</select></label><span class="muted">Tarih boşsa çekimden 3 gün sonra</span></div>`}
+    ${s.id && s.post_count ? '' : `<div class="sppost" style="grid-column:1/-1"><label class="row" style="margin:0;gap:6px"><input type="checkbox" name="post_on" value="1" ${s.id && s.date ? '' : 'checked'}> Paylaşım takvimine de ekle${s.date ? '' : ' (tarih girilince)'}</label><label class="row" style="margin:0;gap:6px">Paylaşım tarihi <input type="date" name="post_date"></label><label class="row" style="margin:0;gap:6px">İçerik <select name="post_type">${poTypeOpts('reels')}</select></label><span class="muted">Tarih boşsa çekimden 3 gün sonra</span></div>`}
     <div class="row" style="grid-column:1/-1;margin:0"><button class="btn p">Kaydet</button><button type="button" class="btn" onclick="$('#sform').innerHTML=''">Vazgeç</button>${s.id ? `<span class="grow"></span><button type="button" class="btn" onclick="A.shootDel(${s.id})">Sil</button>` : ''}</div></form>`;
   const shList = () => {
     const cur = +$('#shInf').value || null; const ci = infs.find((x) => x.id === cur);
@@ -411,9 +434,10 @@ A.shootForm = (s) => {
   shList();
   $('#shform').onsubmit = async (e) => {
     e.preventDefault(); const { post_on, post_date, post_type, ...b } = formData(e.target);
-    if (!s.id && post_on && (b.influencer_id || b.title)) b.post = { date: post_date || null, offset_days: 3, content_type: post_type, platform: poPlatFor(post_type) };
+    if (post_on && (b.influencer_id || b.title) && !(s.id && s.post_count)) b.post = { date: post_date || null, offset_days: 3, content_type: post_type, platform: poPlatFor(post_type) };
     const r = s.id ? await api('/shoots/' + s.id, { method: 'PUT', body: b }) : await api('/shoots', { body: b });
-    toast(s.id ? `Çekim güncellendi${r.posts_moved ? ` · bağlı ${r.posts_moved} paylaşım da kaydırıldı` : ''}${r.posts_cancelled ? ` · bağlı ${r.posts_cancelled} paylaşım iptal edildi` : ''}` : `Çekim eklendi${r.post_id ? ' · paylaşım takvime düştü' : ''}`, 6000); sessionStorage.sanchor = b.date; route();
+    const nd = b.date ? '' : ' · tarihi belirlenecek listesinde';
+    toast(s.id ? `Çekim güncellendi${nd}${r.posts_moved ? ` · bağlı ${r.posts_moved} paylaşım da kaydırıldı` : ''}${r.posts_cancelled ? ` · bağlı ${r.posts_cancelled} paylaşım iptal edildi` : ''}${r.post_id ? ' · paylaşım takvime düştü' : ''}` : `Çekim eklendi${nd}${r.post_id ? ' · paylaşım takvime düştü' : ''}`, 6000); if (b.date) sessionStorage.sanchor = b.date; route();
   };
   $('#sform').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 };
@@ -445,20 +469,20 @@ A.shootPlan = () => {
     <div class="sppost"><label class="row" style="margin:0;gap:6px"><input type="checkbox" id="spPost" checked> Paylaşım takvimine de ekle</label>
       <label class="row" style="margin:0;gap:6px">Paylaşım: çekimden <select id="spOff">${[0, 1, 2, 3, 4, 5, 7, 10, 14].map((n) => `<option value="${n}" ${n === 3 ? 'selected' : ''}>${n}</option>`).join('')}</select> gün sonra</label>
       <label class="row" style="margin:0;gap:6px">İçerik <select id="spType">${poTypeOpts('reels')}</select></label></div>
-    <div class="row" style="margin:10px 0 0"><button class="btn p">Çekimleri kaydet</button><button type="button" class="btn" onclick="$('#sform').innerHTML=''">Vazgeç</button><span class="muted" id="spMsg" role="status"></span></div></form>`;
+    <div class="row" style="margin:10px 0 0"><button class="btn p">Planı kaydet</button><button type="button" class="btn" onclick="$('#sform').innerHTML=''">Vazgeç</button><span class="muted" id="spMsg" role="status"></span></div></form>`;
   const infById = (id) => SH_CTX.infs.find((x) => x.id === id);
   const postOn = () => $('#spPost').checked;
   const autoPost = (r) => { if (!r.postTouched) r.post_date = r.date ? addD(r.date, +$('#spOff').value) : ''; };
   const draw = (focus) => {
     const el = $('#spRows');
-    el.innerHTML = SP.rows.length ? `<table class="sptab"><tr><th>#</th><th>Influencer</th><th>Çekim tarihi*</th><th>Başlangıç</th><th>Bitiş</th>${postOn() ? '<th>Paylaşım tarihi</th>' : ''}<th></th></tr>${SP.rows.map((r, n) => { const i = infById(r.influencer_id) || {}; return `<tr data-k="${r.k}">
+    el.innerHTML = SP.rows.length ? `<table class="sptab"><tr><th>#</th><th>Influencer</th><th>Çekim tarihi</th><th>Başlangıç</th><th>Bitiş</th>${postOn() ? '<th>Paylaşım tarihi</th>' : ''}<th></th></tr>${SP.rows.map((r, n) => { const i = infById(r.influencer_id) || {}; return `<tr data-k="${r.k}">
       <td class="muted">${n + 1}</td><td><div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar(i)}<div><b>${esc(i.name || '')}</b><div>${hlink(i.accounts?.[0])}</div></div></div></td>
-      <td><input type="date" data-f="date" value="${esc(r.date)}" required aria-label="${esc(i.name || '')} çekim tarihi"></td>
+      <td><input type="date" data-f="date" value="${esc(r.date)}" aria-label="${esc(i.name || '')} çekim tarihi"></td>
       <td><input type="time" data-f="start_time" value="${esc(r.start_time)}" aria-label="Başlangıç saati"></td>
       <td><input type="time" data-f="end_time" value="${esc(r.end_time)}" aria-label="Bitiş saati"></td>
       ${postOn() ? `<td><input type="date" data-f="post_date" value="${esc(r.post_date)}" min="${esc(r.date)}" aria-label="Paylaşım tarihi"></td>` : ''}
       <td><button type="button" class="btn s" data-drop aria-label="${esc(i.name || '')} satırını çıkar">×</button></td></tr>`; }).join('')}</table>`
-      : '<p class="muted">Yukarıdaki listeden influencer seçin (yazarak süzebilirsiniz). Her satırda önce tarih, sonra saat seçilir.</p>';
+      : '<p class="muted">Yukarıdaki listeden influencer seçin (yazarak süzebilirsiniz). Tarih ve saat şimdi ya da sonra girilebilir; tarihsiz kaydedilenler “Tarihi belirlenecek çekimler” listesine düşer.</p>';
     el.querySelectorAll('[data-f]').forEach((inp) => inp.onchange = () => {
       const r = SP.rows.find((x) => String(x.k) === inp.closest('tr').dataset.k); const fk = inp.dataset.f; r[fk] = inp.value;
       if (fk === 'post_date') r.postTouched = true;
@@ -496,12 +520,11 @@ A.shootPlan = () => {
   $('#spform').onsubmit = async (e) => {
     e.preventDefault(); const msg = $('#spMsg');
     if (!SP.rows.length) { msg.textContent = 'En az bir influencer ekleyin'; $('#spQ').focus(); return; }
-    const miss = SP.rows.findIndex((r) => !r.date); if (miss >= 0) { msg.textContent = `${miss + 1}. satıra çekim tarihi verin`; $(`#spRows tr[data-k="${SP.rows[miss].k}"] [data-f=date]`).focus(); return; }
     const b = formData(e.target); const P = postOn();
     const r = await api('/shoots/bulk', { body: { brand_id: b.brand_id, campaign_id: b.campaign_id, assignee_id: b.assignee_id, location: b.location, address: b.address, maps_url: b.maps_url,
       posts: P ? { enabled: true, offset_days: +$('#spOff').value, content_type: $('#spType').value, platform: poPlatFor($('#spType').value) } : { enabled: false },
-      items: SP.rows.map((x) => ({ influencer_id: x.influencer_id, date: x.date, start_time: x.start_time || null, end_time: x.end_time || null, post_date: P ? x.post_date || null : null })) } });
-    toast(`${r.created} çekim eklendi${r.posts ? ` · ${r.posts} paylaşım takvime düştü` : ''}`); sessionStorage.sanchor = SP.rows.map((x) => x.date).sort()[0]; route();
+      items: SP.rows.map((x) => ({ influencer_id: x.influencer_id, date: x.date || null, start_time: x.start_time || null, end_time: x.end_time || null, post_date: P && x.date ? x.post_date || null : null })) } });
+    toast(`${r.created} çekim kaydedildi${r.undated ? ` · ${r.undated} tanesi “Tarihi belirlenecek” listesinde` : ''}${r.posts ? ` · ${r.posts} paylaşım takvime düştü` : ''}`, 6000); const fd = SP.rows.map((x) => x.date).filter(Boolean).sort()[0]; if (fd) sessionStorage.sanchor = fd; route();
   };
   campBtn(); draw(); res();
   $('#sform').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });

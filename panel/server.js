@@ -77,6 +77,20 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!cols('canva_designs').has('quote_id')) db.exec('ALTER TABLE canva_designs ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE CASCADE');
   if (!cols('parasut_transactions').has('match_auto')) db.exec('ALTER TABLE parasut_transactions ADD COLUMN match_auto INTEGER'); // 1 = otomatik eşleşti, -1 = geri alındı (bir daha otomatik eşlenmez)
   if (!cols('posts').has('shoot_id')) db.exec('ALTER TABLE posts ADD COLUMN shoot_id INTEGER'); // çekim takviminden otomatik paylaşım
+  { // çekim tarihi sonradan girilebilsin: shoots.date NOT NULL kısıtı kaldırılır (tablo yeniden kurulur, veriler korunur)
+    const ti = db.prepare('PRAGMA table_info(shoots)').all(); const dc = ti.find((c) => c.name === 'date');
+    if (dc?.notnull) {
+      const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='shoots'").get().sql;
+      const names = ti.map((c) => c.name).join(',');
+      db.exec('PRAGMA foreign_keys=OFF');
+      try {
+        db.exec('BEGIN');
+        db.exec(sql.replace(/\bdate TEXT NOT NULL/, 'date TEXT').replace(/CREATE TABLE (IF NOT EXISTS )?"?shoots"?/, 'CREATE TABLE shoots_new'));
+        db.exec(`INSERT INTO shoots_new(${names}) SELECT ${names} FROM shoots; DROP TABLE shoots; ALTER TABLE shoots_new RENAME TO shoots; CREATE INDEX IF NOT EXISTS shoots_ws_date ON shoots(ws, date);`);
+        db.exec('COMMIT');
+      } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; } finally { db.exec('PRAGMA foreign_keys=ON'); }
+    }
+  }
   if (!cols('canva_designs').has('source')) db.exec('ALTER TABLE canva_designs ADD COLUMN source TEXT'); // cekim: çekim planı tasarımları
   const ucols = cols('users');
   if (!ucols.has('must_change_pw')) db.exec('ALTER TABLE users ADD COLUMN must_change_pw INTEGER DEFAULT 0');
