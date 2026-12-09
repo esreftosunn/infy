@@ -205,6 +205,27 @@ body:has(.login){background:var(--ink)}
 details>summary{cursor:pointer}
 pre{white-space:pre-wrap;font-size:12px;background:#fbf9fb;border:1px solid var(--line);border-radius:10px;padding:10px}
 
+/* ---------- Sayfa gezinmesi: geri / ileri / üst sayfa ---------- */
+.hnav{display:flex;align-items:center;gap:4px;margin:-14px 0 10px;min-height:32px}
+.hnav .hb{display:inline-flex;align-items:center;gap:2px;height:32px;padding:0 10px 0 6px;border:1px solid var(--line);background:#fff;border-radius:9px;font:inherit;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer}
+.hnav .hb+.hb{padding:0 6px}
+.hnav .hb svg,.mbar .mback svg,.swipe svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.hnav .hb:hover:not(:disabled){border-color:#d9b3c9;background:var(--surf)}
+.hnav .hb:disabled{color:#bdb3bf;cursor:default;background:transparent}
+.hnav .hcrumb{margin-left:8px;font-size:13px;color:var(--m);text-decoration:none;padding:6px 4px}
+.hnav .hcrumb::before{content:"↑ ";color:#bdb3bf}
+.hnav .hcrumb:hover{color:var(--p)}
+#rbar{position:fixed;top:0;left:0;height:3px;width:0;background:var(--p);z-index:90;opacity:0;pointer-events:none}
+#rbar.on{opacity:1;width:82%;transition:width 4s cubic-bezier(.1,.7,.3,1)}
+.swipe{position:fixed;top:45%;z-index:95;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#fff;color:var(--ink);box-shadow:0 6px 20px rgba(38,16,31,.22);opacity:calc(.35 + var(--k,0)*.65);pointer-events:none}
+.swipe.l{left:calc(-40px + var(--k,0)*52px)}
+.swipe.r{right:calc(-40px + var(--k,0)*52px)}
+.swipe.go{background:var(--p);color:#fff}
+.board3 .tmore{border:1px dashed #d9b3c9;background:rgba(255,255,255,.6);border-radius:12px;padding:10px;font:inherit;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer}
+.board3 .tmore b{color:var(--p)}
+.board3 .tmore:hover{background:#fff;border-style:solid}
+@media (prefers-reduced-motion:reduce){#rbar.on{transition:none}}
+
 /* ---------- Mobil ---------- */
 .mbar,.tabbar,.nscrim,.nclose{display:none}
 .tw{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:12px;max-width:100%}
@@ -223,6 +244,9 @@ pre{white-space:pre-wrap;font-size:12px;background:#fbf9fb;border:1px solid var(
   .mbar .mmenu{display:grid;place-items:center;width:44px;height:44px;border:0;background:none;color:#fff;border-radius:10px;cursor:pointer}
   .mbar .mmenu svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
   .mbar .mlogo img{height:22px;display:block}
+  .mbar .mback{display:grid;place-items:center;width:40px;height:44px;margin-right:-6px;border:0;background:none;color:#fff;border-radius:10px;cursor:pointer}
+  .mbar .mback svg{width:22px;height:22px}
+  .hnav{display:none}
   .mbar .bell{margin:0 0 0 6px;width:40px;height:40px}
   .mbar .bdot{box-shadow:0 0 0 2px var(--ink)}
   .npop{left:8px;right:8px;top:calc(var(--mbar) + env(safe-area-inset-top) + 6px);width:auto;max-height:calc(100dvh - var(--mbar) - var(--tabbar) - 40px)}

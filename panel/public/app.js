@@ -9,13 +9,17 @@ const money = (n, c = 'TRY') => n == null ? '—' : new Intl.NumberFormat('tr-TR
 const numf = (n) => n == null || n === '' ? '—' : new Intl.NumberFormat('tr-TR').format(n);
 const toast = (m, ms = 3000) => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = 'none'), ms); };
 async function api(path, opts = {}) {
+  const seq = RSEQ, isGet = !opts.method && !opts.body;
   const r = await fetch('/api' + path, { method: opts.method || (opts.body ? 'POST' : 'GET'), headers: { 'Content-Type': 'application/json' }, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== '/login') { renderLogin(); throw new Error('Oturum açın'); }
   if (r.status === 403 && d.must_change_pw) { renderPwChange(true); throw new Error(d.error); }
+  // Bu arada başka sayfaya geçildiyse eski sayfanın okuma yanıtı bırakılır (eski sayfa yenisinin üstüne çizilmez)
+  if (isGet && seq !== RSEQ && !opts.keep) return new Promise(() => {});
   if (!r.ok) { toast(d.error || 'Hata'); const e = new Error(d.error); e.data = d; e.status = r.status; throw e; }
   return d;
 }
+let RSEQ = 0;
 const formData = (el) => Object.fromEntries(new FormData(el).entries());
 const STAT = { taslak: 'Taslak', ic_kontrol: 'İç kontrol', marka_onayi: 'Marka onayı', revize: 'Revize', yayina_hazir: 'Yayına hazır', yayinda: 'Yayında' };
 const ITEMS = { reels: 'Reels', story: 'Story', tiktok: 'TikTok', youtube: 'YouTube', etkinlik: 'Etkinlik katılımı', collab: 'Collab paylaşım', reklam_hakki: 'Reklam kullanım hakkı', munhasirlik: 'Sektörel münhasırlık' };
@@ -69,16 +73,17 @@ function shell(active, html) {
   // Mobil: alt sekme çubuğu (en sık kullanılanlar) + soldan açılan tam menü
   const tabs = [['today', 'Bugün', 'home'], ['tasks', 'Yapılacaklar', 'check'], ['campaigns', 'Kampanyalar', 'flag'], ['quotes', 'Teklifler', 'doc']];
   const tabbar = `<div class="tabbar" role="navigation" aria-label="Kısayollar">${tabs.map(([k, t, i]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}" ${active === k ? 'aria-current="page"' : ''}>${ICON[i]}<span>${t}</span></a>`).join('')}<button type="button" onclick="A.navOpen()" aria-label="Tüm menü" aria-controls="sidenav" class="${tabs.some(([k]) => k === active) ? '' : 'on'}">${ICON.menu}<span>Menü</span></button></div>`;
-  const mbar = `<header class="mbar"><button type="button" class="mmenu" onclick="A.navOpen()" aria-label="Menüyü aç" aria-controls="sidenav">${ICON.menu}</button><a class="mlogo" href="#/today"><img src="/infy-logo-white.png" alt="Infy"></a><span class="mtitle">${esc(title)}</span><button type="button" class="bell" onclick="A.notifOpen(this)" aria-label="Bildirimler" aria-haspopup="dialog">${ICON.bell}<span class="bdot" hidden></span></button></header>`;
+  const back = navBackTarget(); const par = navParent();
+  const mbar = `<header class="mbar">${back ? `<button type="button" class="mback" onclick="A.back()" aria-label="Geri">${ICON.back}</button>` : ''}<button type="button" class="mmenu" onclick="A.navOpen()" aria-label="Menüyü aç" aria-controls="sidenav">${ICON.menu}</button><a class="mlogo" href="#/today"><img src="/infy-logo-white.png" alt="Infy"></a><span class="mtitle">${esc(title)}</span><button type="button" class="bell" onclick="A.notifOpen(this)" aria-label="Bildirimler" aria-haspopup="dialog">${ICON.bell}<span class="bdot" hidden></span></button></header>`;
   $('#app').innerHTML = `${mbar}<div class="layout"><div class="nscrim" onclick="A.navClose()"></div><nav id="sidenav" class="side" aria-label="Ana menü"><button type="button" class="nclose" onclick="A.navClose()" aria-label="Menüyü kapat">×</button><div class="navtop"><a class="logo" href="#/today"><img src="/infy-logo-white.png" alt="Infy"></a><button type="button" class="bell" onclick="A.notifOpen(this)" aria-label="Bildirimler" aria-haspopup="dialog">${ICON.bell}<span class="bdot" hidden></span></button></div>${G.map(([g, items]) => `<div class="grp">${g}</div>${items.map(([k, t]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}" ${active === k ? 'aria-current="page"' : ''}>${t}</a>`).join('')}`).join('')}
   <div class="foot"><select aria-label="Çalışma alanı" onchange="A.ws(this.value)">${ME.workspaces.map((w) => `<option value="${w.id}" ${w.id === ME.ws.id ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select><div class="who">${esc(ME.user.name)}</div>${ME.user.name.toLocaleLowerCase('tr') !== ME.user.role_tr.toLocaleLowerCase('tr') ? `<div>${esc(ME.user.role_tr)}</div>` : ''}<a href="#" onclick="A.logout();return false">Çıkış yap</a></div></nav>
-  <main>${ME.ws.is_demo ? '<div class="warn">Demo çalışma alanındasın. Buradaki örnek veriler gerçek kayıtlardan ayrı tutulur.</div>' : ''}${html}</main></div>`;
+  <main><div class="hnav" role="navigation" aria-label="Sayfa gezinmesi"><button type="button" class="hb" onclick="A.back()" ${back ? '' : 'disabled'} aria-label="Geri" title="Geri (Alt+←)">${ICON.back}<span>Geri</span></button><button type="button" class="hb" onclick="A.fwd()" ${NAV_I < NAV.max ? '' : 'disabled'} aria-label="İleri" title="İleri (Alt+→)">${ICON.fwd}</button>${par ? `<a class="hcrumb" href="${par[0]}">${esc(par[1])}</a>` : ''}</div>${ME.ws.is_demo ? '<div class="warn">Demo çalışma alanındasın. Buradaki örnek veriler gerçek kayıtlardan ayrı tutulur.</div>' : ''}${html}</main></div>`;
   $('#app').insertAdjacentHTML('beforeend', tabbar);
   wrapTables($('main'));
   paintBell();
   if (document.querySelector('.cvst')) setTimeout(() => A.cvRefresh(), 0);
   const tabOn = $('.tabs a.on'); if (tabOn) tabOn.parentElement.scrollLeft = tabOn.offsetLeft - 16;
-  window.scrollTo(0, 0);
+  if (!ROUTING) window.scrollTo(0, 0); // gezinmede kaydırma konumunu route() ayarlar (geri gelince kalınan yer)
 }
 const ICON = {
   home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -86,6 +91,8 @@ const ICON = {
   flag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 0h11l-2 4 2 4H5"/></svg>',
   doc: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M8.5 13h7M8.5 17h5"/></svg>',
   menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+  back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
+  fwd: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
   bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg>',
 };
 // Geniş tablolar dar ekranda sayfayı taşırmasın: kendi yatay kaydırma kutusuna alınır
@@ -106,13 +113,84 @@ addEventListener('hashchange', () => A.navClose());
 A.ws = async (id) => { await api('/workspace', { body: { ws: id } }); ME = await api('/me'); route(); };
 A.logout = async () => { await api('/logout', { body: {} }); renderLogin(); };
 
+// ---------- Sayfalar arası gezinme ----------
+// Her geçmiş kaydına sıra no (history.state.navI) verilir: geri/ileri ile gelince kalınan kaydırma konumu geri yüklenir,
+// aynı sayfanın yenilenmesi (kaydet, sürükle vb.) sayfayı başa atmaz, yeni sayfa baştan açılır.
+const NAV = (() => { try { return { max: 0, scroll: {}, ...JSON.parse(sessionStorage.infyNav || '{}') }; } catch { return { max: 0, scroll: {} }; } })();
+let NAV_I = 0, ROUTING = false, ROUTE_PAGE = { page: '', id: '' };
+const navSave = () => { try { const k = Object.keys(NAV.scroll).map(Number).sort((a, b) => a - b); for (const x of k.slice(0, -80)) delete NAV.scroll[x]; sessionStorage.infyNav = JSON.stringify(NAV); } catch { /* gizli sekme */ } };
+// Detay sayfalarının üst listesi: geçmiş yoksa (bağlantıyla doğrudan açıldıysa) Geri buraya döner
+const NAV_PARENT = { quote: ['#/quotes', 'Teklifler'], proposal: ['#/quotes?tur=sunum', 'PDF sunumlar'], brand: ['#/brands', 'Markalar'], influencer: ['#/influencers', 'Influencer havuzu'], shortlist: ['#/shortlists', 'Kısa listeler'],
+  campaign: ['#/campaigns', 'Kampanyalar'], report: ['#/reports', 'Raporlar'], 'report-new': ['#/reports', 'Raporlar'], 'shoot-plan': ['#/shoots', 'Çekim takvimi'], ledger: ['#/finance', 'Finans'] };
+function navParent() {
+  const { page, id } = ROUTE_PAGE;
+  if ((page === 'brands' || page === 'influencers') && id) return [`#/${page}`, page === 'brands' ? 'Markalar' : 'Influencer havuzu'];
+  return NAV_PARENT[page] || null;
+}
+try { history.scrollRestoration = 'manual'; } catch { /* eski tarayıcı */ }
+addEventListener('pagehide', () => { if (NAV_I) { NAV.scroll[NAV_I] = Math.round(scrollY); navSave(); } });
+const navBackTarget = () => (NAV_I > 1 ? 'history' : navParent() ? 'parent' : null);
+A.back = () => { if (NAV_I > 1) history.back(); else { const p = navParent(); location.hash = p ? p[0] : '#/today'; } };
+A.fwd = () => { if (NAV_I < NAV.max) history.forward(); };
+function routeBar(on) { let b = document.getElementById('rbar'); if (!b) { b = document.createElement('div'); b.id = 'rbar'; b.setAttribute('aria-hidden', 'true'); document.body.appendChild(b); } b.className = on ? 'on' : ''; }
+// Aynı sayfanın menü/sekme bağlantısına yeniden dokununca sayfa başına kayar
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[href^="#/"]'); if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+  if (a.getAttribute('href') === location.hash) { e.preventDefault(); A.navClose(); window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
+});
+// Ana ekrandan açılan uygulamada (tarayıcı düğmesi yok) kenardan kaydırma: soldan → geri, sağdan → ileri
+(() => {
+  const standalone = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  let sw = null;
+  addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || !standalone() || document.body.classList.contains('navopen') || TDRAG) return;
+    const t = e.touches[0]; const edge = t.clientX <= 24 ? 'l' : t.clientX >= innerWidth - 24 ? 'r' : null;
+    if (!edge || (edge === 'l' ? !navBackTarget() : NAV_I >= NAV.max)) return;
+    sw = { edge, x: t.clientX, y: t.clientY, el: null };
+  }, { passive: true });
+  addEventListener('touchmove', (e) => {
+    if (!sw) return; const t = e.touches[0]; const dx = (t.clientX - sw.x) * (sw.edge === 'l' ? 1 : -1), dy = Math.abs(t.clientY - sw.y);
+    if (dy > 60 && dy > dx) { sw.el?.remove(); sw = null; return; }
+    if (!sw.el && dx > 12) { sw.el = document.createElement('div'); sw.el.className = 'swipe ' + sw.edge; sw.el.innerHTML = sw.edge === 'l' ? ICON.back : ICON.fwd; document.body.appendChild(sw.el); }
+    if (sw.el) { const k = Math.min(1, dx / 90); sw.el.style.setProperty('--k', k); sw.el.classList.toggle('go', dx >= 90); }
+  }, { passive: true });
+  const end = (e) => {
+    if (!sw) return; const s = sw; sw = null; s.el?.remove();
+    const t = e.changedTouches?.[0]; if (!t || e.type === 'touchcancel') return;
+    const dx = (t.clientX - s.x) * (s.edge === 'l' ? 1 : -1);
+    if (dx >= 90 && Math.abs(t.clientY - s.y) < 70) (s.edge === 'l' ? A.back : A.fwd)();
+  };
+  addEventListener('touchend', end); addEventListener('touchcancel', end);
+})();
+
 async function route() {
   const [hashPath, hashQs] = location.hash.split('?');
   const [, page, id, sub] = hashPath.split('/');
   const qs = Object.fromEntries(new URLSearchParams(hashQs || ''));
-  const P = { today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, 'shoot-plan': shootPlanPage, legal: legalPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, receivables: receivablesPage, profit: profitPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage};
+  const seq = ++RSEQ; const prevI = NAV_I;
+  let i = history.state?.navI;
+  const fresh = typeof i !== 'number';
+  if (fresh) { i = (prevI || 0) + 1; NAV.max = i; try { history.replaceState({ ...(history.state || {}), navI: i }, ''); } catch { /* */ } }
+  if (prevI && prevI !== i) NAV.scroll[prevI] = Math.round(scrollY); // ayrılınan sayfanın konumu
+  const keepY = prevI === i ? scrollY : null; // aynı sayfa yenileniyor
+  NAV_I = i; ROUTE_PAGE = { page: page || 'today', id: id || '' }; navSave();
+  const slow = setTimeout(() => seq === RSEQ && routeBar(true), 150);
+  ROUTING = true;
+  const P = PAGES();
   try { await (P[page] || today)(id, sub, qs); } catch (e) { console.error(e); }
+  finally {
+    clearTimeout(slow);
+    if (seq === RSEQ) {
+      ROUTING = false; routeBar(false);
+      const y = keepY ?? (fresh ? 0 : NAV.scroll[i] || 0);
+      window.scrollTo(0, y);
+      // Uzun sayfa geç doluyorsa (görseller, ek veriler) bir kez daha dene
+      if (y > 0 && Math.abs(scrollY - y) > 4) setTimeout(() => { if (seq === RSEQ) window.scrollTo(0, y); }, 300);
+    }
+  }
 }
+// Sayfa adı → çizim işlevi (işlevler aşağıda tanımlı; çağrı anında çözülür)
+const PAGES = () => ({ today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, 'shoot-plan': shootPlanPage, legal: legalPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, receivables: receivablesPage, profit: profitPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage});
 
 const TSTAT_TR = { yapilacak: 'Yapılacak', yapiliyor: 'Yapılıyor', yapildi: 'Yapıldı' };
 function archiveCountdown(completedAt) {
@@ -152,9 +230,27 @@ function renderTaskBoard(todo, inProgress, done, archived = null, opts = {}) {
   const archHtml = Array.isArray(archived) ? `<div id="tarch" class="tarch" ${archOpen ? '' : 'hidden'}><h3>Arşiv <span class="pill">${archived.length}</span></h3>
     ${archived.length ? `<table><tr><th>Görev</th><th>Tamamlandı</th><th>Arşivlendi</th><th></th></tr>
     ${archived.map((t) => `<tr><td>${esc(t.title)}${t.campaign && !opts.hideCampaign ? ` <span class="pill">${esc(t.campaign)}</span>` : ''}</td><td>${t.completed_at ? new Date(t.completed_at).toLocaleDateString('tr-TR') : ''}</td><td>${t.archived_at ? new Date(t.archived_at).toLocaleDateString('tr-TR') : ''}</td><td>${can('task.w') ? `<button class="btn s" onclick="A.taskRestore(${t.id})">Geri al</button> <button class="btn s" onclick="A.taskDel(${t.id})">Sil</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="muted">Arşivde madde yok. Yapıldı bölümünde 7 günü dolan maddeler buraya taşınır.</div>'}</div>` : '';
-  return `<div class="board3" data-dnd="1">${cols.map(([k, title, items]) => `<div class="col" data-status="${k}"><h3>${title} <span class="pill ${k === 'yapildi' ? 'g' : k === 'yapiliyor' ? 'w' : ''}">${items.length}</span></h3>${items.length ? items.map((t) => card(t, k)).join('') : '<div class="muted empty">Madde yok</div>'}</div>`).join('')}</div>
+  const more = taskMoreState();
+  const colCards = (items, k) => {
+    const open = more[k]; const extra = items.length - TASK_LIMIT;
+    const html = items.map((t, i) => { const c = card(t, k); return i < TASK_LIMIT || open || EDIT_TASK_ID === t.id ? c : c.replace(/^<(div|form) class="card/, '<$1 hidden class="card'); }).join('');
+    return html + (extra > 0 ? `<button type="button" class="tmore" onclick="A.taskMore('${k}',this)" aria-expanded="${open ? 'true' : 'false'}">${open ? 'Daha az göster' : `Devamını gör <b>${extra}</b> madde`}</button>` : '');
+  };
+  return `<div class="board3" data-dnd="1">${cols.map(([k, title, items]) => `<div class="col" data-status="${k}"><h3>${title} <span class="pill ${k === 'yapildi' ? 'g' : k === 'yapiliyor' ? 'w' : ''}">${items.length}</span></h3>${items.length ? colCards(items, k) : '<div class="muted empty">Madde yok</div>'}</div>`).join('')}</div>
   <div class="row"><span class="muted grow">Yapıldı bölümüne alınan maddeler 7 gün sonra otomatik olarak arşivlenir.${can('task.w') ? ' Sırayı ve bölümü değiştirmek için maddeyi ⠿ tutamacından sürükleyin.' : ''}</span>${Array.isArray(archived) ? `<button type="button" class="btn s" onclick="A.archToggle(this)" aria-expanded="${archOpen}" aria-controls="tarch">${archOpen ? 'Arşivi kapat' : `Arşiv (${archived.length})`}</button>` : ''}</div>${archHtml}`;
 }
+// Uzun bölümler kısaltılır: ilk TASK_LIMIT madde görünür, kalanı "Devamını gör" ile açılır (açık/kapalı sekme boyunca hatırlanır)
+const TASK_LIMIT = 7;
+const taskMoreState = () => { try { return JSON.parse(sessionStorage.taskMore || '{}'); } catch { return {}; } };
+A.taskMore = (k, btn) => {
+  const col = btn.closest('.col'); const m = taskMoreState(); const open = !m[k]; m[k] = open; try { sessionStorage.taskMore = JSON.stringify(m); } catch { /* */ }
+  const cards = [...col.querySelectorAll(':scope > .card')];
+  cards.forEach((c, i) => { c.hidden = !open && i >= TASK_LIMIT; });
+  btn.setAttribute('aria-expanded', String(open));
+  btn.innerHTML = open ? 'Daha az göster' : `Devamını gör <b>${cards.length - TASK_LIMIT}</b> madde`;
+  if (open) cards[TASK_LIMIT]?.querySelector('button, input, a')?.focus({ preventScroll: true });
+  else if (col.getBoundingClientRect().top < 0) col.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+};
 A.archToggle = (btn) => {
   const box = $('#tarch'); if (!box) return;
   const open = box.hidden; box.hidden = !open; sessionStorage.taskArch = open ? '1' : '0';
@@ -192,8 +288,9 @@ document.addEventListener('pointermove', (e) => {
   card.style.left = e.clientX - TDRAG.dx + 'px'; card.style.top = e.clientY - TDRAG.dy + 'px';
   const col = taskCol(document.elementFromPoint(e.clientX, e.clientY));
   if (col) {
-    const cards = [...col.querySelectorAll(':scope > .tcard:not(.dragging)')];
-    const before = cards.find((c) => { const b = c.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+    const cards = [...col.querySelectorAll(':scope > .tcard:not(.dragging):not([hidden])')];
+    const before = cards.find((c) => { const b = c.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; })
+      || col.querySelector(':scope > .tcard[hidden]:not(.dragging), :scope > .tmore');
     if (before) { if (ph.nextElementSibling !== before) col.insertBefore(ph, before); }
     else if (ph.parentElement !== col || ph !== col.lastElementChild) col.appendChild(ph);
   }
@@ -218,7 +315,7 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   const card = h.closest('.tcard'); const col = taskCol(card); const from = col.dataset.status;
   if (e.key === 'ArrowUp') { const p = card.previousElementSibling; if (p?.classList.contains('tcard')) p.before(card); else return; }
-  else if (e.key === 'ArrowDown') { const n = card.nextElementSibling; if (n?.classList.contains('tcard')) n.after(card); else return; }
+  else if (e.key === 'ArrowDown') { const n = card.nextElementSibling; if (n?.classList.contains('tcard') && !n.hidden) n.after(card); else return; }
   else {
     const cols = [...col.parentElement.children]; const target = cols[cols.indexOf(col) + (e.key === 'ArrowLeft' ? -1 : 1)];
     if (!target) return; const first = target.querySelector(':scope > .tcard'); if (first) first.before(card); else target.appendChild(card);
