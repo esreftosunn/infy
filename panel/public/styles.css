@@ -543,3 +543,10 @@ tr.sel td{background:#fde8f3}
 @media (max-width:900px){.planlist{grid-template-columns:1fr}.phead{flex-wrap:wrap}}
 .cvst{margin:2px 0 10px;font-size:13px}.cvst:empty{display:none}
 .qcc{display:block;font-size:12px;font-weight:600;color:#26101f}.qcsum{flex-basis:100%;margin-top:6px;padding:8px 10px;background:#fde8f3;border-radius:10px;font-size:13.5px}
+.qcbud{margin-top:12px;padding:12px 14px;border:2px solid var(--p,#db0175);border-radius:14px;background:#fff}
+.qcbud input{font-size:18px;font-weight:700}
+.qccost{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px}
+.qccost>div{border:1px solid var(--line);border-radius:14px;padding:10px 14px;background:#fff}
+.qccost h4{margin:0 0 6px}.qccost table{width:100%}.qccost td{padding:6px 4px;border-bottom:1px solid var(--line)}
+.qccost tr.tot td{border-bottom:0;border-top:2px solid #26101f}.qccost tr.pos td b{color:#17633a}.qccost tr.neg td b{color:#b0162f}
+@media (max-width:900px){.qccost{grid-template-columns:1fr}}

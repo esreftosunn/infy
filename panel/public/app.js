@@ -3334,9 +3334,11 @@ function renderComposer() {
     <label>KDV %<input type="number" value="${QC.vat_pct}" oninput="A.qcF('vat_pct',+this.value,'t')"></label>
     <label>Vade<input value="${esc(QC.payment_term)}" oninput="A.qcF('payment_term',this.value)"></label>
     <label>Reklam kullanım süresi (ay)<input type="number" min="0" value="${QC.ad_usage_months}" oninput="A.qcF('ad_usage_months',+this.value)"></label>
-    <label>Hedef bütçe (KDV hariç)<span><input type="number" step="1000" value="${QC.target}" placeholder="${b?.est_budget || ''}" oninput="A.qcF('target',this.value,'t')" style="flex:1"><button type="button" class="btn s" onclick="A.qcFit()">Uydur</button></span></label>
   </div>
+  <div class="qcbud"><label for="qcTB"><b>Toplu bütçe</b> <span class="muted">(KDV hariç, markanın ödeyeceği toplam)</span></label>
+    <div class="row" style="margin:4px 0 0"><input id="qcTB" type="number" min="0" step="1000" value="${QC.target}" placeholder="${b?.est_budget ? 'Markanın tahmini bütçesi: ' + b.est_budget : 'ör. 120000'}" oninput="A.qcF('target',this.value,'t')" style="max-width:220px"><button type="button" class="btn s" onclick="A.qcFit()">Satırlara dağıt</button><span class="muted">Kâr bu tutardan tüm maliyetler düşülerek hesaplanır. “Satırlara dağıt” birim satış fiyatlarını bu toplama göre ayarlar (teklif bu fiyatlarla kaydedilir).</span></div></div>
   <div class="kpi" id="qctot" style="margin-top:10px">${qcTotHtml(T, cur, b)}</div>
+  ${QC.showCost ? `<div id="qccost">${qcCostHtml(T, cur)}</div>` : ''}
   <label style="display:block;margin-top:10px">Müşteri notu (sunuma ve teklife yansır)<textarea oninput="A.qcF('client_notes',this.value)">${esc(QC.client_notes)}</textarea></label>
   <div class="row" style="margin-top:12px">
     <label style="display:flex;align-items:center;gap:6px" title="${QC.canva?.connected ? (QC.canva.template || QC.canva.template_tekli ? '' : 'Önce Entegrasyonlar’da Canva şablonu seç') : 'Canva bağlı değil'}"><input type="checkbox" ${QC.makeCanva ? 'checked' : ''} ${QC.canva?.connected && (QC.canva?.template || QC.canva?.template_tekli) ? '' : 'disabled'} onchange="A.qcF('makeCanva',this.checked)"> Kaydedince Canva’da sunum oluştur</label>${QC.canva?.template && QC.canva?.template_tekli ? `<select onchange="A.qcF('canvaTpl',this.value)" style="width:auto"><option value="toplu" ${QC.canvaTpl === 'toplu' ? 'selected' : ''}>Toplu bütçe</option><option value="tekli" ${QC.canvaTpl === 'tekli' ? 'selected' : ''}>Tekli bütçe</option></select>` : ''}
@@ -3365,9 +3367,39 @@ function qcListHtml(list) {
     return `<tr${QC.selected.has(i.id) ? ' class="sel"' : ''}><td><input type="checkbox" ${QC.selected.has(i.id) ? 'checked' : ''} onchange="A.qcSel(${i.id},this.checked)" aria-label="${esc(i.name)} seç"></td><td>${esc(i.name)} ${blPill(i)}<div class="muted">${i.accounts.map(hlink).join(' ')}</div></td><td>${esc(i.city || '')}</td><td class="n">${f ? numf(f) : '—'}</td><td class="n">${perfPill(QC.perf?.[i.id])}</td>${['reels', 'story'].map((k) => { const s = qcSaleOf(i, k); return `<td class="n">${s ? money(s.v, 'TRY') + (s.src !== 'fiyat listesi' ? `<div class="muted">${esc(s.src)}</div>` : '') : '—'}</td>`; }).join('')}${QC.showCost ? (() => { const B = qcInfBudget(i); return `<td class="n">${B.cost ? money(B.cost, 'TRY') + `<div class="muted">${esc(B.src)}${B.extra ? ` · +${money(B.extra, 'TRY')} stopaj` : ''}</div>` : '<span class="muted">—</span>'}</td>`; })() : ''}</tr>`;
   }).join('')}</table>`;
 }
+// Maliyet kırılımı (inf.cost): temel maliyet (influencer'a net alış), gider pusulası ve istisna stopajları, toplu maliyet, toplu bütçeden kâr
+function qcCostBreak() {
+  const per = {}; let general = 0;
+  for (const l of QC.lines) { const a = (+l.qty || 0) * (+l.unit_cost || 0); if (l.influencer_id) per[l.influencer_id] = (per[l.influencer_id] || 0) + a; else general += a; }
+  const R = { base: general, gp: 0, gpN: 0, ist: 0, istN: 0, fat: 0, fatN: 0, unk: [], noCost: [] };
+  for (const [id, a] of Object.entries(per)) {
+    const inf = QC.infs.find((x) => x.id === +id); const m = inf?.payment_method; R.base += a;
+    if (!a) { R.noCost.push(inf?.name || '?'); continue; }
+    const ex = payExtra(m, a);
+    if (m === 'gider_pusulasi') { R.gp += ex; R.gpN++; } else if (m === 'istisna') { R.ist += ex; R.istN++; } else if (m === 'fatura' || m === 'tevkifatli') { R.fat += a; R.fatN++; } else R.unk.push(inf?.name || '?');
+  }
+  R.total = R.base + R.gp + R.ist; return R;
+}
+function qcCostHtml(T, cur) {
+  const C = qcCostBreak(); const tb = +QC.target || 0; const rev = tb || T.net; const profit = rev - C.total; const mg = rev ? profit / rev * 100 : null;
+  const row = (t, v, note = '', cls = '') => `<tr class="${cls}"><td>${t}${note ? `<div class="muted">${note}</div>` : ''}</td><td class="n">${money(v, cur)}</td></tr>`;
+  return `<div class="qccost"><div><h4>Maliyet</h4><table>
+    ${row('Temel maliyet', C.base, 'influencerlara ödenecek net alış toplamı')}
+    ${C.gpN ? row('Gider pusulası maliyeti', C.gp, `${C.gpN} kişi · %10 stopaj (muhtasarla vergi dairesine)`) : ''}
+    ${C.istN ? row('İstisna maliyeti', C.ist, `${C.istN} kişi · %15 stopaj (banka keser, brüt gönderilir)`) : ''}
+    ${C.fatN ? row('Faturalı / tevkifatlı', 0, `${C.fatN} kişi · KDV indirilebildiği için ek maliyet yok`) : ''}
+    ${row('<b>Toplu maliyet</b>', C.total, '', 'tot')}</table>
+    ${C.unk.length ? `<div class="warn" style="margin-top:6px">Ödeme yöntemi seçilmemiş: ${esc(C.unk.join(', '))} — stopaj maliyeti hesaba katılmadı.</div>` : ''}
+    ${C.noCost.length ? `<div class="warn" style="margin-top:6px">Alışı girilmemiş: ${esc(C.noCost.join(', '))}</div>` : ''}</div>
+  <div><h4>Kâr</h4><table>
+    ${row(tb ? 'Toplu bütçe (KDV hariç)' : 'Satış (KDV hariç)', rev, tb && Math.abs(T.net - tb) > 1 ? `satırların toplamı ${money(T.net, cur)} — teklife yansıtmak için “Satırlara dağıt”` : tb ? 'satırlarla aynı' : 'toplu bütçe yazılmadı; satır fiyatlarının toplamı')}
+    <tr><td>Toplu maliyet</td><td class="n">−${money(C.total, cur)}</td></tr>
+    <tr class="tot ${profit < 0 ? 'neg' : 'pos'}"><td><b>Tüm maliyetler sonrası kâr</b>${mg != null ? `<div class="muted">marj %${mg.toFixed(1).replace('.', ',')}</div>` : ''}</td><td class="n"><b>${money(profit, cur)}</b></td></tr></table>
+    <div class="muted" style="margin-top:6px">Yalnızca ekip görür; teklife, sunuma ve markaya giden bağlantılara girmez.</div></div></div>`;
+}
 function qcTotHtml(T, cur, b) {
   const target = +QC.target || 0;
-  return `<div>Ara toplam<b>${money(T.sub, cur)}</b></div><div>Hizmet bedeli<b>${money(T.fee, cur)}</b></div><div>KDV hariç toplam<b>${money(T.net, cur)}</b></div><div>Genel toplam (KDV dahil)<b>${money(T.total, cur)}</b></div>${T.cost != null ? `<div>Toplam maliyet (iç)<b>${money(T.cost, cur)}</b><span class="muted">${T.wh ? `alış ${money(T.cost - T.wh, cur)} + stopaj ${money(T.wh, cur)}` : 'influencer alışları'}</span></div><div>Tahmini marj (iç)<b>${money(T.net - T.cost, cur)}</b><span class="muted">${T.net ? '%' + ((T.net - T.cost) / T.net * 100).toFixed(1).replace('.', ',') : ''}${T.wh ? ` · stopaj ${money(T.wh, cur)} düşüldü` : ''}</span></div>` : ''}${target ? `<div>Hedefe göre<b style="color:${T.net > target ? '#b0162f' : '#17633a'}">${T.net > target ? '+' : ''}${money(T.net - target, cur)}</b></div>` : ''}`;
+  return `<div>Ara toplam<b>${money(T.sub, cur)}</b></div><div>Hizmet bedeli<b>${money(T.fee, cur)}</b></div><div>KDV hariç toplam<b>${money(T.net, cur)}</b></div><div>Genel toplam (KDV dahil)<b>${money(T.total, cur)}</b></div>${target ? `<div>Toplu bütçeye göre<b style="color:${Math.abs(T.net - target) < 0.5 ? '#17633a' : T.net > target ? '#b0162f' : '#17633a'}">${Math.abs(T.net - target) < 0.5 ? 'Eşit' : (T.net > target ? '+' : '') + money(T.net - target, cur)}</b></div>` : ''}`;
 }
 // Canva kapağındaki marka logosu: yoksa burada yüklenir/bağlantıdan alınır (marka kartına kaydedilir)
 function qcLogoHtml(b) {
@@ -3409,17 +3441,23 @@ A.qcBuild = () => {
   QC.lines = [...lines, ...general]; renderComposer();
 };
 A.qcAddLine = () => { QC.lines.push({ influencer_id: null, item_type: 'reklam_hakki', qty: 1, unit_price: 0 }); renderComposer(); };
-A.qcTot = () => { const T = qcTotals(); QC.lines.forEach((l, i) => { const c = $('#qclt' + i); if (c) c.textContent = money((+l.qty || 0) * (+l.unit_price || 0), QC.currency); }); $('#qctot').innerHTML = qcTotHtml(T, QC.currency, QC.brands.find((x) => x.id === +QC.brand_id)); };
+A.qcTot = () => { const T = qcTotals(); QC.lines.forEach((l, i) => { const c = $('#qclt' + i); if (c) c.textContent = money((+l.qty || 0) * (+l.unit_price || 0), QC.currency); }); $('#qctot').innerHTML = qcTotHtml(T, QC.currency, QC.brands.find((x) => x.id === +QC.brand_id)); const cc = $('#qccost'); if (cc) cc.innerHTML = qcCostHtml(T, QC.currency); };
 A.qcFit = () => {
-  const target = +QC.target; if (!target) return toast('Önce hedef bütçeyi gir');
-  const T = qcTotals(); if (!T.sub) return toast('Bütçede fiyatlı satır yok');
-  // Hedef KDV hariç toplama göre birim fiyatları orantılı ölçekle (100'e yuvarla)
+  const target = +QC.target; if (!target) return toast('Önce toplu bütçeyi yaz');
+  if (!QC.lines.length) return toast('Bütçede satır yok');
+  // Toplu bütçeyi (KDV hariç) satırlara dağıt: satış fiyatı varsa ona, yoksa alışa, o da yoksa eşit oranda; 100'e yuvarla, kuruş farkı en büyük satıra
   const wantSub = (target + (+QC.discount || 0)) / (1 + (+QC.service_fee_pct || 0) / 100);
-  const k = wantSub / T.sub;
-  QC.lines.forEach((l) => { if (+l.unit_price) l.unit_price = Math.max(100, Math.round(l.unit_price * k / 100) * 100); });
-  renderComposer(); toast('Birim fiyatlar hedef bütçeye göre ölçeklendi — gerekirse satır satır düzelt');
+  const w = (l) => (+l.qty || 0) * (+l.unit_price || 0);
+  const wc = (l) => (+l.qty || 0) * (+l.unit_cost || 0);
+  const basis = QC.lines.some((l) => w(l) > 0) ? w : QC.lines.some((l) => wc(l) > 0) ? wc : (l) => +l.qty || 0;
+  const tot = QC.lines.reduce((a, l) => a + basis(l), 0); if (!tot) return toast('Dağıtılacak satır yok');
+  QC.lines.forEach((l) => { if (basis(l) > 0 && +l.qty) l.unit_price = Math.max(0, Math.round(wantSub * basis(l) / tot / l.qty / 100) * 100); });
+  const sub = QC.lines.reduce((a, l) => a + w(l), 0); const big = QC.lines.filter((l) => +l.qty).sort((a, c) => w(c) - w(a))[0];
+  if (big && Math.abs(wantSub - sub) >= 0.01) big.unit_price = Math.round((+big.unit_price + (wantSub - sub) / big.qty) * 100) / 100;
+  renderComposer(); toast('Toplu bütçe satırlara dağıtıldı — gerekirse satır satır düzelt');
 };
 A.qcSave = async (btn) => {
+  { const T = qcTotals(); const tb = +QC.target; if (tb && Math.abs(T.net - tb) > 1 && confirm(`Toplu bütçe ${money(tb, QC.currency)}, satırların toplamı ${money(T.net, QC.currency)}. Satış fiyatları toplu bütçeye göre dağıtılıp öyle kaydedilsin mi? (İptal: satır fiyatlarıyla kaydedilir)`)) A.qcFit(); btn = $('#qcsave') || btn; }
   btn.disabled = true; btn.textContent = 'Kaydediliyor…';
   try {
     const r = await api('/quotes/compose', { body: { brand_id: +QC.brand_id, influencer_ids: [...QC.selected], lines: QC.lines, package_name: QC.package_name, currency: QC.currency, service_fee_pct: QC.service_fee_pct, discount: QC.discount, vat_pct: QC.vat_pct, payment_term: QC.payment_term, ad_usage_months: QC.ad_usage_months, client_notes: QC.client_notes } });
