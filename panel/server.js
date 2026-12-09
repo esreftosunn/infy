@@ -1097,6 +1097,18 @@ R('POST', '/api/quotes', ({ u, ws, body }) => {
 });
 // Teklifler ekranından tek adımda teklif: marka + içerik üreticileri + düzenlenebilir bütçe satırları.
 // Arka planda kısa liste ve teklif v1 oluşturur. Alış fiyatı (unit_cost) istemciden alınmaz; sunucu fiyat listesinden doldurur.
+// Teklif oluşturucu: her üretici + içerik türü için en son teklifteki fiyatlar (alış yalnızca inf.cost)
+R('GET', '/api/influencer-quote-prices', ({ u, ws }) => {
+  const costOk = can(u, 'inf.cost'); const out = {};
+  for (const r of all(`SELECT l.influencer_id, l.item_type, l.unit_price, l.unit_cost, q.id quote_id, q.created_at, b.name brand FROM quote_lines l JOIN quotes q ON q.id=l.quote_id JOIN brands b ON b.id=q.brand_id
+      WHERE q.ws=? AND l.influencer_id IS NOT NULL ORDER BY q.id DESC, l.id DESC`, ws)) {
+    const m = (out[r.influencer_id] ||= {}); const t = (m[r.item_type] ||= { n: 0 });
+    t.n++;
+    if (t.n === 1) Object.assign(t, { sale: r.unit_price || null, brand: r.brand, quote_id: r.quote_id, date: String(r.created_at || '').slice(0, 10), ...(costOk ? { cost: r.unit_cost || null } : {}) });
+    if (costOk && r.unit_cost) { t.min = Math.min(t.min ?? Infinity, r.unit_cost); t.max = Math.max(t.max ?? 0, r.unit_cost); }
+  }
+  return out;
+});
 R('POST', '/api/quotes/compose', ({ u, ws, body }) => {
   need(u, 'quote.w');
   const b = owned('brands', body.brand_id, ws);

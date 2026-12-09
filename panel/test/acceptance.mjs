@@ -1113,6 +1113,9 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     lines: [{ influencer_id: five[0], item_type: 'reels', qty: 2, unit_price: 35000, unit_cost: 1 }, { influencer_id: five[2], item_type: 'story', qty: 3, unit_price: 0 }, { influencer_id: null, item_type: 'reklam_hakki', qty: 1, unit_price: 5000 }] });
   assert.equal(comp.s, 200); assert.equal(comp.d.version, 1); assert.equal(comp.d.warnings.length, 1);
   const cq = (await call('own', '/quotes/' + comp.d.id)).d;
+  { const lqO = (await call('own', '/influencer-quote-prices')).d, lqP = (await call('pm', '/influencer-quote-prices')).d; // teklif oluşturucu: son teklifteki fiyatlar
+    assert.equal(lqO[five[0]].reels.sale, 35000); assert.equal(lqO[five[0]].reels.quote_id, comp.d.id); assert.ok('cost' in lqO[five[0]].reels, 'sahip alışı görür');
+    assert.equal(lqP[five[0]].reels.sale, 35000); assert.ok(!('cost' in lqP[five[0]].reels) && !('min' in lqP[five[0]].reels), 'alış yetkisi olmayana alış dönmez'); }
   assert.equal(cq.package_name, 'Kış Paketi'); assert.equal(cq.lines.length, 3); assert.equal(cq.totals.subtotal, 75000); assert.equal(cq.totals.net, 81500); // 75.000 + %10 − 1.000
   const listBuy = (await call('own', '/influencers/' + five[0])).d.prices.find((x) => x.item_type === 'reels').buy_price;
   assert.ok(listBuy > 1); assert.equal(cq.lines[0].unit_cost, listBuy); // PM'in gönderdiği alış (1) yok sayıldı, fiyat listesindeki güncel alış kullanıldı

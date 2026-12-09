@@ -542,3 +542,4 @@ tr.sel td{background:#fde8f3}
 #lgv label.empty input,#lgv label.empty textarea{border-color:#e0a100;background:#fffbea}
 @media (max-width:900px){.planlist{grid-template-columns:1fr}.phead{flex-wrap:wrap}}
 .cvst{margin:2px 0 10px;font-size:13px}.cvst:empty{display:none}
+.qcc{display:block;font-size:12px;font-weight:600;color:#26101f}.qcsum{flex-basis:100%;margin-top:6px;padding:8px 10px;background:#fde8f3;border-radius:10px;font-size:13.5px}

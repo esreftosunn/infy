@@ -3269,9 +3269,28 @@ const qcTotals = () => {
   return { sub, fee, net, vat, total: net + vat, cost, wh };
 };
 const qcPrice = (inf, type) => inf?.prices?.find((p) => p.item_type === type) || null;
+// Üreticinin seçili içerikler için maliyeti (alış): fiyat listesi → son teklifteki alış → (Reels için) liste bütçesi (alış)
+const qcCostOf = (inf, type) => {
+  const p = qcPrice(inf, type); if (p?.buy_price) return { v: +p.buy_price, src: 'fiyat listesi' };
+  const q = QC.lastQ?.[inf.id]?.[type]; if (q?.cost) return { v: +q.cost, src: `son teklif · ${q.brand}` };
+  if (type === 'reels' && inf.list_budget) return { v: +inf.list_budget, src: 'liste bütçesi' };
+  return null;
+};
+const qcSaleOf = (inf, type) => {
+  const p = qcPrice(inf, type); if (p?.sell_price) return { v: +p.sell_price, src: 'fiyat listesi' };
+  const q = QC.lastQ?.[inf.id]?.[type]; if (q?.sale) return { v: +q.sale, src: `son teklif · ${q.brand}` };
+  if (type === 'reels' && inf.list_budget_sell) return { v: +inf.list_budget_sell, src: 'satış bütçesi' };
+  return null;
+};
+// Seçili içerik adetlerine göre üretici başına toplam maliyet/satış
+const qcInfBudget = (inf) => {
+  let cost = 0, sale = 0, miss = [], srcs = new Set();
+  for (const [k, n] of Object.entries(QC.types)) { if (!n) continue; const c = qcCostOf(inf, k), s = qcSaleOf(inf, k); if (c) { cost += c.v * n; srcs.add(c.src); } else miss.push(ITEMS[k]); if (s) sale += s.v * n; }
+  return { cost, sale, miss, src: [...srcs].join(', '), extra: QC.showCost ? payExtra(inf.payment_method, cost) : 0 };
+};
 async function quoteComposer() {
-  const [brands, infs, integ, perfR] = await Promise.all([api('/brands'), api('/influencers'), api('/integrations'), api('/influencer-performance').catch(() => ({ rows: {} }))]);
-  QC = { perf: perfR.rows, sort: 'puan', brands, infs, canva: integ.canva, step: 1, brand_id: '', selected: new Set(), types: { reels: 1, story: 0, tiktok: 0, youtube: 0 }, q: '', lines: [], service_fee_pct: 15, discount: 0, vat_pct: 20, currency: 'TRY', package_name: 'Paket A', payment_term: '30 gün', ad_usage_months: 3, target: '', client_notes: '', showCost: can('inf.cost'), makePdf: true, makeCanva: !!(integ.canva?.connected && (integ.canva?.template || integ.canva?.template_tekli)), canvaTpl: integ.canva?.template ? 'toplu' : 'tekli' };
+  const [brands, infs, integ, perfR, lastQ] = await Promise.all([api('/brands'), api('/influencers'), api('/integrations'), api('/influencer-performance').catch(() => ({ rows: {} })), api('/influencer-quote-prices').catch(() => ({}))]);
+  QC = { lastQ, perf: perfR.rows, sort: 'puan', brands, infs, canva: integ.canva, step: 1, brand_id: '', selected: new Set(), types: { reels: 1, story: 0, tiktok: 0, youtube: 0 }, q: '', lines: [], service_fee_pct: 15, discount: 0, vat_pct: 20, currency: 'TRY', package_name: 'Paket A', payment_term: '30 gün', ad_usage_months: 3, target: '', client_notes: '', showCost: can('inf.cost'), makePdf: true, makeCanva: !!(integ.canva?.connected && (integ.canva?.template || integ.canva?.template_tekli)), canvaTpl: integ.canva?.template ? 'toplu' : 'tekli' };
   renderComposer();
 }
 function renderComposer() {
@@ -3304,8 +3323,8 @@ function renderComposer() {
   ${QC.lines.map((l, i) => `<tr><td>${l.influencer_id ? esc(QC.infs.find((x) => x.id === l.influencer_id)?.name || '') : '<span class="muted">Genel</span>'}</td>
     <td><select onchange="A.qcL(${i},'item_type',this.value)">${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}" ${k === l.item_type ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
     <td class="n"><input type="number" min="1" value="${l.qty}" style="width:64px" oninput="A.qcL(${i},'qty',+this.value)"></td>
-    <td class="n"><input type="number" min="0" step="100" value="${l.unit_price}" style="width:120px;${!+l.unit_price ? 'border-color:#e0a1ac' : ''}" oninput="A.qcL(${i},'unit_price',+this.value)">${!+l.unit_price ? '<div class="muted" style="color:#b0162f">fiyat listesinde yok</div>' : ''}</td>
-    ${QC.showCost ? `<td class="n"><input type="number" min="0" step="100" value="${l.unit_cost ?? ''}" style="width:110px" oninput="A.qcL(${i},'unit_cost',+this.value)"></td>` : ''}
+    <td class="n"><input type="number" min="0" step="100" value="${l.unit_price}" style="width:120px;${!+l.unit_price ? 'border-color:#e0a1ac' : ''}" oninput="A.qcL(${i},'unit_price',+this.value)">${!+l.unit_price ? '<div class="muted" style="color:#b0162f">fiyat listesinde yok</div>' : l.sale_src ? `<div class="muted">${esc(l.sale_src)}</div>` : ''}</td>
+    ${QC.showCost ? `<td class="n"><input type="number" min="0" step="100" value="${l.unit_cost ?? ''}" style="width:110px" oninput="A.qcL(${i},'unit_cost',+this.value)">${l.cost_src && l.cost_src !== 'fiyat listesi' ? `<div class="muted">${esc(l.cost_src)}</div>` : ''}</td>` : ''}
     <td class="n" id="qclt${i}">${money((+l.qty || 0) * (+l.unit_price || 0), cur)}</td>
     <td><button class="btn s" title="Satırı sil" onclick="A.qcDel(${i})">Sil</button></td></tr>`).join('')}</table></div>
   <div class="row"><button class="btn s" onclick="A.qcAddLine()">Satır ekle (ör. reklam kullanım hakkı)</button></div>
@@ -3328,21 +3347,27 @@ const trLower = (s) => String(s || '').toLocaleLowerCase('tr');
 // Seçilen üreticiler: listenin üstünde her zaman görünen şerit (× ile çıkarılır)
 function qcSelHtml() {
   if (!QC.selected.size) return '<span class="muted">Henüz seçim yok: aşağıdaki listeden işaretle ya da arayıp seç.</span>';
-  return [...QC.selected].map((id) => { const i = QC.infs.find((x) => x.id === id); if (!i) return '';
-    return `<span class="qchip">${avatar(i)}<span><b>${esc(i.name)}</b>${i.accounts?.[0]?.handle ? ` <span class="muted">@${esc(i.accounts[0].handle)}</span>` : ''}</span><button type="button" onclick="A.qcSel(${i.id},false)" aria-label="${esc(i.name)} seçimini kaldır" title="Seçimden çıkar">×</button></span>`; }).join('');
+  let tc = 0, tx = 0, ts = 0; const missing = [];
+  const chips = [...QC.selected].map((id) => { const i = QC.infs.find((x) => x.id === id); if (!i) return '';
+    const B = qcInfBudget(i); tc += B.cost; tx += B.extra; ts += B.sale; if (QC.showCost && B.miss.length) missing.push(`${i.name} (${B.miss.join(', ')})`);
+    const cost = QC.showCost ? `<span class="qcc" title="${esc(B.src || 'alış bilgisi yok')}">${B.cost ? 'Alış ' + money(B.cost, 'TRY') : '<span style="color:#b0162f">alış yok</span>'}${B.extra ? ` <span class="muted">+${money(B.extra, 'TRY')} stopaj</span>` : ''}</span>` : '';
+    return `<span class="qchip">${avatar(i)}<span><b>${esc(i.name)}</b>${i.accounts?.[0]?.handle ? ` <span class="muted">@${esc(i.accounts[0].handle)}</span>` : ''}${cost}</span><button type="button" onclick="A.qcSel(${i.id},false)" aria-label="${esc(i.name)} seçimini kaldır" title="Seçimden çıkar">×</button></span>`; }).join('');
+  const per = Object.entries(QC.types).filter(([, n]) => n).map(([k, n]) => `${n} ${ITEMS[k]}`).join(' + ') || 'içerik seçilmedi';
+  const sum = QC.showCost ? `<div class="qcsum"><b>Seçilenlerin maliyet bütçesi:</b> ${money(tc, 'TRY')}${tx ? ` + stopaj ${money(tx, 'TRY')} = <b>${money(tc + tx, 'TRY')}</b>` : ''}${ts ? ` · <span class="muted">satış (liste/son teklif) ${money(ts, 'TRY')}${tc ? ` · fark %${((ts - tc - tx) / ts * 100).toFixed(1).replace('.', ',')}` : ''}</span>` : ''} <span class="muted">· üretici başına ${esc(per)}</span>${missing.length ? `<div style="color:#b0162f">Alışı bilinmeyen içerik: ${esc(missing.join(' · '))}</div>` : ''}</div>` : '';
+  return chips + sum;
 }
 function qcListHtml(list) {
   if (!list.length) return '<p class="muted">Eşleşen üretici yok.</p>';
   list = perfSort(list, QC.perf, QC.sort);
   list = [...list.filter((i) => QC.selected.has(i.id)), ...list.filter((i) => !QC.selected.has(i.id))]; // seçilenler en üstte
-  return `<table><tr><th></th><th>Üretici</th><th>Şehir</th><th class="n">Takipçi</th><th class="n" title="Performans puanı: izlenme oranı, etkileşim ve 1.000 izlenme başına fiyat">Puan</th>${['reels', 'story'].map((k) => `<th class="n">${ITEMS[k]}</th>`).join('')}</tr>${list.map((i) => {
+  return `<table><tr><th></th><th>Üretici</th><th>Şehir</th><th class="n">Takipçi</th><th class="n" title="Performans puanı: izlenme oranı, etkileşim ve 1.000 izlenme başına fiyat">Puan</th>${['reels', 'story'].map((k) => `<th class="n">${ITEMS[k]}</th>`).join('')}${QC.showCost ? '<th class="n" title="Seçili içerik adetlerine göre alış: fiyat listesi, yoksa son teklif, yoksa liste bütçesi">Maliyet (alış)</th>' : ''}</tr>${list.map((i) => {
     const f = Math.max(0, ...i.accounts.map((a) => a.followers || 0));
-    return `<tr${QC.selected.has(i.id) ? ' class="sel"' : ''}><td><input type="checkbox" ${QC.selected.has(i.id) ? 'checked' : ''} onchange="A.qcSel(${i.id},this.checked)" aria-label="${esc(i.name)} seç"></td><td>${esc(i.name)} ${blPill(i)}<div class="muted">${i.accounts.map(hlink).join(' ')}</div></td><td>${esc(i.city || '')}</td><td class="n">${f ? numf(f) : '—'}</td><td class="n">${perfPill(QC.perf?.[i.id])}</td>${['reels', 'story'].map((k) => `<td class="n">${qcPrice(i, k)?.sell_price ? money(qcPrice(i, k).sell_price, qcPrice(i, k).currency) : '—'}</td>`).join('')}</tr>`;
+    return `<tr${QC.selected.has(i.id) ? ' class="sel"' : ''}><td><input type="checkbox" ${QC.selected.has(i.id) ? 'checked' : ''} onchange="A.qcSel(${i.id},this.checked)" aria-label="${esc(i.name)} seç"></td><td>${esc(i.name)} ${blPill(i)}<div class="muted">${i.accounts.map(hlink).join(' ')}</div></td><td>${esc(i.city || '')}</td><td class="n">${f ? numf(f) : '—'}</td><td class="n">${perfPill(QC.perf?.[i.id])}</td>${['reels', 'story'].map((k) => { const s = qcSaleOf(i, k); return `<td class="n">${s ? money(s.v, 'TRY') + (s.src !== 'fiyat listesi' ? `<div class="muted">${esc(s.src)}</div>` : '') : '—'}</td>`; }).join('')}${QC.showCost ? (() => { const B = qcInfBudget(i); return `<td class="n">${B.cost ? money(B.cost, 'TRY') + `<div class="muted">${esc(B.src)}${B.extra ? ` · +${money(B.extra, 'TRY')} stopaj` : ''}</div>` : '<span class="muted">—</span>'}</td>`; })() : ''}</tr>`;
   }).join('')}</table>`;
 }
 function qcTotHtml(T, cur, b) {
   const target = +QC.target || 0;
-  return `<div>Ara toplam<b>${money(T.sub, cur)}</b></div><div>Hizmet bedeli<b>${money(T.fee, cur)}</b></div><div>KDV hariç toplam<b>${money(T.net, cur)}</b></div><div>Genel toplam (KDV dahil)<b>${money(T.total, cur)}</b></div>${T.cost != null ? `<div>Tahmini marj (iç)<b>${money(T.net - T.cost, cur)}</b><span class="muted">${T.net ? '%' + ((T.net - T.cost) / T.net * 100).toFixed(1).replace('.', ',') : ''}${T.wh ? ` · stopaj ${money(T.wh, cur)} düşüldü` : ''}</span></div>` : ''}${target ? `<div>Hedefe göre<b style="color:${T.net > target ? '#b0162f' : '#17633a'}">${T.net > target ? '+' : ''}${money(T.net - target, cur)}</b></div>` : ''}`;
+  return `<div>Ara toplam<b>${money(T.sub, cur)}</b></div><div>Hizmet bedeli<b>${money(T.fee, cur)}</b></div><div>KDV hariç toplam<b>${money(T.net, cur)}</b></div><div>Genel toplam (KDV dahil)<b>${money(T.total, cur)}</b></div>${T.cost != null ? `<div>Toplam maliyet (iç)<b>${money(T.cost, cur)}</b><span class="muted">${T.wh ? `alış ${money(T.cost - T.wh, cur)} + stopaj ${money(T.wh, cur)}` : 'influencer alışları'}</span></div><div>Tahmini marj (iç)<b>${money(T.net - T.cost, cur)}</b><span class="muted">${T.net ? '%' + ((T.net - T.cost) / T.net * 100).toFixed(1).replace('.', ',') : ''}${T.wh ? ` · stopaj ${money(T.wh, cur)} düşüldü` : ''}</span></div>` : ''}${target ? `<div>Hedefe göre<b style="color:${T.net > target ? '#b0162f' : '#17633a'}">${T.net > target ? '+' : ''}${money(T.net - target, cur)}</b></div>` : ''}`;
 }
 // Canva kapağındaki marka logosu: yoksa burada yüklenir/bağlantıdan alınır (marka kartına kaydedilir)
 function qcLogoHtml(b) {
@@ -3354,7 +3379,7 @@ const qcSetLogo = async (url) => { await api('/brands/' + QC.brand_id, { method:
 A.qcLogo = async (input) => { const f = input.files[0]; if (!f || !checkLogoFile(f)) return; await qcSetLogo(await uploadImageFile(f)); };
 A.qcLogoUrl = async () => { const v = prompt('Logo görselinin ya da markanın web sitesinin bağlantısını yapıştırın'); if (!v || !v.trim()) return; await qcSetLogo(await fetchImageUrl(v.trim())); };
 A.qcF = (k, v, mode) => { QC[k] = v; if (mode === 'r') renderComposer(); else if (mode === 't') A.qcTot(); };
-A.qcType = (k, v) => { QC.types[k] = Math.max(0, +v || 0); };
+A.qcType = (k, v) => { QC.types[k] = Math.max(0, +v || 0); const s = document.querySelector('.qcsel'); if (s) s.innerHTML = qcSelHtml(); A.qcList(); };
 A.qcL = (i, k, v) => { QC.lines[i][k] = v; A.qcTot(); };
 A.qcDel = (i) => { QC.lines.splice(i, 1); renderComposer(); };
 A.quoteToProposal = async (id, btn) => {
@@ -3376,7 +3401,8 @@ A.qcBuild = () => {
     for (const [k, n] of Object.entries(QC.types)) {
       if (!n) continue;
       const prev = old.get(id + ':' + k); const pr = qcPrice(inf, k);
-      lines.push(prev ? { ...prev, qty: n } : { influencer_id: id, item_type: k, qty: n, unit_price: pr?.sell_price || 0, unit_cost: QC.showCost ? pr?.buy_price ?? '' : undefined });
+      const c = QC.showCost ? qcCostOf(inf, k) : null; const s = qcSaleOf(inf, k);
+      lines.push(prev ? { ...prev, qty: n } : { influencer_id: id, item_type: k, qty: n, unit_price: pr?.sell_price || s?.v || 0, unit_cost: QC.showCost ? (pr?.buy_price ?? c?.v ?? '') : undefined, cost_src: c?.src, sale_src: pr?.sell_price ? null : s?.src });
     }
   }
   if (!lines.length) return toast('En az bir içerik türüne adet gir');
