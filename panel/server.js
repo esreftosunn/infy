@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import OpenAI from 'openai';
-import { DEFAULT_TERMS, computeProposalSummary, renderProposalHtml, renderHtmlToPdf, configurePdf } from './lib/proposal_renderer.js';
+import { DEFAULT_TERMS, computeProposalSummary, renderProposalHtml, renderHtmlToPdf, configurePdf, imageToPng } from './lib/proposal_renderer.js';
 import { registerFeatures, addMonths } from './lib/features.js';
 import { registerInfluencerFiles } from './lib/influencer_files.js';
 import { registerParasutCash } from './lib/parasut_cash.js';
@@ -747,6 +747,17 @@ R('GET', '/api/today', ({ u, ws, query }) => {
 
 // Markalar ve fırsatlar
 // Marka logosu: yalnızca panele yüklenen dosya (/uploads/…) veya https bağlantısı kabul edilir
+// Marka logoları her zaman PNG tutulur (sunumlarda, PDF'te ve Canva'da şeffaf ve net dursun): /uploads altındaki JPG/WEBP/SVG/GIF logo PNG'ye çevrilir
+async function pngLogo(url) {
+  const m = /^\/uploads\/([\w.-]+)\.(jpe?g|webp|svg|gif)$/i.exec(String(url || '')); if (!m) return url;
+  try {
+    const src = path.join(UPLOADS_DIR, path.basename(m[1] + '.' + m[2])); if (!fs.existsSync(src)) return url;
+    const png = await imageToPng(fs.readFileSync(src), m[2].toLowerCase() === 'svg' ? 'image/svg+xml' : 'image/' + m[2].toLowerCase().replace('jpg', 'jpeg'));
+    if (!png) return url;
+    const name = `${Date.now()}-${crypto.randomBytes(16).toString('hex')}.png`; fs.writeFileSync(path.join(UPLOADS_DIR, name), png);
+    return '/uploads/' + name;
+  } catch { return url; }
+}
 const cleanLogo = (v) => {
   if (v == null || v === '') return null;
   const s = String(v).trim();
@@ -765,7 +776,7 @@ R('GET', '/api/brands', ({ u, ws, query }) => {
 });
 R('POST', '/api/brands', async ({ u, ws, body }) => {
   need(u, 'brand.w'); if (!body.name) throw new HttpErr(400, 'Marka adı zorunlu');
-  const imgWarn = await localizeField(body, 'logo_url');
+  const imgWarn = await localizeField(body, 'logo_url'); if (body.logo_url) body.logo_url = await pngLogo(String(body.logo_url).trim());
   const id = run('INSERT INTO brands(ws,name,sector,logo_url,owner_id,est_budget,currency,next_step,follow_up,contacts,notes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', ws, body.name, body.sector || '', cleanLogo(body.logo_url), body.owner_id || u.id, num(body.est_budget), body.currency || 'TRY', body.next_step || '', body.follow_up || null, JSON.stringify(body.contacts || []), body.notes || '', now()).lastInsertRowid;
   audit(u, ws, 'oluştur', 'marka', id, { name: body.name }); return { id, logo_url: body.logo_url || null, warning: imgWarn };
 });
@@ -777,6 +788,7 @@ R('GET', '/api/brands/:id', ({ ws, p, u }) => {
 R('PUT', '/api/brands/:id', async ({ u, ws, p, body }) => {
   need(u, 'brand.w'); const b = owned('brands', p.id, ws);
   const imgWarn = body.logo_url !== undefined && body.logo_url !== b.logo_url ? await localizeField(body, 'logo_url') : null;
+  if (body.logo_url && body.logo_url !== b.logo_url) body.logo_url = await pngLogo(String(body.logo_url).trim());
   run('UPDATE brands SET name=?,sector=?,logo_url=?,owner_id=?,est_budget=?,currency=?,next_step=?,follow_up=?,contacts=?,notes=? WHERE id=?',
     body.name ?? b.name, body.sector ?? b.sector, body.logo_url !== undefined ? cleanLogo(body.logo_url) : b.logo_url, body.owner_id ?? b.owner_id, num(body.est_budget ?? b.est_budget), body.currency ?? b.currency, body.next_step ?? b.next_step, body.follow_up !== undefined ? (body.follow_up || null) : b.follow_up, body.contacts !== undefined ? JSON.stringify(body.contacts || []) : b.contacts, body.notes ?? b.notes, p.id);
   if (can(u, 'finance.w') || can(u, 'brand.w')) {
@@ -1242,7 +1254,7 @@ R('GET', '/api/quotes/:id/export', ({ u, ws, p }) => {
   audit(u, ws, 'dışa aktar', 'teklif', q.id, { format: 'html/pdf' });
   const f = (n) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: q.currency }).format(n);
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  return { __html: `<!doctype html><html lang="tr"><meta charset="utf-8"><title>Teklif ${esc(b.name)} v${q.version}</title><style>body{font-family:system-ui;margin:40px;color:#23131d}h1{color:#db0175;margin:0}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #f1d4e4;text-align:left}td.n,th.n{text-align:right}.tot td{font-weight:600}.badge{background:#fde8f3;color:#b40160;padding:4px 8px;border-radius:6px}@media print{button{display:none}}</style>
+  return { __html: `<!doctype html><html lang="tr"><meta charset="utf-8"><title>Teklif ${esc(b.name)} · ${esc(q.package_name)}</title><style>body{font-family:system-ui;margin:40px;color:#23131d}h1{color:#db0175;margin:0}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #f1d4e4;text-align:left}td.n,th.n{text-align:right}.tot td{font-weight:600}.badge{background:#fde8f3;color:#b40160;padding:4px 8px;border-radius:6px}@media print{button{display:none}}</style>
 <button onclick="print()">PDF olarak kaydet</button><div style="display:flex;align-items:center;gap:14px;margin:14px 0 8px"><img src="/infy-logo.png" alt="Infy" style="height:36px"><h1>Fiyat Teklifi</h1></div><p><b>${esc(b.name)}</b> · ${esc(q.package_name)} · Sürüm ${q.version} · ${q.created_at.slice(0, 10)}</p>
 <table><tr><th>Üretici</th><th>İçerik</th><th class=n>Adet</th><th class=n>Birim</th><th class=n>Tutar</th></tr>${lines.map((l) => `<tr><td>${esc(l.influencer || '-')}</td><td>${esc(l.item_type)}${l.client_note ? ' — ' + esc(l.client_note) : ''}</td><td class=n>${l.qty}</td><td class=n>${f(l.unit_price)}</td><td class=n>${f(l.qty * l.unit_price)}</td></tr>`).join('')}
 <tr class=tot><td colspan=4>Ara toplam</td><td class=n>${f(t.subtotal)}</td></tr>${t.fee ? `<tr><td colspan=4>Ajans hizmet bedeli (%${q.service_fee_pct})</td><td class=n>${f(t.fee)}</td></tr>` : ''}${t.discount ? `<tr><td colspan=4>İndirim</td><td class=n>-${f(t.discount)}</td></tr>` : ''}
@@ -3799,7 +3811,7 @@ R('GET', '/api/proposals/:id/pdf', async ({ u, ws, p }) => {
   const sum = computeProposalSummary(prop, loadProfilesMap(ws, prop.items));
   const html = renderProposalHtml(prop, sum, { rootDir: ROOT, uploadsDir: UPLOADS_DIR });
   const pdfBuf = await renderHtmlToPdf(html);
-  const safeName = `${prop.brand_name}-${prop.title}-v${prop.version}`.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ_-]+/g, '_');
+  const safeName = `${prop.brand_name}-${prop.title}`.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ_-]+/g, '_');
   audit(u, ws, 'teklif sunumu pdf indir', 'sunum', prop.id, { version: prop.version, bytes: pdfBuf.length });
   return { __pdf: pdfBuf, filename: `${safeName}.pdf` };
 });
@@ -3947,3 +3959,9 @@ http.createServer(async (req, res) => {
     send(res, e.code, { error: e.message, ...(e.extra || {}) });
   }
 }).listen(PORT, () => console.log(`Infy Ajans Paneli: http://localhost:${PORT}`));
+// Mevcut JPG/WEBP/SVG/GIF marka logolarını açılıştan biraz sonra arka planda bir kez PNG'ye çevir (sonrakiler kayıtta çevrilir)
+setTimeout(async () => {
+  for (const b of all("SELECT id, logo_url FROM brands WHERE logo_url LIKE '/uploads/%' AND lower(logo_url) NOT LIKE '%.png'")) {
+    const u2 = await pngLogo(b.logo_url); if (u2 !== b.logo_url) run('UPDATE brands SET logo_url=? WHERE id=? AND logo_url=?', u2, b.id, b.logo_url);
+  }
+}, +process.env.LOGO_PNG_DELAY_MS || 15_000).unref?.();

@@ -315,7 +315,7 @@ export function renderProposalHtml(proposal, summary, { rootDir, uploadsDir }) {
 
   return `<!doctype html>
 <html lang="tr"><head><meta charset="utf-8">
-<title>${esc(proposal.brand_name)} — ${esc(proposal.title)} (v${proposal.version || 1})</title>
+<title>${esc(proposal.brand_name)} — ${esc(proposal.title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Arimo:wght@400;700&family=Paytone+One&display=swap" rel="stylesheet">
 <style>
@@ -536,6 +536,25 @@ export async function padLogoPng(buf, type, { w = 1000, h = 650 } = {}) {
     const out = fs.readFileSync(png);
     return out.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? out : null;
   } catch { return null; } finally { fs.rmSync(htmlFile, { force: true }); fs.rmSync(png, { force: true }); }
+}
+// Herhangi bir görseli (JPG/WEBP/SVG/GIF) şeffaflığı koruyarak PNG'ye çevirir: doğal boyutunda (en çok `max` px), SVG 1200 px'e büyütülür.
+// Chromium sayfada canvas'a çizer, sonucu DOM'a yazar (--dump-dom). Chromium yoksa ya da çizilemezse null.
+export async function imageToPng(buf, type, { max = 1600 } = {}) {
+  const bin = findChromeBinary(); if (!bin || !buf?.length) return null;
+  const mime = /svg/i.test(type || '') ? 'image/svg+xml' : /png/i.test(type || '') ? 'image/png' : /webp/i.test(type || '') ? 'image/webp' : /gif/i.test(type || '') ? 'image/gif' : 'image/jpeg';
+  const svg = mime === 'image/svg+xml';
+  const html = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'"></head><body><pre id="o"></pre><script>
+const i=new Image();i.onload=()=>{let w=i.naturalWidth||1200,h=i.naturalHeight||720;let s=${svg ? '1200/Math.max(w,h)' : `Math.min(1,${max}/Math.max(w,h))`};const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));c.getContext('2d').drawImage(i,0,0,c.width,c.height);document.getElementById('o').textContent=c.toDataURL('image/png');};
+i.onerror=()=>{document.getElementById('o').textContent='HATA'};i.src='data:${mime};base64,${buf.toString('base64')}';</script></body></html>`;
+  const id = crypto.randomBytes(8).toString('hex'); const htmlFile = path.join(os.tmpdir(), `infy-png-${id}.html`);
+  fs.writeFileSync(htmlFile, html, 'utf8');
+  try {
+    const { stdout } = await execFileAsync(bin, ['--headless=new', '--disable-gpu', '--no-sandbox', '--disable-extensions', '--disable-background-networking', '--no-first-run',
+      '--virtual-time-budget=8000', '--dump-dom', `file://${htmlFile}`], { timeout: 25_000, maxBuffer: 80 * 1024 * 1024 });
+    const m = /data:image\/png;base64,([A-Za-z0-9+/=]+)/.exec(String(stdout)); if (!m) return null;
+    const out = Buffer.from(m[1], 'base64');
+    return out.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? out : null;
+  } catch { return null; } finally { fs.rmSync(htmlFile, { force: true }); }
 }
 export async function renderHtmlToPdf(html) {
   html = await inlineImages(String(html));

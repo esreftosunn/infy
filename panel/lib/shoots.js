@@ -118,7 +118,7 @@ export function registerShoots(ctx) {
   const planOf = (ws, id) => { const p = one(`${PLAN_SELECT} WHERE p.id=? AND p.ws=?`, +id, ws); if (!p) throw new HttpErr(404, 'Çekim planı bulunamadı'); return p; };
   const defTitle = (ws, brandId, campaignId) => {
     const b = brandId ? one('SELECT name FROM brands WHERE id=?', brandId)?.name : ''; const c = campaignId ? one('SELECT name FROM campaigns WHERE id=?', campaignId)?.name : '';
-    return `${b || 'Marka'} Çekim Planı${c && c !== b ? ' · ' + c : ''}`.slice(0, 160);
+    return `${b || 'Marka'} Çekim Planı`.slice(0, 160); // ada sürüm/kampanya eki eklenmez
   };
   function createPlan(u, ws, d, title) {
     return Number(run(`INSERT INTO shoot_plans(ws,brand_id,campaign_id,title,location,address,maps_url,assignee_id,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
@@ -374,7 +374,7 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td>${r.d
     const dates = rows.map((r) => r.date).filter(Boolean).sort(); if (!dates.length) dates.push(new Date().toISOString().slice(0, 10));
     const from = isDate(body.from) && body.from > dates[0] ? body.from : dates[0]; const to = isDate(body.to) && body.to < dates.at(-1) ? body.to : dates.at(-1);
     const general = {
-      marka: brand?.name || '—', baslik: `${brand?.name || ''} Çekim Planı`.trim(), donem: from === to ? trDay(from) : `${trDay(from)} – ${trDay(to)}`,
+      marka: brand?.name || '—', baslik: body.plan_id ? planOf(ws, body.plan_id).title : `${brand?.name || ''} Çekim Planı`.trim(), donem: from === to ? trDay(from) : `${trDay(from)} – ${trDay(to)}`,
       cekim_sayisi: String(rows.length), eposta: AGENCY.email, web: AGENCY.web, ajans_adres: AGENCY.address,
     };
     const PLAT = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' };

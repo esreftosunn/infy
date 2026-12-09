@@ -644,7 +644,9 @@ ok('Canva: şablonlar, kampanya dosyası bağlantısı ve slayt sırasıyla sunu
   const svgLogo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80"><rect width="200" height="80" rx="16" fill="#0b4f6c"/><text x="100" y="50" text-anchor="middle" fill="#fff" font-size="28" font-family="sans-serif">MAVİ DALGA</text></svg>');
   const logoUrl = (await call('own', '/uploads', { filename: 'mavidalga.svg', data: svgLogo.toString('base64') })).d.url;
   const pBrand = (await call('own', '/brands', { name: 'Mavi Dalga Kozmetik', sector: 'Kozmetik', currency: 'TRY' })).d.id;
-  await call('own', '/brands/' + pBrand, { logo_url: logoUrl }, 'PUT');
+  const lgPut = (await call('own', '/brands/' + pBrand, { logo_url: logoUrl }, 'PUT')).d;
+  assert.match(lgPut.logo_url, /^\/uploads\/[\w-]+\.png$/, 'SVG logo PNG olarak saklanır'); assert.notEqual(lgPut.logo_url, logoUrl);
+  { const lr = await fetch(`http://localhost:${PORT}${lgPut.logo_url}`); const lb = Buffer.from(await lr.arrayBuffer()); assert.equal(lb.subarray(1, 4).toString(), 'PNG'); assert.equal(lb.readUInt32BE(16), 1200, 'SVG 1200 px genişlikte'); }
   const p1 = (await call('own', '/influencers', {
     name: 'Defne Arslan', city: 'İstanbul', categories: 'Güzellik & Bakım', handle: 'defnearslan',
     followers: 145000, avg_views: 280000, er: 4.12,
@@ -1126,7 +1128,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('own', '/quotes/' + comp.d.id)).d.totals.subtotal, 87000);
   CV.autofills.length = 0;
   const qaf = (await call('own', `/quotes/${comp.d.id}/canva/autofill`, {})).d; assert.equal(qaf.designs.length, 1); assert.equal(qaf.designs[0].status, 'success');
-  assert.ok(CV.autofills[0].title.includes('Kış Paketi v1')); assert.ok(!/unit_cost|buy_price/.test(JSON.stringify(CV.autofills)) && !JSON.stringify(CV.autofills).includes(listBuy.toLocaleString('tr-TR') + ','));
+  assert.ok(CV.autofills[0].title.includes('Kış Paketi') && !/\bv\d/.test(CV.autofills[0].title), 'sürüm eki yok'); assert.ok(!/unit_cost|buy_price/.test(JSON.stringify(CV.autofills)) && !JSON.stringify(CV.autofills).includes(listBuy.toLocaleString('tr-TR') + ','));
   assert.ok(JSON.stringify(CV.autofills[0].data).includes('70.000')); // 2 × 35.000 satış fiyatı
   // Tekli bütçe şablonu: ayrı şablon, kişi başı bedel (hizmet bedeli + indirim orantılı, KDV hariç)
   { const ds3 = (await call('own', '/canva/brand-templates/BT3/dataset?kind=tekli')).d; assert.equal(ds3.mapping.inf1_fiyat_kisa, 'inf1.fiyat_kisa');

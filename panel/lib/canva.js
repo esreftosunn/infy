@@ -327,7 +327,7 @@ export function registerCanva(ctx) {
     let brand, title, brief, infs, lines = [], q = null, currency = 'TRY';
     if (kind === 'quote') {
       q = owned('quotes', id, ws);
-      brand = one('SELECT id, name, sector, logo_url FROM brands WHERE id=?', q.brand_id); title = `${q.package_name} v${q.version}`; brief = q.client_notes || ''; currency = q.currency || 'TRY';
+      brand = one('SELECT id, name, sector, logo_url FROM brands WHERE id=?', q.brand_id); title = q.package_name; brief = q.client_notes || ''; currency = q.currency || 'TRY';
       // unit_cost bilinçli olarak SEÇİLMEZ
       lines = all('SELECT influencer_id, item_type, qty, unit_price FROM quote_lines WHERE quote_id=? ORDER BY id', q.id);
       const ids = [...new Set(lines.map((l) => l.influencer_id).filter(Boolean))];
@@ -409,7 +409,7 @@ export function registerCanva(ctx) {
         if (m[2] === 'foto') { if (person) { const aid = await photoAsset(ws, person); if (aid) payload[field] = { type: 'image', asset_id: aid }; } continue; }
         payload[field] = { type: 'text', text: person ? String(person.values[m[2]] ?? '—') : ' ' };
       }
-      const title = `${data.brand?.name || ''} × Infy — ${data.title}${groups.length > 1 ? ` (${g + 1}/${groups.length})` : ''}`.slice(0, 255);
+      const title = `${[data.brand?.name, data.title].filter((x, i, a) => x && a.indexOf(x) === i).join(' · ')}${groups.length > 1 ? ` (${g + 1}/${groups.length})` : ''}`.slice(0, 255);
       const d = await api(ws, '/v1/autofills', { method: 'POST', json: { brand_template_id: s.brand_template_id, title, data: payload } });
       let job = d.job || {};
       if (job.status === 'in_progress') job = await poll(ws, `/v1/autofills/${encodeURIComponent(job.id)}`);

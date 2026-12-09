@@ -495,7 +495,7 @@ ${rep.notes.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></html>
     const li = (s) => String(s || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean).map((x) => `<li>${esc(x)}</li>`).join('');
     const delivRows = c.deliverables.map((d) => `<tr><td>${esc(d.type_tr)}</td><td>${esc(d.due_date || 'Planlanacak')}</td><td>${esc(d.publish_date || 'Planlanacak')}</td></tr>`).join('');
     const usage = `${c.usage.organic ? 'Organik paylaşım' : ''}${c.usage.paid_ads ? `${c.usage.organic ? ' + ' : ''}ücretli reklamda kullanım${c.usage.months ? ` (${c.usage.months} ay, yayın tarihinden itibaren)` : ''}${c.usage.platform ? ` · ${esc(c.usage.platform)}` : ''}` : ''}` || 'Belirtilmedi';
-    return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>${isC ? 'Sözleşme' : 'Brief'} · ${esc(c.influencer.name)} · ${esc(c.campaign)} v${doc.version}</title>
+    return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>${isC ? 'Sözleşme' : 'Brief'} · ${esc(c.influencer.name)} · ${esc(c.campaign)}</title>
 <style>@page{size:A4;margin:18mm}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#23131d;margin:32px;line-height:1.5}h1{color:#db0175;margin:0;font-size:22px}h2{font-size:15px;margin:20px 0 6px;color:#b40160}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px;border-bottom:1px solid #f1d4e4;text-align:left}.muted{color:#735768;font-size:11px}.sig{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:40px}.sig div{border-top:1px solid #23131d;padding-top:6px}@media print{button{display:none}}</style></head><body>
 <button onclick="print()">PDF olarak kaydet</button>
@@ -538,7 +538,7 @@ ${c.exclusivity ? `<h2>6. Münhasırlık</h2><p>${esc(c.exclusivity)}</p>` : ''}
     const d = docRow(p.id, ws); docPerm(u, d.kind);
     const html = docHtml(d).replace('src="/infy-logo.png"', `src="file://${ctx.ROOT}/public/infy-logo.png"`).replace('<button onclick="print()">PDF olarak kaydet</button>', '');
     const pdf = await renderHtmlToPdf(html); audit(u, ws, 'belge pdf indir', d.kind, d.id, { version: d.version });
-    return { __pdf: pdf, filename: `${d.kind}-${d.content.influencer.name}-${d.content.campaign}-v${d.version}.pdf`.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ._-]+/g, '_') };
+    return { __pdf: pdf, filename: `${d.kind}-${d.content.influencer.name}-${d.content.campaign}.pdf`.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ._-]+/g, '_') };
   });
 
   // Bugün ekranı için ek özetler
