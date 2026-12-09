@@ -1105,6 +1105,7 @@ R('GET', '/api/influencer-quote-prices', ({ u, ws }) => {
     const m = (out[r.influencer_id] ||= {}); const t = (m[r.item_type] ||= { n: 0 });
     t.n++;
     if (t.n === 1) Object.assign(t, { sale: r.unit_price || null, brand: r.brand, quote_id: r.quote_id, date: String(r.created_at || '').slice(0, 10), ...(costOk ? { cost: r.unit_cost || null } : {}) });
+    if (!t.sale && r.unit_price) { t.sale = r.unit_price; t.sale_brand = r.brand; } // son teklifte satış girilmemişse satışı olan en yeni teklif
     if (costOk && r.unit_cost) { t.min = Math.min(t.min ?? Infinity, r.unit_cost); t.max = Math.max(t.max ?? 0, r.unit_cost); }
   }
   return out;

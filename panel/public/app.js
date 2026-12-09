@@ -3278,7 +3278,7 @@ const qcCostOf = (inf, type) => {
 };
 const qcSaleOf = (inf, type) => {
   const p = qcPrice(inf, type); if (p?.sell_price) return { v: +p.sell_price, src: 'fiyat listesi' };
-  const q = QC.lastQ?.[inf.id]?.[type]; if (q?.sale) return { v: +q.sale, src: `son teklif · ${q.brand}` };
+  const q = QC.lastQ?.[inf.id]?.[type]; if (q?.sale) return { v: +q.sale, src: `son teklif · ${q.sale_brand || q.brand}` };
   if (type === 'reels' && inf.list_budget_sell) return { v: +inf.list_budget_sell, src: 'satış bütçesi' };
   return null;
 };
