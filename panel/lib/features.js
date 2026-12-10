@@ -275,7 +275,7 @@ ${rep.notes.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></html>
     if (!img.startsWith('data:')) img = `data:${body.mime || 'image/png'};base64,${img}`;
     if (!/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(img)) throw new HttpErr(400, 'Yalnızca PNG, JPG, WEBP veya GIF ekran görüntüsü okunabilir');
     if (img.length > 14e6) throw new HttpErr(413, 'Görsel çok büyük (en fazla ~10 MB)');
-    if (!aiProvider()) throw new HttpErr(503, 'Ekran görüntüsü okuma için sunucuda ANTHROPIC_API_KEY (Claude) veya OPENAI_API_KEY tanımlı olmalı. Değerleri elle de girebilirsin.');
+    if (!aiProvider()) throw new HttpErr(503, 'Ekran görüntüsü okuma için Claude API anahtarı gerekli (ajans sahibi Ayarlar › Entegrasyonlar › Infy Asistan kartından girer). Değerleri elle de girebilirsin.');
     const r = await callAI(
       'Sen bir sosyal medya istatistik okuyucususun. Görseldeki Instagram/TikTok/YouTube içerik istatistiklerini oku. Yalnızca görselde açıkça yazan sayıları döndür; görünmeyen veya emin olmadığın alanlar için null ver, tahmin etme. "1,2B" = 1200, "3,4 Mn" = 3400000 gibi Türkçe kısaltmaları sayıya çevir. Eşleme: Görüntüleme/Oynatma/Views=izlenme, Erişilen hesaplar/Reach=erişim, Beğeni=beğeni, Yorum=yorum, Kaydetme=kaydetme, Paylaşım/Gönderme=gönderme, Bağlantı tıklaması=tıklama. notes alanına okuma hakkında kısa Türkçe not yaz.',
       [{ role: 'user', content: [{ type: 'input_text', text: `İçerik türü: ${ITEMS_TR[d.type] || d.type}. İstatistikleri oku.` }, { type: 'input_image', image_url: img }] }],

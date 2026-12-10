@@ -372,7 +372,7 @@ export function registerReports(ctx) {
     if (!img.startsWith('data:')) img = `data:${body.mime || 'image/png'};base64,${img}`;
     if (!/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(img)) throw new HttpErr(400, 'Yalnızca PNG, JPG, WEBP veya GIF ekran görüntüsü okunabilir');
     if (img.length > 14e6) throw new HttpErr(413, 'Görsel çok büyük (en fazla ~10 MB)');
-    if (!aiProvider()) throw new HttpErr(503, 'Ekran görüntüsü okuma için sunucuda ANTHROPIC_API_KEY (Claude) veya OPENAI_API_KEY tanımlı olmalı. Değerleri elle de girebilirsin.');
+    if (!aiProvider()) throw new HttpErr(503, 'Ekran görüntüsü okuma için Claude API anahtarı gerekli (ajans sahibi Ayarlar › Entegrasyonlar › Infy Asistan kartından girer). Değerleri elle de girebilirsin.');
     const r = await callAI(
       'Sen bir Instagram istatistik okuyucususun. Görsel bir Reels/gönderinin istatistik (Insights) ekranıdır. Yalnızca görselde açıkça yazan sayıları döndür: views = izlenme/oynatma, likes = beğeni, comments = yorum, saves = kaydetme, shares = gönderme/paylaşım. Görünmeyen ya da emin olmadığın alan için null ver, tahmin etme. "1,2B" = 1200, "1,2 Mn" = 1200000, "12K" = 12000. notes alanına kısa Türkçe açıklama yaz.',
       [{ role: 'user', content: [{ type: 'input_text', text: 'Bu ekran görüntüsündeki istatistikleri oku.' }, { type: 'input_image', image_url: img }] }],
@@ -394,7 +394,7 @@ export function registerReports(ctx) {
   R('POST', '/api/reports/:id/ai', async ({ u, ws, p }) => {
     need(u, 'deliv.w'); const r = repOf(p.id, ws); const v = reportView(r);
     if (!v.posts.some((x) => RMETRICS.some((k) => x[k] != null))) throw new HttpErr(400, 'Yorum için önce videoların verisini çek ya da gir');
-    if (!aiProvider()) throw new HttpErr(503, 'Yorum için sunucuda ANTHROPIC_API_KEY (Claude) veya OPENAI_API_KEY tanımlı olmalı.');
+    if (!aiProvider()) throw new HttpErr(503, 'Yorum için Claude API anahtarı gerekli (ajans sahibi Ayarlar › Entegrasyonlar › Infy Asistan kartından girer).');
     const input = {
       marka: v.brand?.name, rapor: v.title, donem: [v.period_start, v.period_end].filter(Boolean).join(' → ') || null, kampanya: v.campaign?.name || null,
       toplam: { video: v.totals.posts, izlenme: v.totals.views, begeni: v.totals.likes, yorum: v.totals.comments, kaydetme: v.totals.saves, gonderme: v.totals.shares, etkilesim_orani_yuzde: v.totals.er, tam_etkilesim_orani_yuzde: v.totals.er_full },
@@ -454,7 +454,7 @@ export function registerReports(ctx) {
     const brandId = body.brand_id ? +body.brand_id : null; const brand = brandId ? owned('brands', brandId, ws) : null;
     const o = overview(ws, brandId);
     if (!o.influencers.length) throw new HttpErr(400, 'Yorumlanacak geçmiş veri yok. Önce rapor oluştur ya da kampanya içeriklerine performans gir.');
-    if (!aiProvider()) throw new HttpErr(503, 'Yorum için sunucuda ANTHROPIC_API_KEY (Claude) veya OPENAI_API_KEY tanımlı olmalı.');
+    if (!aiProvider()) throw new HttpErr(503, 'Yorum için Claude API anahtarı gerekli (ajans sahibi Ayarlar › Entegrasyonlar › Infy Asistan kartından girer).');
     const input = {
       kapsam: brand ? `Yalnızca ${brand.name} markası için yapılan işler` : 'Tüm markalar',
       toplam: { is: o.totals.works, video: o.totals.posts, uretici: o.totals.creators, ort_izlenme: o.totals.avg_views, etkilesim_orani_yuzde: o.totals.er },

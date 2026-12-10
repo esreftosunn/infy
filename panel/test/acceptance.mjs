@@ -17,7 +17,8 @@ const claudeMock = http.createServer((req, res) => {
   let raw = ''; req.on('data', (c) => (raw += c)); req.on('end', () => {
     const body = JSON.parse(raw || '{}'); claudeReqs.push({ headers: req.headers, body, url: req.url });
     const j = (code, d) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(d)); };
-    if (req.headers['x-api-key'] !== 'test-claude-key') return j(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
+    if (req.headers['x-api-key'] === 'sk-ant-kredisiz-anahtar-0000') return j(400, { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } });
+    if (!['test-claude-key', 'sk-ant-test-panel-key-1234'].includes(req.headers['x-api-key'])) return j(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
     if (body.model === 'kredisiz') return j(400, { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } });
     if (body.model === 'reddet') return j(200, { model: body.model, stop_reason: 'refusal', content: [{ type: 'text', text: '' }] });
     const req2 = body.output_config?.format?.schema?.required || [];
@@ -581,7 +582,7 @@ ok('Paraşüt: staging OAuth2+PKCE (S256) + offline_access, yetki kontrolü ve m
   const ba = await call('fin', '/assistant/analyze-brief', { brief_text: brief });
   if (!integ.ai.configured) {
     assert.equal(ba.s, 503);
-    assert.ok(ba.d.error.includes('OPENAI_API_KEY'));
+    assert.ok(ba.d.error.includes('Claude API anahtarını'));
   }
 }
 ok('Infy Asistan: 5 Reels + 6 ay Meta hakkı çıkarıldı, 2 eksik bedel teyit listesinde, durum "Fiyat teyidi bekliyor", taslak düzenlenebilir, müşteri çıktısında alış fiyatı yok');
@@ -981,7 +982,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const r2 = await callClaude({ apiKey: 'test-claude-key', baseUrl: base, input: 'taslak yaz' });
   assert.equal(typeof r2.data, 'string'); assert.ok(!('output_config' in claudeReqs[1].body));
   // Hata eşleme: yanlış anahtar, yetersiz kredi, reddetme
-  await assert.rejects(callClaude({ apiKey: 'yanlis', baseUrl: base, input: 'x' }), (e) => e.code === 502 && /ANTHROPIC_API_KEY/.test(e.message));
+  await assert.rejects(callClaude({ apiKey: 'yanlis', baseUrl: base, input: 'x' }), (e) => e.code === 502 && /anahtarı geçersiz/.test(e.message));
   await assert.rejects(callClaude({ apiKey: 'test-claude-key', baseUrl: base, model: 'kredisiz', input: 'x' }), (e) => e.code === 402 && /kredi/i.test(e.message));
   await assert.rejects(callClaude({ apiKey: 'test-claude-key', baseUrl: base, model: 'reddet', input: 'x', schema: { type: 'object', properties: {}, required: [] } }), (e) => e.code === 422);
   await assert.rejects(callClaude({ apiKey: 'k', baseUrl: 'http://localhost:1', input: 'x' }), (e) => e.code === 503);
@@ -2004,4 +2005,42 @@ ok('Sunucu yeniden başlatıldıktan sonra kayıtlar korundu');
   const sr2 = (await call('own', '/influencers', { profile_url: '@sayfaile', dup_check: 1 })).d; const s2 = (await call('own', '/influencers/' + sr2.id)).d; assert.equal(s2.name, 'Sayfa İle'); assert.equal(s2.accounts[0].followers, 1200);
 }
 ok('Hızlı ekle: profil bağlantısından platform/kullanıcı adı, Instagram’dan ad ve takipçi (Meta: sunucu anahtarı ya da Facebook ile bağlanan sayfa), havuz alanları + fiyatlar (alış/bütçe yalnızca inf.cost), tekrar eden hesap uyarısı');
+// 26. Claude API anahtarını panelden girme (yalnızca sahip, şifre onayı, önce deneme isteği, şifreli saklama, tarayıcıya dönmez)
+{
+  const AD = '/tmp/infy-aikey-test'; fs.rmSync(AD, { recursive: true, force: true }); fs.mkdirSync(AD);
+  const env = { ...process.env, PORT: 3987, DB_FILE: AD + '/infy.db', ANTHROPIC_BASE_URL: 'http://localhost:3997', BACKUP_DISABLED: '1', AUTO_DIGEST: '0' }; delete env.ANTHROPIC_API_KEY; delete env.AI_PROVIDER; delete env.OPENAI_API_KEY;
+  let ps = await new Promise((ok) => { const p8 = spawn('node', ['server.js'], { env, stdio: ['ignore', 'pipe', 'inherit'] }); p8.stdout.on('data', (d) => { if (String(d).includes('http')) ok(p8); }); });
+  try {
+    const B = 'http://localhost:3987/api'; const ck = {};
+    const c8 = async (who, path, body, method) => { const r = await fetch(B + path, { method: method || (body ? 'POST' : 'GET'), headers: { 'Content-Type': 'application/json', cookie: ck[who] || '' }, body: body ? JSON.stringify(body) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) ck[who] = sc.split(';')[0]; return { s: r.status, d: await r.json().catch(() => ({})), raw: r }; };
+    await c8('o', '/login', { email: 'sahip@infy.local', password: 'infy2026' }); await c8('o', '/me/password', { current: 'infy2026', new: 'AiAnahtar2026' });
+    await c8('p', '/login', { email: 'pm@infy.local', password: 'infy2026' }); await c8('p', '/me/password', { current: 'infy2026', new: 'PmAnahtar2026' });
+    let ai = (await c8('o', '/integrations')).d.ai; assert.equal(ai.configured, false); assert.equal(ai.key_source, null);
+    assert.equal((await c8('o', '/ask', { soru: 'Bugün ne var?' })).s >= 400, true, 'anahtarsız asistan çalışmaz');
+    const KEY = 'sk-ant-test-panel-key-1234';
+    assert.equal((await c8('p', '/settings/ai-key', { key: KEY, password: 'PmAnahtar2026' }, 'PUT')).s, 403, 'yalnızca sahip');
+    assert.equal((await c8('o', '/settings/ai-key', { key: KEY, password: 'yanlis' }, 'PUT')).s >= 400, true, 'şifre onayı gerekir');
+    assert.match((await c8('o', '/settings/ai-key', { key: 'merhaba', password: 'AiAnahtar2026' }, 'PUT')).d.error, /sk-ant-/);
+    const bad = await c8('o', '/settings/ai-key', { key: 'sk-ant-gecersiz-anahtar-000', password: 'AiAnahtar2026' }, 'PUT'); assert.equal(bad.s, 400); assert.match(bad.d.error, /kabul etmedi/);
+    assert.equal((await c8('o', '/integrations')).d.ai.configured, false, 'geçersiz anahtar kaydedilmez');
+    const nocred = (await c8('o', '/settings/ai-key', { key: 'sk-ant-kredisiz-anahtar-0000', password: 'AiAnahtar2026' }, 'PUT')).d; assert.match(nocred.warning, /kredisi yetersiz/, 'kredisiz anahtar uyarıyla kaydedilir');
+    const okr = await c8('o', '/settings/ai-key', { key: KEY, password: 'AiAnahtar2026' }, 'PUT'); assert.equal(okr.s, 200, JSON.stringify(okr.d)); assert.equal(okr.d.test.ok, true); assert.equal(okr.d.warning, null);
+    const integ = await c8('o', '/integrations'); ai = integ.d.ai; const raw = JSON.stringify(integ.d);
+    assert.equal(ai.configured, true); assert.equal(ai.provider, 'anthropic'); assert.equal(ai.key_source, 'panel'); assert.equal(ai.panel_key.last4, '1234'); assert.ok(!raw.includes(KEY) && !raw.includes('test-panel-key'), 'anahtar tarayıcıya dönmez');
+    const pmView = JSON.stringify((await c8('p', '/integrations')).d); assert.ok(!pmView.includes('test-panel-key'));
+    const sdb = new DatabaseSync(AD + '/infy.db'); const row = sdb.prepare("SELECT value_enc FROM app_secrets WHERE name='ANTHROPIC_API_KEY'").get(); sdb.close();
+    assert.ok(row && !row.value_enc.includes('test-panel-key'), 'veritabanında şifreli');
+    const t = await c8('p', '/settings/ai-test', {}); assert.ok(t.s === 200 || t.s === 403);
+    const t2 = (await c8('o', '/settings/ai-test', {})).d; assert.equal(t2.ok, true); assert.equal(t2.source, 'panel');
+    claudeReqs.length = 0; const ask = await c8('o', '/ask', { soru: 'Bugün ne var?' }); assert.equal(ask.s, 200, JSON.stringify(ask.d)); assert.equal(claudeReqs.at(-1).headers['x-api-key'], KEY, 'asistan panel anahtarıyla Claude’a gider');
+    const aud = JSON.stringify((await c8('o', '/audit')).d); assert.ok(aud.includes('yapay zekâ anahtarı kaydet') && !aud.includes('test-panel-key'));
+    // yeniden başlatınca anahtar kalır
+    ps.kill(); await new Promise((r) => setTimeout(r, 300));
+    ps = await new Promise((ok) => { const p8 = spawn('node', ['server.js'], { env, stdio: ['ignore', 'pipe', 'inherit'] }); p8.stdout.on('data', (d) => { if (String(d).includes('http')) ok(p8); }); });
+    assert.equal((await c8('o', '/integrations')).d.ai.key_source, 'panel');
+    assert.equal((await c8('p', '/settings/ai-key', null, 'DELETE')).s, 403);
+    assert.equal((await c8('o', '/settings/ai-key', null, 'DELETE')).s, 200); assert.equal((await c8('o', '/integrations')).d.ai.configured, false);
+  } finally { ps.kill(); }
+}
+ok('Claude API anahtarı panelden: yalnızca sahip + şifre onayı, önce deneme isteği (geçersiz kaydedilmez, kredisiz uyarıyla kaydedilir), şifreli saklama, tarayıcıya/işlem geçmişine yazılmaz, asistan bu anahtarla çalışır, kaldırılabilir');
 srv.kill(); metaMock.close(); claudeMock.close(); canvaMock.close(); console.log('\nTÜM KABUL TESTLERİ GEÇTİ');

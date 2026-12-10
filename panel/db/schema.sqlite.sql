@@ -72,6 +72,8 @@ CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger_entries(ws, date);
 CREATE TABLE IF NOT EXISTS ledger_settings(ws INTEGER PRIMARY KEY, cutoff TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS shoot_plans(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, brand_id INTEGER REFERENCES brands(id) ON DELETE SET NULL, campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL, title TEXT, location TEXT, address TEXT, maps_url TEXT, assignee_id INTEGER, notes TEXT, info TEXT, created_by INTEGER, created_at TEXT, updated_at TEXT);
 CREATE INDEX IF NOT EXISTS shoot_plans_brand ON shoot_plans(ws, brand_id);
+-- Panelden girilen sunucu sırları (ör. Claude API anahtarı): AES-256-GCM şifreli, tarayıcıya hiç dönmez
+CREATE TABLE IF NOT EXISTS app_secrets(name TEXT PRIMARY KEY, value_enc TEXT NOT NULL, hint TEXT, updated_by INTEGER, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS doc_shares(token TEXT PRIMARY KEY, ws INTEGER NOT NULL, kind TEXT NOT NULL, ref_id INTEGER NOT NULL, opts TEXT, created_by INTEGER, created_at TEXT, expires_at TEXT, revoked INTEGER DEFAULT 0, views INTEGER DEFAULT 0, last_viewed_at TEXT);
 CREATE INDEX IF NOT EXISTS doc_shares_ref ON doc_shares(ws, kind, ref_id);
 CREATE TABLE IF NOT EXISTS contract_templates(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, name TEXT NOT NULL, party TEXT, format TEXT NOT NULL CHECK(format IN ('text','docx')), body TEXT, file_name TEXT, file_path TEXT, fields TEXT, created_by INTEGER, created_at TEXT, updated_at TEXT);

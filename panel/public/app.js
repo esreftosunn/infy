@@ -2519,7 +2519,7 @@ A.asFollowupTask = async () => {
 async function integrations(_id, _sub, qs = {}) {
   const [d, ct] = await Promise.all([api('/integrations'), api('/canva/templates')]);
   const g = d.gmail; const p = d.parasut;
-  const N = { meta: 'Meta Ads (Marketing API)', outlook: 'Outlook', ai: 'Infy Asistan (yapay zekâ)' };
+  const N = { meta: 'Meta Ads (Marketing API)', outlook: 'Outlook' };
   const CANVA_DOCS = [['presentation', 'Influencer sunumu şablonu'], ['quote', 'Fiyat teklifi şablonu'], ['report', 'Kampanya sonuç raporu şablonu']];
   const banners = [
     qs.gmail === 'connected' ? '<div class="card" style="background:#dff5e3;margin-bottom:10px"><b>Gmail hesabı bağlandı.</b> Artık Mail ekranından son 10 zinciri görebilirsin.</div>' : '',
@@ -2544,6 +2544,7 @@ async function integrations(_id, _sub, qs = {}) {
   <h2>Entegrasyonlar</h2>
   <div id="canvatpl"></div>
   <div class="cards">
+    ${d.ai ? aiCard(d.ai) : ''}
     ${d.canva ? canvaCard(d.canva) : ''}
     ${d.meta_creators ? metaCard(d.meta_creators) : ''}
     <div class="card">
@@ -2578,6 +2579,45 @@ async function integrations(_id, _sub, qs = {}) {
   <div class="warn">Gizli anahtarlar ve OAuth tokenları yalnızca sunucuda tutulur; tarayıcıya gönderilmez.</div>`);
   $('#ctf') && ($('#ctf').onsubmit = async (e) => { e.preventDefault(); await api('/canva/templates', { method: 'PUT', body: formData(e.target) }); toast('Canva şablonları kaydedildi'); route(); });
 }
+// Infy Asistan (Claude): ajans sahibi API anahtarını buradan girer; anahtar sunucuda şifreli saklanır, tarayıcıya geri gelmez
+function aiCard(a) {
+  const own = ME.user.role === 'owner';
+  const src = a.key_source === 'sunucu' ? 'Sunucu ayarındaki anahtar kullanılıyor (panel.env).' : a.key_source === 'panel' ? `Panelden girilen anahtar kullanılıyor (…${esc(a.panel_key?.last4 || '')}, ${esc(new Date(a.panel_key?.updated_at).toLocaleDateString('tr-TR'))}).` : '';
+  return `<div class="card" id="aicard"><h3>Infy Asistan (yapay zekâ)</h3>
+  <span class="pill ${a.configured ? 'g' : 'r'}">${esc(a.status)}</span>
+  ${src ? `<p class="muted" style="margin:8px 0 0">${src}</p>` : ''}
+  ${a.forced_off ? '<div class="warn" style="margin-top:8px">Sunucuda <code>AI_PROVIDER=none</code> ayarlı; anahtar girilse de yapay zekâ kapalı kalır.</div>' : ''}
+  <p class="muted">Sabah notu, Infy’ye sor, brief ve mail analizi, teklif kontrolü, rapor yorumları ve ekran görüntüsünden metrik okuma Claude ile çalışır. Claude’a alış fiyatı, marj ve iç notlar gönderilmez.</p>
+  <div class="row">${a.configured ? '<button type="button" class="btn" onclick="A.aiTest(this)">Bağlantıyı test et</button>' : ''}${own && a.panel_key ? '<button type="button" class="btn" onclick="A.aiKeyDel()">Panel anahtarını kaldır</button>' : ''}</div>
+  ${own ? `<details ${a.configured ? '' : 'open'} style="margin-top:10px"><summary>${a.panel_key ? 'Anahtarı değiştir' : 'Claude API anahtarını gir'}</summary>
+    <form id="aikf" autocomplete="off" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+      <p class="muted" style="margin:0">Claude Console › <b>API keys</b> › <b>Create key</b> ile oluşturduğun, <code>sk-ant-</code> ile başlayan anahtarı yapıştır. Kaydetmeden önce Claude’a küçük bir deneme isteği gönderilir; geçersiz anahtar kaydedilmez.</p>
+      <label>API anahtarı<input type="password" name="key" required autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
+      <label>Panel şifren (onay için)<input type="password" name="password" required autocomplete="current-password"></label>
+      <div class="row" style="margin:0"><button class="btn p">Kaydet ve test et</button></div>
+    </form></details>` : (a.configured ? '' : '<p class="muted">Anahtarı ajans sahibi bu karttan girer.</p>')}
+  </div>`;
+}
+A.aiTest = async (btn) => {
+  btn.disabled = true; const t = btn.textContent; btn.textContent = 'Test ediliyor…';
+  try { const r = await api('/settings/ai-test', { body: {} }); toast(`✓ Claude yanıt verdi (${r.model}, ${(r.ms / 1000).toFixed(1)} sn)`, 6000); }
+  catch { /* hata mesajı api() ile gösterildi */ } finally { btn.disabled = false; btn.textContent = t; }
+};
+A.aiKeyDel = async () => {
+  if (!confirm('Panelden girilen Claude API anahtarı silinecek. Sunucu ayarında anahtar yoksa yapay zekâ özellikleri kapanır. Devam edilsin mi?')) return;
+  await api('/settings/ai-key', { method: 'DELETE' }); toast('Anahtar kaldırıldı'); route();
+};
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'aikf') return; e.preventDefault();
+  const f = e.target; const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Claude’a bağlanılıyor…';
+  try {
+    const r = await api('/settings/ai-key', { method: 'PUT', body: { key: f.key.value.trim(), password: f.password.value } });
+    f.reset();
+    if (r.warning) toast('Anahtar kaydedildi, ancak deneme isteği başarısız: ' + r.warning, 12000);
+    else toast(`✓ Anahtar kaydedildi; Claude yanıt verdi (${r.test.model})` + (r.active_source === 'sunucu' ? ' · Not: sunucu ayarındaki anahtar öncelikli' : ''), 8000);
+    route();
+  } catch { btn.disabled = false; btn.textContent = 'Kaydet ve test et'; f.password.value = ''; }
+});
 // Meta · Instagram üretici pazar yeri (lib/meta_creators.js)
 function metaCard(m) {
   const W = can('integration.w');

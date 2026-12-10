@@ -47,7 +47,7 @@ export function toClaudeMessages(input) {
 export function mapClaudeError(status, body, model) {
   const type = body?.error?.type || '';
   const msg = String(body?.error?.message || '');
-  if (status === 401 || type === 'authentication_error') return { code: 502, message: 'Claude API anahtarı geçersiz. .env.local dosyasındaki ANTHROPIC_API_KEY değerini kontrol edin.' };
+  if (status === 401 || type === 'authentication_error') return { code: 502, message: 'Claude API anahtarı geçersiz ya da iptal edilmiş. Ayarlar › Entegrasyonlar › Infy Asistan (yapay zekâ) kartından anahtarı yeniden girin.' };
   if (status === 403 || type === 'permission_error') return { code: 502, message: 'Claude API anahtarının bu modele veya işleme izni yok.' };
   if (/credit balance|billing|purchase credits/i.test(msg) || status === 402) return { code: 402, message: 'Claude API kredisi yetersiz. Claude Console › Billing ekranından kredi ekleyin veya Max planının aylık API kredisinin Console kuruluşuna bağlı olduğunu kontrol edin.' };
   if (status === 404 || type === 'not_found_error') return { code: 400, message: `Claude modeli (${model}) bulunamadı. ANTHROPIC_MODEL ayarını kontrol edin.` };

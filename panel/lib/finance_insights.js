@@ -181,7 +181,7 @@ export function registerFinanceInsights(ctx) {
   });
   R('POST', '/api/finance/insights/comment', async ({ u, ws, body }) => {
     need(u, 'finance.r');
-    if (!aiProvider()) throw new HttpErr(503, 'Yapay zekâ yorumu için sunucuda ANTHROPIC_API_KEY (Claude) veya OPENAI_API_KEY tanımlı olmalı. Kural tabanlı bulgular anahtar olmadan da görünür.');
+    if (!aiProvider()) throw new HttpErr(503, 'Yapay zekâ yorumu için Claude API anahtarı gerekli (ajans sahibi Ayarlar › Entegrasyonlar › Infy Asistan kartından girer). Kural tabanlı bulgular anahtar olmadan da görünür.');
     const months = periodOf(body?.months);
     const d = snapshot(u, ws, months);
     const res = await callAI(`Sen Infy ajansının (İstanbul; kafe/restoran ağırlıklı influencer ve sosyal medya ajansı) mali danışmanısın. Ajans sahibine verilen finans özetini yorumla.

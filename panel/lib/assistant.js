@@ -7,7 +7,7 @@ const NOT_DELIVERED = ['taslak', 'ic_kontrol', 'marka_onayi', 'revize'];
 const ITEMS_TR = { reels: 'Reels', story: 'Story', tiktok: 'TikTok', youtube: 'YouTube', etkinlik: 'Etkinlik katılımı', collab: 'Collab paylaşım', reklam_hakki: 'Reklam kullanım hakkı', munhasirlik: 'Sektörel münhasırlık' };
 const shift = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
-const AI_ERR = 'Bu özellik için sunucuda ANTHROPIC_API_KEY (Claude) veya OPENAI_API_KEY tanımlı olmalı.';
+const AI_ERR = 'Bu özellik için Claude API anahtarı gerekli (ajans sahibi Ayarlar › Entegrasyonlar › Infy Asistan kartından girer).';
 
 export function registerAssistant(ctx) {
   const { R, all, one, run, now, today, r2, need, can, owned, audit, HttpErr, callAI, aiProvider, quoteTotals, REPORTS, fetchGmailThreadText, campaignFinance } = ctx;

@@ -679,6 +679,7 @@ R('POST', '/api/admin/import', ({ u, ws, req, rawBody }) => {
       db.exec('BEGIN');
       try {
         for (const t of mainTables) {
+          if (t === 'app_secrets') continue; // bu sunucunun anahtarları korunur (paketteki şifreli değerler burada açılamaz)
           if (PKG_SKIP_TABLES.has(t)) { db.exec(`DELETE FROM main."${t}"`); continue; }
           if (!srcTables.has(t)) continue;
           const mc = new Set(all(`PRAGMA main.table_info("${t}")`).map((c) => c.name));
@@ -2468,9 +2469,17 @@ async function callOpenAIResponses(instructions, input, schemaName, schema) {
 
 // ---------- Yapay zekâ sağlayıcısı: Claude (öncelikli) veya OpenAI ----------
 // AI_PROVIDER=anthropic|openai|none ile elle seçilebilir; boşsa ANTHROPIC_API_KEY varsa Claude, yoksa OpenAI kullanılır.
+// Claude anahtarı: sunucu ayarı (ANTHROPIC_API_KEY) öncelikli; yoksa ajans sahibinin panelden girdiği şifreli anahtar (app_secrets)
+let PANEL_AI_KEY; // önbellek: undefined = okunmadı
+function panelAiKey() {
+  if (PANEL_AI_KEY === undefined) { try { PANEL_AI_KEY = decryptToken(one("SELECT value_enc FROM app_secrets WHERE name='ANTHROPIC_API_KEY'")?.value_enc) || null; } catch { PANEL_AI_KEY = null; } }
+  return PANEL_AI_KEY;
+}
+const anthropicKey = () => (process.env.ANTHROPIC_API_KEY || '').trim() || panelAiKey() || '';
+const anthropicKeySource = () => ((process.env.ANTHROPIC_API_KEY || '').trim() ? 'sunucu' : panelAiKey() ? 'panel' : null);
 function aiProvider() {
   const p = (process.env.AI_PROVIDER || '').trim().toLowerCase();
-  const hasClaude = !!(process.env.ANTHROPIC_API_KEY || '').trim();
+  const hasClaude = !!anthropicKey();
   const hasOpenAI = !!(process.env.OPENAI_API_KEY || '').trim();
   if (p === 'none' || p === 'kapali') return null;
   if (p === 'openai') return hasOpenAI ? 'openai' : null;
@@ -2480,20 +2489,57 @@ function aiProvider() {
 const claudeModel = (fast) => String((fast ? process.env.ANTHROPIC_FAST_MODEL || DEFAULT_CLAUDE_FAST_MODEL : process.env.ANTHROPIC_MODEL || DEFAULT_CLAUDE_MODEL)).trim();
 function aiInfo() {
   const p = aiProvider();
+  const ps = one("SELECT hint, updated_at FROM app_secrets WHERE name='ANTHROPIC_API_KEY'");
   return {
     provider: p, configured: !!p,
+    key_source: anthropicKeySource(), panel_key: ps ? { last4: ps.hint, updated_at: ps.updated_at } : null, forced_off: /^(none|kapali)$/i.test((process.env.AI_PROVIDER || '').trim()),
     label: p === 'anthropic' ? 'Claude' : p === 'openai' ? 'OpenAI' : null,
     model: p === 'anthropic' ? claudeModel(false) : p === 'openai' ? (process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL) : null,
     fast_model: p === 'anthropic' ? claudeModel(true) : null,
   };
 }
-const AI_MISSING = 'Yapay zekâ anahtarı tanımlı değil. .env.local dosyasına ANTHROPIC_API_KEY (Claude) veya OPENAI_API_KEY ekleyip sunucuyu yeniden başlatın.';
+const AI_MISSING = 'Yapay zekâ anahtarı tanımlı değil. Ajans sahibi Ayarlar › Entegrasyonlar › Infy Asistan (yapay zekâ) kartından Claude API anahtarını girebilir.';
+// Ajans sahibi Claude API anahtarını panelden girer: önce Claude'a küçük bir deneme isteği atılır (geçersiz anahtar kaydedilmez),
+// anahtar şifreli saklanır, yalnızca son 4 karakteri gösterilir; şifre yeniden doğrulanır, işlem geçmişine yazılır.
+async function aiPing(apiKey) {
+  const t0 = Date.now();
+  const r = await callClaude({ apiKey, model: claudeModel(true), baseUrl: process.env.ANTHROPIC_BASE_URL || undefined, instructions: 'Yalnızca "tamam" yaz.', input: 'Bağlantı testi', maxTokens: 16, timeoutMs: 30_000 });
+  return { ok: true, model: r.model || claudeModel(true), ms: Date.now() - t0 };
+}
+R('PUT', '/api/settings/ai-key', async ({ u, ws, body }) => {
+  ownerOnly(u); const full = one('SELECT * FROM users WHERE id=?', u.id); reauth(full, body.password);
+  const key = String(body.key || '').trim();
+  if (!/^sk-ant-[A-Za-z0-9_-]{10,300}$/.test(key)) throw new HttpErr(400, 'Bu bir Claude API anahtarına benzemiyor. Anahtar “sk-ant-” ile başlar; Claude Console › API keys ekranından kopyalayın.');
+  let test = null, warning = null;
+  try { test = await aiPing(key); }
+  catch (e) {
+    if (/anahtarı geçersiz/.test(e.message)) throw new HttpErr(400, 'Claude bu anahtarı kabul etmedi (geçersiz ya da iptal edilmiş). Anahtar kaydedilmedi.');
+    if (/izni yok/.test(e.message)) throw new HttpErr(400, e.message + ' Anahtar kaydedilmedi.');
+    warning = e.message; // kredi/yoğunluk/bağlantı: anahtar doğru olabilir, kaydedilir ve uyarı gösterilir
+  }
+  run(`INSERT INTO app_secrets(name,value_enc,hint,updated_by,updated_at) VALUES('ANTHROPIC_API_KEY',?,?,?,?)
+    ON CONFLICT(name) DO UPDATE SET value_enc=excluded.value_enc, hint=excluded.hint, updated_by=excluded.updated_by, updated_at=excluded.updated_at`, encryptToken(key), key.slice(-4), u.id, now());
+  PANEL_AI_KEY = undefined;
+  audit(u, ws, 'yapay zekâ anahtarı kaydet', 'ayarlar', null, { son4: key.slice(-4), test: test ? 'başarılı' : 'uyarı' });
+  return { ok: true, test, warning, ai: aiInfo(), active_source: anthropicKeySource() };
+});
+R('DELETE', '/api/settings/ai-key', ({ u, ws }) => {
+  ownerOnly(u); run("DELETE FROM app_secrets WHERE name='ANTHROPIC_API_KEY'"); PANEL_AI_KEY = undefined;
+  audit(u, ws, 'yapay zekâ anahtarı kaldır', 'ayarlar', null); return { ok: true, ai: aiInfo() };
+});
+R('POST', '/api/settings/ai-test', async ({ u }) => {
+  if (!can(u, 'integration.w') && u.role !== 'owner') throw new HttpErr(403, 'Bu işlem için yetkiniz yok');
+  const p = aiProvider(); if (!p) throw new HttpErr(400, AI_MISSING);
+  if (p !== 'anthropic') { const r = await callAI('Yalnızca "tamam" yaz.', 'Bağlantı testi', null, null); return { ok: true, provider: 'openai', model: r?.model || null }; }
+  try { return { ...(await aiPing(anthropicKey())), provider: 'anthropic', source: anthropicKeySource() }; }
+  catch (e) { throw new HttpErr(typeof e.code === 'number' ? e.code : 502, e.message || 'Claude isteği başarısız oldu'); }
+});
 async function callAI(instructions, input, schemaName, schema, opts = {}) {
   const p = aiProvider();
   if (!p) return null;
   if (p === 'openai') return { ...(await callOpenAIResponses(instructions, input, schemaName, schema)), engine: 'openai_responses', provider: 'OpenAI' };
   try {
-    const r = await callClaude({ apiKey: process.env.ANTHROPIC_API_KEY.trim(), model: claudeModel(!!opts.fast), baseUrl: process.env.ANTHROPIC_BASE_URL || undefined, instructions, input, schema });
+    const r = await callClaude({ apiKey: anthropicKey(), model: claudeModel(!!opts.fast), baseUrl: process.env.ANTHROPIC_BASE_URL || undefined, instructions, input, schema });
     return { ...r, engine: 'claude', provider: 'Claude' };
   } catch (e) {
     throw new HttpErr(typeof e.code === 'number' ? e.code : 502, e.message || 'Claude isteği başarısız oldu');
