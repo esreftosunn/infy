@@ -1679,6 +1679,22 @@ async function parasutSync(u, ws, fullFlag) {
     const base = `${cfg.apiBase}/${encodeURIComponent(conn.company_id)}`;
     const cd = await parasutFetchAll(`${base}/contacts`, headers, maxPages);
     const idata = await parasutFetchAll(`${base}/sales_invoices?include=contact&sort=-issue_date`, headers, maxPages);
+    // Paraşüt'ün fatura listesi iptal edilen/silinen faturayı artık döndürmez: listenin kapsadığı dönemde olup gelmeyen kayıtlar tek tek sorulur.
+    // 200 → güncel hâli yazılır (iptalse cancelled=1), 404 → Paraşüt'te silinmiş (iptal sayılır). Tüm geçmiş çekilince (kesilmediyse) tüm kayıtlar kapsanır.
+    const gotIds = new Set((idata.data || []).map((x) => String(x.id)));
+    const truncatedInv = idata.pages < idata.total_pages;
+    const minIssue = (idata.data || []).map((x) => x.attributes?.issue_date).filter(Boolean).sort()[0] || null;
+    const missing = (full && !truncatedInv)
+      ? all('SELECT external_id FROM parasut_invoices WHERE ws=? AND cancelled=0', ws)
+      : minIssue ? all('SELECT external_id FROM parasut_invoices WHERE ws=? AND cancelled=0 AND issue_date>=?', ws, minIssue) : [];
+    const checked = [], gone = [];
+    for (const m of missing.filter((x) => !gotIds.has(String(x.external_id))).slice(0, Number(process.env.PARASUT_RECHECK_MAX || 60))) {
+      let r, tries = 0;
+      for (;;) { r = await fetch(`${base}/sales_invoices/${encodeURIComponent(m.external_id)}?include=contact`, { headers }); if (r.status !== 429 || tries >= 3) break; tries++; await new Promise((ok) => setTimeout(ok, (Number(r.headers.get('retry-after')) || 10) * 1000)); }
+      if (r.status === 404) gone.push(String(m.external_id));
+      else if (r.ok) { const d = await r.json().catch(() => null); if (d?.data) { checked.push(d.data); idata.included.push(...(d.included || [])); } }
+      if (PARASUT_GAP_MS) await new Promise((ok) => setTimeout(ok, PARASUT_GAP_MS));
+    }
     const ts = now();
     let autoLinked = 0;
     const incContacts = Object.fromEntries((idata.included || []).filter((x) => x.type === 'contacts').map((x) => [String(x.id), x.attributes?.name || '']));
@@ -1690,7 +1706,7 @@ async function parasutSync(u, ws, fullFlag) {
              ON CONFLICT(ws,external_id) DO UPDATE SET name=excluded.name, email=excluded.email, tax_number=excluded.tax_number, contact_type=excluded.contact_type, raw=excluded.raw, synced_at=excluded.synced_at`,
           ws, String(c.id), a.name || '', a.email || '', a.tax_number || '', a.contact_type || '', JSON.stringify(c), ts);
       }
-      for (const inv of idata.data || []) {
+      for (const inv of [...(idata.data || []), ...checked]) {
         const a = inv.attributes || {};
         const cid = inv.relationships?.contact?.data?.id ? String(inv.relationships.contact.data.id) : null;
         const cname = (cid && incContacts[cid]) || (cid && one('SELECT name FROM parasut_contacts WHERE ws=? AND external_id=?', ws, cid)?.name) || '';
@@ -1711,6 +1727,10 @@ async function parasutSync(u, ws, fullFlag) {
         // Eşleşmiş faturanın yalnızca meta verisi güncellenir; ikinci gelir/fatura kaydı asla açılmaz. İptal edilen faturanın gelir kaydı 'iptal' olur (brüt kâra girmez), iptal geri alınırsa döner.
         run("UPDATE finance_entries SET synced_at=?, status=? WHERE external_source='parasut' AND external_id=?", ts, cancelled ? 'iptal' : rem != null && rem <= 0 ? 'gerçekleşti' : 'bekliyor', String(inv.id));
       }
+      for (const id of gone) {
+        run("UPDATE parasut_invoices SET item_type='deleted', cancelled=1, synced_at=? WHERE ws=? AND external_id=?", ts, ws, id);
+        run("UPDATE finance_entries SET status='iptal', synced_at=? WHERE external_source='parasut' AND external_id=?", ts, id);
+      }
       // Aynı VKN'li ya da aynı ticari unvanlı yeni cari, o şirketin paneldeki markasına kendiliğinden bağlanır
       autoLinked = parasutAutoLink(ws);
       // Markaya aktarılmış carinin yeni faturaları da markaya bağlanır
@@ -1721,8 +1741,9 @@ async function parasutSync(u, ws, fullFlag) {
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     const oldest = one('SELECT MIN(issue_date) d FROM parasut_invoices WHERE ws=?', ws)?.d || null;
     const truncated = full && (cd.pages < cd.total_pages || idata.pages < idata.total_pages);
-    audit(u, ws, full ? 'paraşüt tüm geçmişi çek' : 'paraşüt eşitle', 'entegrasyon', null, { contacts: cd.data.length, invoices: idata.data.length, pages: cd.pages + idata.pages, truncated });
-    return { ok: true, full, synced_at: ts, contacts: cd.data.length, invoices: idata.data.length, oldest_invoice: oldest, truncated, auto_linked: autoLinked };
+    const cancelledNow = checked.filter((x) => /^cancell?ed$/i.test(x.attributes?.item_type || '')).length + gone.length;
+    audit(u, ws, full ? 'paraşüt tüm geçmişi çek' : 'paraşüt eşitle', 'entegrasyon', null, { contacts: cd.data.length, invoices: idata.data.length, pages: cd.pages + idata.pages, truncated, rechecked: checked.length + gone.length, cancelled: cancelledNow });
+    return { ok: true, full, synced_at: ts, contacts: cd.data.length, invoices: idata.data.length, oldest_invoice: oldest, truncated, auto_linked: autoLinked, rechecked: checked.length + gone.length, cancelled: cancelledNow };
   } catch (e) {
     run('UPDATE parasut_connections SET last_error=?, updated_at=? WHERE ws=?', e.message, now(), ws);
     throw new HttpErr(502, e.message);

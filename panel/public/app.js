@@ -2280,7 +2280,7 @@ async function finance() {
   $('#oh') && ($('#oh').onsubmit = async (e) => { e.preventDefault(); await api('/finance', { body: { ...formData(e.target), kind: 'overhead' } }); route(); });
   $('#as').onsubmit = (e) => { e.preventDefault(); A.ask(formData(e.target).q); };
 }
-A.parasutSync = async () => { const r = await api('/parasut/sync', { body: {} }); toast(`Eşitlendi: ${r.contacts} cari, ${r.invoices} fatura`); route(); };
+A.parasutSync = async () => { const r = await api('/parasut/sync', { body: {} }); toast(`Eşitlendi: ${r.contacts} cari, ${r.invoices} fatura${r.cancelled ? ` · ${r.cancelled} iptal edilmiş fatura ayrıldı` : ''}`, r.cancelled ? 8000 : undefined); route(); };
 A.parasutSyncAll = async (btn) => {
   if (!confirm('Paraşüt’teki tüm cari ve satış faturası geçmişi çekilecek. Kayıt sayısına göre birkaç dakika sürebilir. Başlatılsın mı?')) return;
   if (btn) { btn.disabled = true; btn.textContent = 'Geçmiş çekiliyor…'; }
