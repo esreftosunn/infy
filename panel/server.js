@@ -1729,6 +1729,13 @@ async function parasutSync(u, ws, fullFlag) {
   }
 }
 
+// Paraşüt'ten gelen ham fatura alanları (inceleme için; yalnızca finans okuma yetkisi)
+R('GET', '/api/parasut/invoices/:id/raw', ({ u, ws, p }) => {
+  need(u, 'finance.r');
+  const r = one('SELECT raw, item_type, cancelled FROM parasut_invoices WHERE ws=? AND external_id=?', ws, p.id); if (!r) throw new HttpErr(404, 'Fatura bulunamadı');
+  let j = {}; try { j = JSON.parse(r.raw || '{}'); } catch { /* */ }
+  return { item_type: r.item_type, cancelled: !!r.cancelled, attributes: j.attributes || {}, relationships: Object.fromEntries(Object.entries(j.relationships || {}).map(([k, v]) => [k, v?.data ?? null])) };
+});
 R('GET', '/api/parasut/data', ({ u, ws }) => {
   need(u, 'finance.r');
   const conn = one('SELECT env, company_id, company_name, connected_at, last_sync_at, last_error FROM parasut_connections WHERE ws=?', ws);
