@@ -34,7 +34,7 @@ export function registerFinanceInsights(ctx) {
     const ps = all(`SELECT pi.external_id id, pi.invoice_no no, pi.issue_date date, pi.due_date due, pi.currency, pi.net_total net, pi.gross_total gross, pi.remaining open,
         COALESCE(pi.brand_id, pc.brand_id) brand_id, b.name brand, pi.contact_name contact, pi.campaign_id
       FROM parasut_invoices pi LEFT JOIN parasut_contacts pc ON pc.ws=pi.ws AND pc.external_id=pi.contact_external_id
-      LEFT JOIN brands b ON b.id=COALESCE(pi.brand_id, pc.brand_id) WHERE pi.ws=? AND pi.issue_date IS NOT NULL`, ws);
+      LEFT JOIN brands b ON b.id=COALESCE(pi.brand_id, pc.brand_id) WHERE pi.ws=? AND pi.issue_date IS NOT NULL AND COALESCE(pi.cancelled,0)=0`, ws);
     const manual = all(`SELECT 'p' || f.id id, f.note no, f.date, f.due_date due, f.currency, f.amount net, f.amount gross, CASE WHEN f.status='bekliyor' THEN f.amount ELSE 0 END open,
         c.brand_id, b.name brand, NULL contact, f.campaign_id
       FROM finance_entries f LEFT JOIN campaigns c ON c.id=f.campaign_id LEFT JOIN brands b ON b.id=c.brand_id

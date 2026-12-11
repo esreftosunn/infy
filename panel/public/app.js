@@ -2228,6 +2228,7 @@ A.finComment = async (btn) => {
 async function finance() {
   const [d, p, fi, cash] = await Promise.all([api('/finance'), api('/parasut/data'), api('/finance/insights?months=' + (sessionStorage.fim || 12)).catch(() => null), api('/cash').catch(() => null)]);
   const pc = p.connection;
+  const pInv = p.invoices.filter((v) => !v.cancelled), pCan = p.invoices.filter((v) => v.cancelled); // Paraşüt'te iptal edilenler ayrı, kapalı listede
   const parasutHtml = `<h2>Paraşüt mutabakat ve fatura eşleştirme</h2>
   <div class="card">
     <div class="row">
@@ -2240,9 +2241,9 @@ async function finance() {
       ${pc && can('finance.w') ? `<button class="btn p" onclick="A.parasutSync()">Paraşüt’ten eşitle</button> <button class="btn" onclick="A.parasutSyncAll(this)">Tüm geçmişi çek</button>` : `<a class="btn" href="#/integrations">Entegrasyon ayarları</a>`}
     </div>
     ${pc?.last_error ? `<div class="warn"><b>Bağlantı / eşitleme hatası:</b> ${esc(pc.last_error)}</div>` : ''}
-    ${p.invoices.length ? `<div class="scroll" style="margin-top:8px"><table>
+    ${pInv.length ? `<div class="scroll" style="margin-top:8px"><table>
       <tr><th>Fatura No</th><th>Tarih</th><th>Cari</th><th class="n">KDV hariç</th><th class="n">Toplam</th><th>Durum</th><th>Marka / Kampanya eşleştirme</th></tr>
-      ${p.invoices.map((inv) => `<tr>
+      ${pInv.map((inv) => `<tr>
         <td><b>${esc(inv.invoice_no)}</b><div class="muted">${esc(inv.description || '')}</div></td>
         <td>${esc(inv.issue_date || '')}<div class="muted">${inv.due_date ? 'vade ' + esc(inv.due_date) : ''}</div></td>
         <td>${esc(inv.contact_name || '—')}</td>
@@ -2256,6 +2257,10 @@ async function finance() {
         </form>` : esc(inv.campaign_name || '—')}</td>
       </tr>`).join('')}
     </table></div>` : pc ? '<p class="muted" style="margin-top:8px">Henüz eşitlenmiş satış faturası yok. “Paraşüt’ten eşitle” ile çekebilirsin.</p>' : ''}
+    ${pCan.length ? `<details style="margin-top:8px"><summary class="muted">Paraşüt’te iptal edilen faturalar (${pCan.length}) — listelere ve toplamlara girmez</summary>
+      <table style="margin-top:6px"><tr><th>Fatura No</th><th>Tarih</th><th>Cari</th><th class="n">KDV hariç</th></tr>
+      ${pCan.map((inv) => `<tr class="muted"><td><s>${esc(inv.invoice_no)}</s> <span class="pill r">İptal</span></td><td>${esc(inv.issue_date || '')}</td><td>${esc(inv.contact_name || '—')}</td><td class="n"><s>${money(inv.net_total, inv.currency)}</s></td></tr>`).join('')}
+      </table></details>` : ''}
     ${p.contacts.length ? `<details style="margin-top:8px"><summary class="muted">Paraşüt carileri (${p.contacts.length})</summary>
       <table style="margin-top:6px"><tr><th>Cari adı</th><th>E-posta</th><th>Vergi No</th><th>Tür</th></tr>
       ${p.contacts.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.email || '—')}</td><td>${esc(c.tax_number || '—')}</td><td>${esc(c.contact_type || '—')}</td></tr>`).join('')}
@@ -3115,7 +3120,7 @@ A.cashIgnore = async (id, undo) => { const reason = undo ? '' : prompt('Neden e�
 A.cashManual = async (id, incoming, btn) => {
   const box = document.createElement('div'); box.className = 'row'; box.style.gap = '6px'; btn.parentElement.after(box);
   if (incoming) {
-    const d = await api('/parasut/data'); const open = (d.invoices || []).filter((v) => v.remaining == null || v.remaining > 0.5);
+    const d = await api('/parasut/data'); const open = (d.invoices || []).filter((v) => !v.cancelled && (v.remaining == null || v.remaining > 0.5));
     box.innerHTML = `<select style="max-width:340px"><option value="">Açık fatura seçin…</option>${open.map((v) => `<option value="${esc(v.external_id)}">${esc((v.invoice_no || '') + ' · ' + (v.contact_name || '') + ' · ' + money(v.remaining ?? v.gross_total, v.currency === 'TRL' ? 'TRY' : v.currency || 'TRY'))}</option>`).join('')}</select><button class="btn s p">Eşle</button>`;
     box.querySelector('button').onclick = () => { const v = box.querySelector('select').value; if (v) A.cashMatch(id, 'invoice', v, 0); };
   } else if (can('inf.cost')) {

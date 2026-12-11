@@ -149,7 +149,7 @@ export function registerParasutCash(ctx) {
   // Önerileri hesapla (saklanmaz; her listede güncel veriyle yeniden hesaplanır)
   function suggestions(u, ws, rows) {
     const invs = all(`SELECT pi.*, b.name brand FROM parasut_invoices pi LEFT JOIN brands b ON b.id=COALESCE(pi.brand_id,(SELECT brand_id FROM parasut_contacts pc WHERE pc.ws=pi.ws AND pc.external_id=pi.contact_external_id))
-                      WHERE pi.ws=? AND (pi.remaining IS NULL OR pi.remaining > 0.5)`, ws);
+                      WHERE pi.ws=? AND COALESCE(pi.cancelled,0)=0 AND (pi.remaining IS NULL OR pi.remaining > 0.5)`, ws);
     const usedInv = new Set(all("SELECT match_id FROM parasut_transactions WHERE ws=? AND match_kind='invoice' AND match_status='eslesti'", ws).map((x) => x.match_id));
     const pays = can(u, 'inf.cost') ? all(`SELECT p.*, i.name influencer, c.name campaign, b.name brand FROM influencer_payables p JOIN campaigns c ON c.id=p.campaign_id JOIN brands b ON b.id=c.brand_id LEFT JOIN influencers i ON i.id=p.influencer_id WHERE p.ws=? AND p.status='bekliyor'`, ws) : [];
     const handles = {}; for (const a of all('SELECT influencer_id, handle FROM accounts')) (handles[a.influencer_id] ??= []).push(a.handle);
@@ -217,6 +217,7 @@ export function registerParasutCash(ctx) {
     if (body.kind === 'invoice') {
       if (!(t.amount > 0)) throw new HttpErr(400, 'Faturaya yalnızca para girişi eşlenir');
       const v = one('SELECT * FROM parasut_invoices WHERE ws=? AND external_id=?', ws, String(body.target_id)); if (!v) throw new HttpErr(404, 'Fatura bulunamadı');
+      if (v.cancelled) throw new HttpErr(400, 'Bu fatura Paraşüt’te iptal edilmiş; tahsilatla eşleştirilemez');
       if (one("SELECT id FROM parasut_transactions WHERE ws=? AND match_kind='invoice' AND match_id=? AND match_status='eslesti'", ws, v.external_id) && !body.force) throw new HttpErr(409, 'Bu faturaya başka bir banka hareketi zaten eşlendi (kısmi tahsilatsa yeniden onaylayın)');
       label = `${v.invoice_no || 'Fatura'} · ${v.contact_name || ''}`;
       if (v.campaign_id) {

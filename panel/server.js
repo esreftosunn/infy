@@ -638,6 +638,15 @@ R('GET', '/api/admin/backups/:name', ({ u, ws, p }) => {
 // Paket = gzip(JSON{ format, created_at, db: base64(VACUUM INTO kopyası), uploads: {ad: base64} }).
 // İçe aktarmada bağlantı tokenları (Gmail/Paraşüt/Canva), oturumlar, API anahtarları ve 2FA sırları taşınmaz: başka anahtarla şifrelidirler.
 const PKG_FORMAT = 'infy-tasima-1';
+// Paraşüt'te iptal edilen satış faturası silinmez, item_type='cancelled' olur: panelde listelerden, toplamlardan, alacaklardan çıkarılır
+{
+  const pcols = new Set(db.prepare('PRAGMA table_info(parasut_invoices)').all().map((c) => c.name));
+  if (!pcols.has('item_type')) db.exec('ALTER TABLE parasut_invoices ADD COLUMN item_type TEXT');
+  if (!pcols.has('cancelled')) db.exec('ALTER TABLE parasut_invoices ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0');
+  db.exec(`UPDATE parasut_invoices SET item_type=json_extract(raw,'$.attributes.item_type') WHERE item_type IS NULL AND json_valid(raw)`);
+  db.exec(`UPDATE parasut_invoices SET cancelled=CASE WHEN item_type IN ('cancelled','canceled') THEN 1 ELSE 0 END`);
+  db.exec(`UPDATE finance_entries SET status='iptal' WHERE external_source='parasut' AND status<>'iptal' AND external_id IN (SELECT external_id FROM parasut_invoices WHERE cancelled=1)`);
+}
 const PKG_SKIP_TABLES = new Set(['sessions', 'api_tokens', 'oauth_states', 'gmail_connections', 'parasut_connections', 'canva_connections', 'meta_connections']);
 R('GET', '/api/admin/export', ({ u, ws }) => {
   ownerOnly(u);
@@ -772,7 +781,7 @@ R('GET', '/api/brands', ({ u, ws, query }) => {
   const billed = {};
   for (const r of all(`SELECT COALESCE(pi.brand_id, pc.brand_id) bid, pi.currency, SUM(pi.net_total) net, SUM(COALESCE(pi.remaining,0)) rem, COUNT(*) n, MAX(pi.issue_date) last
       FROM parasut_invoices pi LEFT JOIN parasut_contacts pc ON pc.ws=pi.ws AND pc.external_id=pi.contact_external_id
-      WHERE pi.ws=? AND COALESCE(pi.brand_id, pc.brand_id) IS NOT NULL GROUP BY bid, pi.currency`, ws)) (billed[r.bid] ||= []).push({ currency: r.currency || 'TRY', net: r2(r.net || 0), remaining: r2(r.rem), count: r.n, last: r.last });
+      WHERE pi.ws=? AND COALESCE(pi.brand_id, pc.brand_id) IS NOT NULL AND COALESCE(pi.cancelled,0)=0 GROUP BY bid, pi.currency`, ws)) (billed[r.bid] ||= []).push({ currency: r.currency || 'TRY', net: r2(r.net || 0), remaining: r2(r.rem), count: r.n, last: r.last });
   return rows.map((b) => ({ ...b, billed: billed[b.id] || [] }));
 });
 R('POST', '/api/brands', async ({ u, ws, body }) => {
@@ -804,7 +813,7 @@ function brandDuplicateGroups(ws) {
   const bs = all('SELECT id, name, logo_url, legal_name, tax_number, created_at FROM brands WHERE ws=? ORDER BY id', ws);
   const linked = new Set(all('SELECT DISTINCT brand_id FROM parasut_contacts WHERE ws=? AND brand_id IS NOT NULL', ws).map((r) => r.brand_id));
   const use = (id) => ['opportunities', 'quotes', 'campaigns', 'shortlists', 'interactions', 'shoots', 'posts', 'reports', 'proposals'].reduce((a, t) => a + (one(`SELECT COUNT(*) n FROM ${t} WHERE brand_id=?`, id)?.n || 0), 0);
-  const inv = (id) => one('SELECT COUNT(*) n FROM parasut_invoices WHERE ws=? AND brand_id=?', ws, id)?.n || 0;
+  const inv = (id) => one('SELECT COUNT(*) n FROM parasut_invoices WHERE ws=? AND brand_id=? AND cancelled=0', ws, id)?.n || 0;
   const keyOf = (b) => { const t = String(b.tax_number || '').replace(/\D/g, ''); if (t.length >= 10) return 't:' + t; const k = legalKey(b.legal_name || ''); return k.length >= 3 ? 'k:' + k : null; };
   const g = new Map();
   for (const b of bs) { const k = keyOf(b); if (k) (g.get(k) || g.set(k, []).get(k)).push(b); }
@@ -1692,14 +1701,15 @@ async function parasutSync(u, ws, fullFlag) {
         const net = num(a.before_taxes_total) ?? num(a.gross_total) ?? num(a.net_total);
         const gross = num(a.net_total) ?? net;
         const rem = num(a.remaining);
-        run(`INSERT INTO parasut_invoices(ws,external_id,invoice_no,description,issue_date,due_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name,raw,synced_at)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        const itype = a.item_type || null; const cancelled = /^cancell?ed$/i.test(itype || '') ? 1 : 0;
+        run(`INSERT INTO parasut_invoices(ws,external_id,invoice_no,description,issue_date,due_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name,raw,synced_at,item_type,cancelled)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
              ON CONFLICT(ws,external_id) DO UPDATE SET invoice_no=excluded.invoice_no, description=excluded.description, issue_date=excluded.issue_date, due_date=excluded.due_date,
                currency=excluded.currency, net_total=excluded.net_total, gross_total=excluded.gross_total, remaining=excluded.remaining,
-               contact_external_id=excluded.contact_external_id, contact_name=excluded.contact_name, raw=excluded.raw, synced_at=excluded.synced_at`,
-          ws, String(inv.id), invNo, a.description || '', a.issue_date || null, a.due_date || null, cur, net, gross, rem, cid, cname, JSON.stringify(inv), ts);
-        // Eşleşmiş faturanın yalnızca meta verisi güncellenir; ikinci gelir/fatura kaydı asla açılmaz
-        run("UPDATE finance_entries SET synced_at=?, status=? WHERE external_source='parasut' AND external_id=?", ts, rem != null && rem <= 0 ? 'gerçekleşti' : 'bekliyor', String(inv.id));
+               contact_external_id=excluded.contact_external_id, contact_name=excluded.contact_name, raw=excluded.raw, synced_at=excluded.synced_at, item_type=excluded.item_type, cancelled=excluded.cancelled`,
+          ws, String(inv.id), invNo, a.description || '', a.issue_date || null, a.due_date || null, cur, net, gross, rem, cid, cname, JSON.stringify(inv), ts, itype, cancelled);
+        // Eşleşmiş faturanın yalnızca meta verisi güncellenir; ikinci gelir/fatura kaydı asla açılmaz. İptal edilen faturanın gelir kaydı 'iptal' olur (brüt kâra girmez), iptal geri alınırsa döner.
+        run("UPDATE finance_entries SET synced_at=?, status=? WHERE external_source='parasut' AND external_id=?", ts, cancelled ? 'iptal' : rem != null && rem <= 0 ? 'gerçekleşti' : 'bekliyor', String(inv.id));
       }
       // Aynı VKN'li ya da aynı ticari unvanlı yeni cari, o şirketin paneldeki markasına kendiliğinden bağlanır
       autoLinked = parasutAutoLink(ws);
@@ -1723,7 +1733,7 @@ R('GET', '/api/parasut/data', ({ u, ws }) => {
   need(u, 'finance.r');
   const conn = one('SELECT env, company_id, company_name, connected_at, last_sync_at, last_error FROM parasut_connections WHERE ws=?', ws);
   const contacts = all('SELECT external_id, name, email, tax_number, contact_type, brand_id, synced_at FROM parasut_contacts WHERE ws=? ORDER BY name', ws);
-  const invoices = all(`SELECT pi.external_id, pi.invoice_no, pi.description, pi.issue_date, pi.due_date, pi.currency, pi.net_total, pi.gross_total, pi.remaining,
+  const invoices = all(`SELECT pi.external_id, pi.invoice_no, pi.description, pi.issue_date, pi.due_date, pi.currency, pi.net_total, pi.gross_total, pi.remaining, pi.cancelled,
       pi.contact_external_id, pi.contact_name, pi.brand_id, pi.campaign_id, pi.finance_entry_id, pi.synced_at,
       b.name brand_name, c.name campaign_name
     FROM parasut_invoices pi
@@ -1738,6 +1748,7 @@ R('GET', '/api/parasut/data', ({ u, ws }) => {
 R('POST', '/api/parasut/invoices/:externalId/match', ({ u, ws, p, body }) => {
   need(u, 'finance.w');
   const inv = one('SELECT * FROM parasut_invoices WHERE ws=? AND external_id=?', ws, p.externalId);
+  if (inv?.cancelled) throw new HttpErr(400, 'Bu fatura Paraşüt’te iptal edilmiş; kampanyaya gelir olarak bağlanamaz.');
   if (!inv) throw new HttpErr(404, 'Paraşüt faturası bulunamadı');
   let brandId = body.brand_id ? +body.brand_id : null;
   let campId = body.campaign_id ? +body.campaign_id : null;
@@ -1837,8 +1848,8 @@ function parasutAutoLink(ws) {
 // Paneldeki markaların Paraşüt özeti (bağlı cariler, fatura sayısı, son fatura)
 function parasutLinkedBrands(ws) {
   const rows = all(`SELECT b.id brand_id, b.name brand_name, b.logo_url, pc.name contact_name,
-      (SELECT COUNT(*) FROM parasut_invoices pi WHERE pi.ws=pc.ws AND pi.contact_external_id=pc.external_id) n,
-      (SELECT MAX(issue_date) FROM parasut_invoices pi WHERE pi.ws=pc.ws AND pi.contact_external_id=pc.external_id) last
+      (SELECT COUNT(*) FROM parasut_invoices pi WHERE pi.ws=pc.ws AND pi.contact_external_id=pc.external_id AND pi.cancelled=0) n,
+      (SELECT MAX(issue_date) FROM parasut_invoices pi WHERE pi.ws=pc.ws AND pi.contact_external_id=pc.external_id AND pi.cancelled=0) last
     FROM parasut_contacts pc JOIN brands b ON b.id=pc.brand_id WHERE pc.ws=? ORDER BY b.name`, ws);
   const m = new Map();
   for (const r of rows) {
@@ -1850,11 +1861,11 @@ function parasutLinkedBrands(ws) {
 const pAttr = (c) => J(c.raw, {})?.attributes || {};
 function parasutBrandCandidates(ws) {
   const contacts = all('SELECT external_id, name, email, tax_number, contact_type, brand_id, raw FROM parasut_contacts WHERE ws=? ORDER BY name', ws);
-  const stats = Object.fromEntries(all(`SELECT contact_external_id cid, COUNT(*) n, MIN(issue_date) first, MAX(issue_date) last FROM parasut_invoices WHERE ws=? AND contact_external_id IS NOT NULL GROUP BY contact_external_id`, ws).map((r) => [r.cid, r]));
-  const sums = all(`SELECT contact_external_id cid, currency, SUM(net_total) net, SUM(gross_total) gross, SUM(COALESCE(remaining,0)) remaining FROM parasut_invoices WHERE ws=? AND contact_external_id IS NOT NULL GROUP BY contact_external_id, currency`, ws);
+  const stats = Object.fromEntries(all(`SELECT contact_external_id cid, COUNT(*) n, MIN(issue_date) first, MAX(issue_date) last FROM parasut_invoices WHERE ws=? AND cancelled=0 AND contact_external_id IS NOT NULL GROUP BY contact_external_id`, ws).map((r) => [r.cid, r]));
+  const sums = all(`SELECT contact_external_id cid, currency, SUM(net_total) net, SUM(gross_total) gross, SUM(COALESCE(remaining,0)) remaining FROM parasut_invoices WHERE ws=? AND cancelled=0 AND contact_external_id IS NOT NULL GROUP BY contact_external_id, currency`, ws);
   const brandsL = all('SELECT id, name, legal_name, tax_number FROM brands WHERE ws=? ORDER BY name', ws).map((b) => ({ ...b, key: legalKey(b.name), lkey: legalKey(b.legal_name || ''), tax: String(b.tax_number || '').replace(/\D/g, '') }));
   const descs = {};
-  for (const r of all("SELECT contact_external_id cid, description FROM parasut_invoices WHERE ws=? AND contact_external_id IS NOT NULL AND COALESCE(description,'')<>'' ORDER BY issue_date DESC", ws)) (descs[r.cid] ||= []).push(r.description);
+  for (const r of all("SELECT contact_external_id cid, description FROM parasut_invoices WHERE ws=? AND cancelled=0 AND contact_external_id IS NOT NULL AND COALESCE(description,'')<>'' ORDER BY issue_date DESC", ws)) (descs[r.cid] ||= []).push(r.description);
   const infNames = [...all('SELECT name FROM influencers WHERE ws=?', ws).map((r) => r.name), ...all('SELECT a.handle name FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=?', ws).map((r) => r.name)]
     .map((n) => trNorm(n).replace(/[^a-z0-9]+/g, '')).filter(Boolean);
   const byId = Object.fromEntries(brandsL.map((b) => [b.id, b]));
@@ -1959,7 +1970,7 @@ R('PUT', '/api/parasut/invoices/:externalId/brand', ({ u, ws, p, body }) => {
 });
 function brandBilling(ws, brandId) {
   const inv = all(`SELECT external_id, invoice_no, description, issue_date, due_date, currency, net_total, gross_total, remaining, contact_name, campaign_id, brand_id
-    FROM parasut_invoices WHERE ws=? AND (brand_id=? OR (brand_id IS NULL AND contact_external_id IN (SELECT external_id FROM parasut_contacts WHERE ws=? AND brand_id=?)))
+    FROM parasut_invoices WHERE ws=? AND cancelled=0 AND (brand_id=? OR (brand_id IS NULL AND contact_external_id IN (SELECT external_id FROM parasut_contacts WHERE ws=? AND brand_id=?)))
     ORDER BY issue_date DESC, external_id DESC`, ws, brandId, ws, brandId);
   const totals = {};
   for (const i of inv) {

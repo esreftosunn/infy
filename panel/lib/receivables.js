@@ -19,7 +19,7 @@ export function registerReceivables(ctx) {
     const t = today();
     const rows = all(`SELECT pi.*, COALESCE(pi.brand_id, pc.brand_id) bid, b.name brand, pc.email contact_email, pc.name contact
       FROM parasut_invoices pi LEFT JOIN parasut_contacts pc ON pc.ws=pi.ws AND pc.external_id=pi.contact_external_id LEFT JOIN brands b ON b.id=COALESCE(pi.brand_id, pc.brand_id)
-      WHERE pi.ws=? AND COALESCE(pi.remaining,0) > 0.5 AND COALESCE(pi.due_date, pi.issue_date) < ? ORDER BY COALESCE(pi.due_date, pi.issue_date)`, ws, t);
+      WHERE pi.ws=? AND COALESCE(pi.cancelled,0)=0 AND COALESCE(pi.remaining,0) > 0.5 AND COALESCE(pi.due_date, pi.issue_date) < ? ORDER BY COALESCE(pi.due_date, pi.issue_date)`, ws, t);
     const by = {};
     for (const r of rows) {
       const k = r.contact_external_id || 'x' + r.external_id;

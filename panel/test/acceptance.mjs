@@ -1489,6 +1489,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
 {
   const PCALLS = [], POSTED = [];
   let first429 = true;
+  const PCANCEL = new Set(); // Paraşüt'te iptal edilmiş sayılacak faturalar
   const pmock = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x'); PCALLS.push(u.pathname + u.search);
     assert.equal(req.headers.authorization, u.pathname.startsWith('/gmail/') ? 'Bearer g-access' : 'Bearer test-access');
@@ -1529,7 +1530,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     if (u.pathname === '/v4/777/sales_invoices') {
       if (first429 && page === 2) { first429 = false; return send(429, { errors: [{ title: 'Too many' }] }, { 'Retry-After': '1' }); }
       const total = 30, pages = 2;
-      const data = Array.from({ length: page === 1 ? 25 : 5 }, (_, i) => { const n = (page - 1) * 25 + i + 1; return { id: `inv${n}`, type: 'sales_invoices', attributes: { invoice_series: 'INF', invoice_id: n, issue_date: `2025-${String(1 + (n % 12)).padStart(2, '0')}-10`, currency: 'TRL', gross_total: '1000.0', before_taxes_total: '1000.0', net_total: '1200.0', remaining: n % 2 ? '0.0' : '1200.0' }, relationships: { contact: { data: { id: '1', type: 'contacts' } } } }; });
+      const data = Array.from({ length: page === 1 ? 25 : 5 }, (_, i) => { const n = (page - 1) * 25 + i + 1; return { id: `inv${n}`, type: 'sales_invoices', attributes: { item_type: PCANCEL.has(`inv${n}`) ? 'cancelled' : 'invoice', invoice_series: 'INF', invoice_id: n, issue_date: `2025-${String(1 + (n % 12)).padStart(2, '0')}-10`, currency: 'TRL', gross_total: '1000.0', before_taxes_total: '1000.0', net_total: '1200.0', remaining: n % 2 ? '0.0' : '1200.0' }, relationships: { contact: { data: { id: '1', type: 'contacts' } } } }; });
       return send(200, { data, included: [{ id: '1', type: 'contacts', attributes: { name: 'Cari 1' } }], meta: { total_pages: pages, current_page: page } });
     }
     send(404, {});
@@ -1846,6 +1847,18 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
         const dr2 = (await c6('/receivables/draft', { contact_ext: 'rc1' })).d; assert.match(dr2.subject, /^Tekrar hatırlatma/); assert.equal(dr2.history.length, 1); assert.equal(dr2.reminders, 1);
         assert.equal((await c6('/receivables/send', { contact_ext: 'rc1', mode: 'manual' })).d.via, 'elle'); assert.equal(POSTED.length, n0 + 1, 'elle işaretleme e-posta göndermez');
         assert.equal((await c6('/receivables/send', { contact_ext: 'yok', mode: 'manual' })).s, 404); }
+      // Paraşüt'te iptal edilen fatura (item_type=cancelled): listede ayrı işaretli, marka toplamına/alacaklara/eşleştirmeye girmez; geri alınınca döner
+      { const bl0 = (await c6('/brands')).d; const before = bl0.find((x) => x.billed?.some((b) => b.count >= 25)); assert.ok(before, 'Cari 1 faturaları bir markada');
+        const ov0 = (await c6('/receivables/overdue')).d.rows.find((g) => g.contact_ext === '1');
+        assert.ok(ov0.invoices.some((v) => v.no === 'INF2'));
+        PCANCEL.add('inv2'); assert.equal((await c6('/parasut/sync', {})).s, 200);
+        const pd = (await c6('/parasut/data')).d; assert.equal(pd.invoices.find((i) => i.external_id === 'inv2').cancelled, 1); assert.equal(pd.invoices.filter((i) => i.cancelled).length, 1);
+        const after = (await c6('/brands')).d.find((x) => x.id === before.id).billed[0]; const b0 = before.billed[0];
+        assert.equal(after.count, b0.count - 1); assert.equal(after.net, b0.net - 1000); assert.equal(after.remaining, b0.remaining - 1200, 'iptal faturanın kalanı alacağa girmez');
+        assert.ok(!(await c6('/receivables/overdue')).d.rows.find((g) => g.contact_ext === '1').invoices.some((v) => v.no === 'INF2'), 'iptal fatura geciken alacakta yok');
+        const mt = await c6('/parasut/invoices/inv2/match', { brand_id: before.id, campaign_id: 1 }); assert.equal(mt.s, 400); assert.match(mt.d.error, /iptal/);
+        PCANCEL.delete('inv2'); await c6('/parasut/sync', {});
+        assert.equal((await c6('/brands')).d.find((x) => x.id === before.id).billed[0].count, b0.count, 'iptal geri alınınca fatura döner'); }
     }
   } finally { ps.kill(); pmock.close(); }
   ok('Paraşüt tüm geçmişi çekme (25’erli sayfalama, 429’da yeniden deneme, çift kayıt yok), kasa/banka bakiyeleri ve hareket eşleştirme (tahsilat ↔ fatura, çıkış ↔ influencer ödemesi, yok say, geri al), tekliften taslak satış faturası (satış fiyatları, hizmet bedeli, indirim; alış/iç not gönderilmez; tekrar için onay) ve carileri fatura geçmişiyle markalara aktarma; influencer listesi (bağlantılı kullanıcı adı, 400K/oran/Barter, kara liste, tekrar aktarımda güncelleme); seç ve sil (geçmişi bozan kayıtlar atlanır), bağlantıdan görsel (iç ağ engeli)');
