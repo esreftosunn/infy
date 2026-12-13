@@ -16,6 +16,7 @@ import { PAY_METHODS, payBreakdown, extraCost, methodFromTaxStatus } from './lib
 import { callClaude, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_FAST_MODEL } from './lib/ai.js';
 import { registerCanva } from './lib/canva.js';
 import { registerReports } from './lib/reports.js';
+import { registerDataIO } from './lib/data_io.js';
 import { registerShoots } from './lib/shoots.js';
 import { registerPosts } from './lib/posts.js';
 import { registerFinanceInsights } from './lib/finance_insights.js';
@@ -99,7 +100,8 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!cols('report_posts').has('story_views')) db.exec('ALTER TABLE report_posts ADD COLUMN story_views INTEGER'); // hikâye görüntülenme (rapor)
   { const cd = cols('canva_designs'); for (const [c, t] of [['ref_kind', 'TEXT'], ['ref_id', 'INTEGER'], ['content_hash', 'TEXT']]) if (!cd.has(c)) db.exec(`ALTER TABLE canva_designs ADD COLUMN ${c} ${t}`); } // belgelerin otomatik Canva kopyaları
   if (!cols('shoots').has('plan_id')) db.exec('ALTER TABLE shoots ADD COLUMN plan_id INTEGER REFERENCES shoot_plans(id) ON DELETE SET NULL'); // çekim planı (marka bazlı liste)
-  { const qc = cols('quotes'); for (const c of ['pres_campaign', 'pres_location', 'pres_maps_url', 'pres_price_mode']) if (!qc.has(c)) db.exec(`ALTER TABLE quotes ADD COLUMN ${c} TEXT`); } // teklif sunum listesi
+  { const qc = cols('quotes'); for (const c of ['pres_campaign', 'pres_location', 'pres_maps_url', 'pres_price_mode']) if (!qc.has(c)) db.exec(`ALTER TABLE quotes ADD COLUMN ${c} TEXT`); }
+  { const qc = cols('quotes'); if (!qc.has('rejected_at')) db.exec('ALTER TABLE quotes ADD COLUMN rejected_at TEXT'); } // teklif sunum listesi
   const ucols = cols('users');
   if (!ucols.has('must_change_pw')) db.exec('ALTER TABLE users ADD COLUMN must_change_pw INTEGER DEFAULT 0');
   if (!ucols.has('pw_changed_at')) db.exec('ALTER TABLE users ADD COLUMN pw_changed_at TEXT');
@@ -1229,32 +1231,60 @@ R('POST', '/api/quotes/:id/version', ({ u, ws, p, body }) => {
   audit(u, ws, 'yeni sürüm', 'teklif', id, { from: q.id, version: v }); return { id };
 });
 R('POST', '/api/quotes/:id/send', ({ u, ws, p }) => { need(u, 'quote.w'); const q = owned('quotes', p.id, ws); if (['taslak', 'Fiyat teyidi bekliyor'].includes(q.status)) run("UPDATE quotes SET status='gönderildi', sent_at=? WHERE id=?", now(), q.id); audit(u, ws, 'gönder', 'teklif', q.id); return { ok: true }; });
-R('POST', '/api/quotes/:id/approve', ({ u, ws, p }) => {
-  need(u, 'quote.approve'); const q = owned('quotes', p.id, ws);
+// Teklif durumu (arayüzde üç durum): Bekliyor (taslak/gönderildi/fiyat teyidi), Onaylandı, Reddedildi. Her teklif "bekliyor" başlar.
+// Onaylanınca: kampanya yoksa açılır ve teklifteki influencer alışlarından "Influencer ödemeleri" kayıtları oluşur (FEAT.genQuotePayables).
+function approveQuote(u, ws, q) {
   if (q.status === 'onaylandı') throw new HttpErr(409, 'Bu teklif sürümü zaten onaylı');
-  const other = one("SELECT id,version,package_name FROM quotes WHERE opportunity_id=? AND status='onaylandı'", q.opportunity_id);
+  const other = one("SELECT id,version,package_name FROM quotes WHERE opportunity_id=? AND status='onaylandı' AND id<>?", q.opportunity_id, q.id);
   if (other) throw new HttpErr(409, `Bu fırsatta zaten onaylı teklif var (${other.package_name} v${other.version})`);
-  run("UPDATE quotes SET status='onaylandı', approved_at=?, approved_by=? WHERE id=?", now(), u.id, q.id);
+  run("UPDATE quotes SET status='onaylandı', approved_at=?, approved_by=?, rejected_at=NULL WHERE id=?", now(), u.id, q.id);
   run("UPDATE opportunities SET stage='kazanıldı', approved_quote_id=? WHERE id=?", q.id, q.opportunity_id);
-  audit(u, ws, 'onayla', 'teklif', q.id, { version: q.version, package: q.package_name }); return { ok: true };
+  audit(u, ws, 'onayla', 'teklif', q.id, { version: q.version, package: q.package_name });
+  const fresh = one('SELECT * FROM quotes WHERE id=?', q.id);
+  let campaign_id = one('SELECT id FROM campaigns WHERE quote_id=?', q.id)?.id || null, campaign_created = false;
+  if (!campaign_id) { campaign_id = convertQuote(u, ws, fresh); campaign_created = true; }
+  const pay = FEAT.genQuotePayables ? FEAT.genQuotePayables(u, ws, campaign_id, {}) : { created: 0 };
+  return { ok: true, campaign_id, campaign_created, payables: pay };
+}
+R('POST', '/api/quotes/:id/approve', ({ u, ws, p }) => { need(u, 'quote.approve'); return approveQuote(u, ws, owned('quotes', p.id, ws)); });
+R('POST', '/api/quotes/:id/status', ({ u, ws, p, body }) => {
+  const q = owned('quotes', p.id, ws); const to = String(body?.status || '');
+  if (to === 'onaylandı' || to === 'onaylandi') { need(u, 'quote.approve'); return approveQuote(u, ws, q); }
+  need(u, 'quote.w');
+  if (!['bekliyor', 'reddedildi'].includes(to)) throw new HttpErr(400, 'Durum bekliyor, onaylandı ya da reddedildi olmalı');
+  if (q.status === 'onaylandı') {
+    const c = one('SELECT id FROM campaigns WHERE quote_id=?', q.id);
+    if (c) throw new HttpErr(409, `Bu tekliften kampanya açıldı (#${c.id}); onayı geri almak için önce kampanyayı silin`);
+    if (q.approved_by && !can(u, 'quote.approve')) throw new HttpErr(403, 'Onayı geri almak için onay yetkisi gerekir');
+    run("UPDATE opportunities SET stage='teklif', approved_quote_id=NULL WHERE id=? AND approved_quote_id=?", q.opportunity_id, q.id);
+  }
+  const st = to === 'reddedildi' ? 'reddedildi' : q.sent_at ? 'gönderildi' : 'taslak';
+  run('UPDATE quotes SET status=?, rejected_at=?, approved_at=CASE WHEN ?=1 THEN NULL ELSE approved_at END WHERE id=?', st, to === 'reddedildi' ? now() : null, q.status === 'onaylandı' ? 1 : 0, q.id);
+  audit(u, ws, to === 'reddedildi' ? 'reddet' : 'beklemeye al', 'teklif', q.id, { from: q.status });
+  return { ok: true, status: st };
 });
-R('POST', '/api/quotes/:id/convert', ({ u, ws, p }) => {
-  need(u, 'campaign.w'); const q = owned('quotes', p.id, ws);
-  if (q.status !== 'onaylandı') throw new HttpErr(409, 'Yalnızca onaylanmış teklif kampanyaya dönüştürülebilir');
-  const ex = one('SELECT id FROM campaigns WHERE quote_id=?', q.id);
-  if (ex) throw new HttpErr(409, 'Bu onaydan zaten kampanya oluşturuldu (#' + ex.id + ')');
+function convertQuote(u, ws, q) {
   const b = one('SELECT * FROM brands WHERE id=?', q.brand_id); const opp = one('SELECT * FROM opportunities WHERE id=?', q.opportunity_id);
   const t = quoteTotals(q, all('SELECT * FROM quote_lines WHERE quote_id=?', q.id));
   let id;
   try {
     id = run('INSERT INTO campaigns(ws,brand_id,quote_id,name,owner_id,brief,budget,currency,status,start_date,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', ws, b.id, q.id, opp?.title || b.name + ' kampanyası', opp?.owner_id || b.owner_id || u.id, '', t.net, q.currency, 'planlama', today(), now()).lastInsertRowid;
   } catch { throw new HttpErr(409, 'Bu onaydan zaten kampanya oluşturuldu'); } // UNIQUE(quote_id) veritabanı korumasi
-  // teklif satırlarından içerik teslimatlarını üret: her adet ayrı kayıt
   for (const l of all('SELECT * FROM quote_lines WHERE quote_id=?', q.id))
     for (let k = 0; k < l.qty; k++)
       if (['reels', 'story', 'tiktok', 'youtube', 'collab', 'etkinlik'].includes(l.item_type))
         run('INSERT INTO deliverables(campaign_id,influencer_id,type,status,version,paid_ad_permission,usage_months,created_at) VALUES(?,?,?,?,?,?,?,?)', id, l.influencer_id, l.item_type, 'taslak', 1, q.ad_usage_months ? 1 : 0, q.ad_usage_months, now());
-  audit(u, ws, 'kampanyaya dönüştür', 'teklif', q.id, { campaign: id }); return { id };
+  audit(u, ws, 'kampanyaya dönüştür', 'teklif', q.id, { campaign: Number(id) });
+  return Number(id);
+}
+R('POST', '/api/quotes/:id/convert', ({ u, ws, p }) => {
+  need(u, 'campaign.w'); const q = owned('quotes', p.id, ws);
+  if (q.status !== 'onaylandı') throw new HttpErr(409, 'Yalnızca onaylanmış teklif kampanyaya dönüştürülebilir');
+  const ex = one('SELECT id FROM campaigns WHERE quote_id=?', q.id);
+  if (ex) throw new HttpErr(409, 'Bu onaydan zaten kampanya oluşturuldu (#' + ex.id + ')');
+  const id = convertQuote(u, ws, q);
+  const pay = FEAT.genQuotePayables ? FEAT.genQuotePayables(u, ws, id, {}) : null;
+  return { id, payables: pay };
 });
 R('GET', '/api/quotes/:id/export', ({ u, ws, p }) => {
   const q = owned('quotes', p.id, ws); const b = one('SELECT * FROM brands WHERE id=?', q.brand_id);
@@ -3945,6 +3975,12 @@ registerPerformance(FEAT); // FEAT.influencerPerformance
 const METACM = registerMetaCreators({ ...FEAT, encryptToken, decryptToken, safeFetchImage, sniffImage, UPLOADS_DIR, PORT });
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
+// İçeriden rota çağırma (Excel/CSV yüklemeleri mevcut uçların doğrulama ve yetki kurallarını aynen kullanır)
+async function callRoute(m, pth, { u, ws, body = {}, query = {} }) {
+  const rt = routes.find((r) => r.m === m && r.re.test(pth)); if (!rt) throw new HttpErr(500, 'İç rota bulunamadı: ' + pth);
+  return rt.h({ u, ws, p: pth.match(rt.re).groups || {}, query, body: JSON.parse(JSON.stringify(body)), req: { headers: {}, socket: {} }, ip: 'iç' });
+}
+registerDataIO({ ...FEAT, callRoute, parseXlsxSheets, parseCsv, ITEM_TR }); // Bölüm altlarında Excel/CSV indir-yükle
 
 // ---------- HTTP ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json; charset=utf-8' };

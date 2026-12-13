@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { readZip, writeZip } from './zip.js';
 import { PAY_METHODS } from './payment_methods.js';
+import { LEGAL_PRESETS, PRESET_FIELD_LABELS } from './legal_presets.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const xmlEsc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -98,11 +99,22 @@ export function registerLegal(ctx) {
   const fname = (s, ext) => `${String(s || 'Sozlesme').replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ_ .-]+/g, '').trim().replace(/\s+/g, '_').slice(0, 90) || 'Sozlesme'}.${ext}`;
   const AG = { ajans_unvani: process.env.AGENCY_LEGAL_NAME || 'Fameboosters Pazarlama Reklam ve Danışmanlık A.Ş.', ajans_adresi: process.env.AGENCY_ADDRESS || 'Zühtüpaşa Mah. Şefikbey Sok. Archerson Köşkü No:3 Kadıköy / İstanbul',
     ajans_eposta: process.env.AGENCY_EMAIL || 'esref@infy.com.tr', ajans_web: process.env.AGENCY_WEB || 'www.infy.com.tr', ajans_vergi_dairesi: process.env.AGENCY_TAX_OFFICE || '', ajans_vergi_no: process.env.AGENCY_TAX_NUMBER || '', ajans_mersis: process.env.AGENCY_MERSIS || '' };
-  const fieldList = (fields) => fields.map((f) => ({ key: f.key, raw: f.raw, label: FIELDS[f.key] || f.raw, auto: f.key in FIELDS, cost: COST_KEYS.has(f.key) }));
+  const fieldList = (fields) => fields.map((f) => ({ key: f.key, raw: f.raw, label: FIELDS[f.key] || PRESET_FIELD_LABELS[f.key] || f.raw, auto: f.key in FIELDS, cost: COST_KEYS.has(f.key) }));
   const tplOut = (t) => ({ id: t.id, name: t.name, party: t.party, format: t.format, body: t.format === 'text' ? t.body : undefined, file_name: t.file_name, fields: fieldList(JSON.parse(t.fields || '[]')), created_at: t.created_at, updated_at: t.updated_at });
 
+  // Hazır şablonlar (Infy temel influencer + marka sözleşmesi): her gerçek çalışma alanına bir kez; silinirse geri gelmez
+  run('CREATE TABLE IF NOT EXISTS legal_preset_seed(ws INTEGER NOT NULL, key TEXT NOT NULL, template_id INTEGER, created_at TEXT, PRIMARY KEY(ws, key))');
+  const seedPresets = (ws) => {
+    for (const pr of LEGAL_PRESETS) {
+      if (one('SELECT 1 FROM legal_preset_seed WHERE ws=? AND key=?', ws, pr.key)) continue;
+      const id = run('INSERT INTO contract_templates(ws,name,party,format,body,fields,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)', ws, pr.name, pr.party, 'text', pr.body, JSON.stringify(textFields(pr.body)), now(), now()).lastInsertRowid;
+      run('INSERT INTO legal_preset_seed(ws,key,template_id,created_at) VALUES(?,?,?,?)', ws, pr.key, Number(id), now());
+    }
+  };
+  try { for (const w of all('SELECT id FROM workspaces WHERE COALESCE(is_demo,0)=0')) seedPresets(w.id); } catch (e) { console.error('Hazır sözleşme şablonları eklenemedi:', e.message); }
+  R('POST', '/api/legal/presets/restore', ({ u, ws }) => { needL(u); run('DELETE FROM legal_preset_seed WHERE ws=? AND template_id NOT IN (SELECT id FROM contract_templates WHERE ws=?)', ws, ws); seedPresets(ws); audit(u, ws, 'hazır şablonları geri yükle', 'sözleşme şablonu', null); return { ok: true }; });
   R('GET', '/api/legal/fields', ({ u }) => { needL(u); return { fields: Object.entries(FIELDS).map(([key, label]) => ({ key, label, cost: COST_KEYS.has(key) })) }; });
-  R('GET', '/api/legal/templates', ({ u, ws }) => { needL(u); return all('SELECT * FROM contract_templates WHERE ws=? ORDER BY name', ws).map(tplOut); });
+  R('GET', '/api/legal/templates', ({ u, ws }) => { needL(u); const pre = new Set(all('SELECT template_id FROM legal_preset_seed WHERE ws=?', ws).map((x) => x.template_id)); return all('SELECT * FROM contract_templates WHERE ws=? ORDER BY name', ws).map((t) => ({ ...tplOut(t), preset: pre.has(t.id) })); });
   const tplBody = (b, cur = {}) => {
     const name = String(b.name ?? cur.name ?? '').trim().slice(0, 160); if (!name) throw new HttpErr(400, 'Şablon adı yazın');
     const party = ['marka', 'influencer', 'ikisi'].includes(b.party) ? b.party : cur.party || 'ikisi';

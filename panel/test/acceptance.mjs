@@ -225,12 +225,16 @@ assert.ok(!html.includes('24.000') && !html.includes('120.000') && !/alış|marj
 ok('Müşteri teklif çıktısında alış fiyatı, maliyet ve marj yok');
 // 5. Onay + dönüştürme
 assert.equal((await call('fin', `/quotes/${qid}/approve`, {})).s, 403);
-assert.equal((await call('own', `/quotes/${qid}/approve`, {})).s, 200);
+const apr = await call('own', `/quotes/${qid}/approve`, {}); assert.equal(apr.s, 200);
+assert.ok(apr.d.campaign_created && apr.d.campaign_id, 'onayda kampanya açılmalı'); assert.ok(apr.d.payables.created >= 1, 'onayda influencer ödemeleri oluşmalı');
 assert.equal((await call('own', `/quotes/${qid}/approve`, {})).s, 409);
 q = (await call('own', '/quotes/' + qid)).d; assert.ok(q.approved_at); assert.equal(q.version, 1);
-const camp = (await call('own', `/quotes/${qid}/convert`, {})).d.id;
+const camp = apr.d.campaign_id;
 assert.equal((await call('own', `/quotes/${qid}/convert`, {})).s, 409);
-ok('Onay sürümü ve tarihi kaydedildi; aynı onaydan ikinci kampanya engellendi');
+// Onaylı teklifin kampanyası varken onay geri alınamaz
+assert.equal((await call('own', `/quotes/${qid}/status`, { status: 'bekliyor' })).s, 409);
+{ const pl = (await call('own', '/payables')).d; const rows = pl.rows || pl; assert.ok(rows.some((r) => r.campaign_id === camp && r.source === 'teklif' && r.status === 'bekliyor'), 'ödeme listede bekliyor olmalı'); }
+ok('Onaylanan teklif kampanyayı açtı ve influencer maliyetleri Influencer ödemelerine düştü; aynı onaydan ikinci kampanya ve kampanyalı onayın geri alınması engellendi');
 // 6. Teslimatlar: 1 Reels + 2 Story ayrı kayıt
 let c = (await call('own', '/campaigns/' + camp)).d;
 const firstDel = c.deliverables.filter((d) => d.influencer_id === five[0]);
@@ -498,6 +502,15 @@ ok('Çekim takvimi: ekle/düzenle/sil, toplu çekim planı (satır satır, payla
   const wc = (await call('own', '/legal/contracts', { template_id: wt.id, brand_id: br0.id, values: { ozel_sart: 'Münhasırlık <3 ay>' } })).d;
   const wx = readZip((await getRaw(`${B}/legal/contracts/${wc.id}/docx`, 'own')).b).find((f) => f.name === 'word/document.xml').data.toString();
   assert.ok(!wx.includes('{{') && wx.includes('Münhasırlık &lt;3 ay&gt;') && (wx.includes('Deneme Gıda A.Ş.') || wx.includes(br0.name)), wx);
+  { // Hazır sözleşme şablonları: Infy temel influencer + marka sözleşmesi (Türk mevzuatı), metin şablonu, alanlar dolar, ücret yalnızca inf.cost
+    const tl = (await call('own', '/legal/templates')).d; const pi = tl.find((t) => t.preset && t.party === 'influencer'), pb = tl.find((t) => t.preset && t.party === 'marka');
+    assert.ok(pi && pb, 'iki hazır şablon olmalı'); assert.ok(/FSEK|Fikir ve Sanat/.test(pi.body) && /23\/A/.test(pi.body) && /TBK md\. 179/.test(pi.body) && /6698/.test(pi.body));
+    assert.ok(pi.fields.some((f) => f.key === 'influencer_tckn_vkn' && f.label.includes('T.C.')) && pi.fields.some((f) => f.key === 'ucret' && f.cost));
+    const kc = await call('own', '/legal/contracts', { template_id: pi.id, influencer_id: cinf, campaign_id: camp.id, values: { influencer_tckn_vkn: '—', odeme_vadesi: '15' } }); assert.equal(kc.s, 200, JSON.stringify(kc.d));
+    const kh = (await call('own', `/legal/contracts/${kc.d.id}/preview`)).d; assert.ok(kh.includes('INFLUENCER İŞ BİRLİĞİ') && !kh.includes('{{ajans_unvani}}') && kh.includes('15 gün'));
+    await call('own', '/legal/templates/' + pb.id, null, 'DELETE'); await call('own', '/legal/presets/restore', {}); assert.equal((await call('own', '/legal/templates')).d.filter((t) => t.preset).length, 2, 'silinen hazır şablon geri yüklenebilir');
+    await call('own', '/legal/contracts/' + kc.d.id, null, 'DELETE');
+  }
   assert.equal((await getRaw(`${B}/legal/contracts/${wc.id}/pdf`, 'own')).s, 400, 'Word sözleşmesi Word olarak iner');
 }
 ok('Çekim planları: marka bazlı liste, markalar karışmaz, plana ekleme/taşıma kuralları, mekan yayılımı; çekim bilgisi (mutabakat + brief + tıklanabilir konum) ve plan sunumu PDF; markaya özel bağlantı (betiksiz sayfa, PDF indir, iptal); teklif sunum listesi üç fiyat görünümü ve alış yok; hukuk: metin/Word şablonu doldurma, parçalı alan, alış ücreti yalnızca inf.cost');
@@ -783,7 +796,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
 
   // 12. Influencer ödemeleri
   assert.equal((await call('pm', '/payables')).s, 403);
-  const gen = (await call('fin', `/campaigns/${camp}/payables/generate`, { due_days: 30 })).d; assert.equal(gen.created, 5);
+  const gen = (await call('fin', `/campaigns/${camp}/payables/generate`, { due_days: 30 })).d; assert.equal(gen.created, 0); assert.equal(gen.skipped, 5); // teklif onayında zaten oluştu
   assert.equal((await call('fin', `/campaigns/${camp}/payables/generate`, {})).d.created, 0);
   let pay = (await call('fin', '/payables')).d; assert.equal(pay.totals.TRY.bekliyor, 120000); assert.equal(pay.doc_missing, 5);
   const p0 = pay.rows.find((x) => x.influencer_id === five[0]); assert.equal(p0.amount, 24000);
@@ -1008,8 +1021,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const br2 = (await c2('/brands')).d[0]; const inf2 = (await c2('/influencers')).d.slice(0, 2).map((i) => i.id);
     const sl2 = (await c2('/shortlists', { brand_id: br2.id, influencer_ids: inf2 })).d;
     const q2 = (await c2('/quotes', { shortlist_id: sl2.id, item_types: ['reels'] })).d;
-    await c2(`/quotes/${q2.id}/approve`, {});
-    const cid2 = (await c2(`/quotes/${q2.id}/convert`, {})).d.id;
+    const cid2 = (await c2(`/quotes/${q2.id}/approve`, {})).d.campaign_id;
     {
       const dl = (await c2('/campaigns/' + cid2)).d.deliverables[0];
       claudeReqs.length = 0;
@@ -1295,6 +1307,63 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const weak = (await call('own', `/influencers/${five[2]}/report-results`)).d.rows.find((x) => x.report_id === m1.d.id); assert.equal(weak.verdict, 'zayif');
     assert.equal((await call('pm', `/influencers/${five[0]}/report-results`)).d.rows[0].cost, undefined, 'maliyet yalnızca inf.cost');
     assert.equal((await call('pm', '/reports/' + m1.d.id, null, 'DELETE')).s, 200); }
+  // Yalnızca video bağlantısı (kullanıcı adı yok): hesap markanın çalıştığı üreticilerin son paylaşımlarında bulunur; taslak → güncel veri → markaya gönder
+  {
+    IGDATA[h1].media.unshift(pm('LNK777ll', 41000, 900, 30, '2026-12-01T10:00:00+0000'));
+    const lr = await call('pm', '/reports', { brand_id: rb.id, title: 'Sadece link', fetch: false, posts: [{ url: 'https://www.instagram.com/reel/LNK777ll/?igsh=q' }] }); assert.equal(lr.s, 200, JSON.stringify(lr.d));
+    let lv = (await call('pm', '/reports/' + lr.d.id)).d; assert.equal(lv.status, 'taslak'); assert.ok(!lv.fetched_at);
+    assert.ok((await call('pm', '/reports')).d.find((x) => x.id === lr.d.id).status === 'taslak');
+    const lf = await call('pm', `/reports/${lr.d.id}/fetch`, {}); assert.equal(lf.s, 200, JSON.stringify(lf.d)); assert.equal(lf.d.resolved, 1); assert.equal(lf.d.updated, 1);
+    lv = (await call('pm', '/reports/' + lr.d.id)).d; const lp = lv.posts[0]; assert.equal(lp.handle, h1); assert.equal(lp.influencer_id, five[1]); assert.equal(lp.views, 41000); assert.ok(lv.fetched_at);
+    const sh = await call('pm', '/shares', { kind: 'report', ref_id: lr.d.id }); assert.equal(sh.s, 200, JSON.stringify(sh.d));
+    lv = (await call('pm', '/reports/' + lr.d.id)).d; assert.equal(lv.status, 'gonderildi'); assert.ok(lv.sent_at);
+    const pubHtml = await (await fetch(`http://localhost:${PORT}/s/${sh.d.token}`)).text(); assert.ok(pubHtml.includes('Sadece link') && !/GIZLI|alış|marj/i.test(pubHtml), 'markaya giden bağlantı raporu gösterir, iç bilgi yok');
+    assert.equal((await call('pm', `/reports/${lr.d.id}/status`, { status: 'taslak' })).d.status, 'taslak'); assert.equal((await call('fin', `/reports/${lr.d.id}/status`, { status: 'gonderildi' })).s, 403);
+    const csvB = Buffer.from(await (await fetch(`${B}/io/reports/export?format=csv&report_id=${lr.d.id}`, { headers: { cookie: jar.pm } })).arrayBuffer()); const csv = csvB.toString('utf8'); assert.ok(csvB[0] === 0xef && csvB[1] === 0xbb && csv.includes('LNK777ll') && csv.includes('41000') && csv.includes(';'));
+    assert.equal((await call('pm', '/reports/' + lr.d.id, null, 'DELETE')).s, 200);
+    ok('Raporlar: yalnızca video bağlantısıyla taslak rapor, “güncel verileri çek” hesabı markanın üreticileri arasında buldu, markaya web bağlantısı → “gönderildi”, rapor CSV indirildi');
+  }
+  // Bölüm altı Excel/CSV: dışa aktarma (alış yalnızca inf.cost) ve içe aktarma (kuru çalıştırma, hatalı satır atlama, mevcut uçların kuralları)
+  {
+    const raw = async (who, path) => { const r = await fetch(B + path, { headers: { cookie: jar[who] } }); return { s: r.status, ct: r.headers.get('content-type'), cd: r.headers.get('content-disposition'), buf: Buffer.from(await r.arrayBuffer()) }; };
+    const x1 = await raw('own', '/io/influencers/export?format=xlsx'); assert.equal(x1.s, 200); assert.ok(x1.ct.includes('spreadsheetml') && x1.buf.slice(0, 2).toString() === 'PK' && /attachment/.test(x1.cd));
+    const qOwn = (await raw('own', '/io/quotes/export?format=csv')).buf.toString(); const qPm = (await raw('pm', '/io/quotes/export?format=csv')).buf.toString();
+    assert.ok(qOwn.includes('Birim alış') && !qPm.includes('Birim alış') && !qPm.includes('Alış toplamı'), 'alış yalnızca inf.cost rolüne');
+    assert.equal((await raw('irp', '/io/finance/export?format=csv')).s, 403); assert.ok(!(await raw('pm', '/io/finance/export?format=csv')).buf.toString().includes('Influencer;'), 'inf.cost olmayan finans dökümünde influencer sütunu yok');
+    const iPm = (await raw('pm', '/io/influencers/export?format=csv')).buf.toString(); assert.ok(!iPm.includes('alış') && iPm.includes('Reels satış'));
+    const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
+    // Çekim planı
+    const shootCsv = `Marka;Plan;Tarih;Başlangıç;Bitiş;Kullanıcı adı\n${rb.name};IO Planı;2026-12-24;10:00;11:00;@${h0}\n${rb.name};IO Planı;24.12.2026;12:00;13:00;@${h1}\nYok Böyle Marka;X;2026-12-24;;;@${h0}\n`;
+    const sd = await call('own', '/io/shoots/import', { filename: 'cekim.csv', data: b64(shootCsv), dry: true }); assert.equal(sd.s, 200, JSON.stringify(sd.d)); assert.equal(sd.d.rows, 3); assert.equal(sd.d.groups, 1); assert.equal(sd.d.errors.length, 1);
+    assert.equal((await call('own', '/io/shoots/import', { filename: 'cekim.csv', data: b64(shootCsv) })).s, 400, 'hatalı satır varken onaysız yüklenmez');
+    const sc = await call('own', '/io/shoots/import', { filename: 'cekim.csv', data: b64(shootCsv), skip_errors: true }); assert.equal(sc.d.done, 1, JSON.stringify(sc.d));
+    const plan = (await call('own', '/shoot-plans?brand_id=' + rb.id)).d.find((x) => x.title === 'IO Planı'); assert.ok(plan && plan.n === 2, JSON.stringify(plan));
+    const sx = (await raw('own', `/io/shoots/export?format=csv&plan_id=${plan.id}`)).buf.toString(); assert.ok(sx.includes('IO Planı') && sx.includes('2026-12-24') && sx.includes('12:00'));
+    // Teklif: aynı marka + paket tek teklif, "Bekliyor" (taslak); durum Reddedildi / Bekliyor
+    const qCsv = `Marka;Paket;Kullanıcı adı;İçerik;Adet;Birim satış;KDV %\n${rb.name};IO Paket;@${h0};Reels;2;10.000;20\n${rb.name};IO Paket;@${h1};Story;1;5000;20\n`;
+    const qi = await call('pm', '/io/quotes/import', { filename: 'teklif.csv', data: b64(qCsv) }); assert.equal(qi.s, 200, JSON.stringify(qi.d)); assert.equal(qi.d.done, 1);
+    const qn = (await call('own', '/quotes/' + qi.d.created[0])).d; assert.equal(qn.status, 'taslak'); assert.equal(qn.lines.length, 2); assert.equal(qn.totals.subtotal, 25000);
+    assert.equal((await call('fin', `/quotes/${qn.id}/status`, { status: 'reddedildi' })).s, 403);
+    assert.equal((await call('pm', `/quotes/${qn.id}/status`, { status: 'reddedildi' })).d.status, 'reddedildi');
+    assert.equal((await call('pm', '/quotes')).d.find((x) => x.id === qn.id).status, 'reddedildi');
+    assert.equal((await call('pm', `/quotes/${qn.id}/status`, { status: 'bekliyor' })).d.status, 'taslak');
+    assert.equal((await call('irp', `/quotes/${qn.id}/status`, { status: 'onaylandı' })).s, 403, 'onay yetkisi olmayan onaylayamaz');
+    // Finans
+    const fCsv = `Tarih;Tür;Kategori;Tutar;Para birimi\n01.12.2026;Genel gider;IO Ofis;1.234,50;TL\n2026-12-02;Bilinmeyen;X;10;TRY\n`;
+    assert.equal((await call('pm', '/io/finance/import', { filename: 'f.csv', data: b64(fCsv), dry: true })).s, 403);
+    const fi = await call('fin', '/io/finance/import', { filename: 'f.csv', data: b64(fCsv), skip_errors: true }); assert.equal(fi.d.done, 1, JSON.stringify(fi.d)); assert.equal(fi.d.skipped.length, 1);
+    const fx = (await raw('fin', '/io/finance/export?format=csv&from=2026-12-01&to=2026-12-01')).buf.toString(); assert.ok(fx.includes('IO Ofis') && fx.includes('1234,5'));
+    // Rapor: aynı marka + rapor adı tek taslak rapor; elle girilen izlenme
+    const rCsv = `Marka;Rapor;Video;İzlenme;Beğeni\n${rb.name};IO Raporu;https://www.instagram.com/reel/IOX111aa/;1500;80\n${rb.name};IO Raporu;https://www.instagram.com/reel/IOX222bb/;2500;90\n`;
+    const ri = await call('pm', '/io/reports/import', { filename: 'r.csv', data: b64(rCsv) }); assert.equal(ri.d.done, 1, JSON.stringify(ri.d));
+    const rv = (await call('pm', '/reports/' + ri.d.created[0])).d; assert.equal(rv.status, 'taslak'); assert.equal(rv.totals.views, 4000);
+    await call('pm', '/reports/' + rv.id, null, 'DELETE');
+    // Excel (.xlsx) gidiş-dönüş: dışa aktarılan teklif satırları içe aktarma şablonu olarak da okunur
+    const tx = await raw('own', '/io/shoots/template?format=xlsx'); assert.equal(tx.s, 200); assert.equal(tx.buf.slice(0, 2).toString(), 'PK');
+    assert.equal((await call('own', '/io/quotes/import', { filename: 'q.xlsx', data: (await raw('own', '/io/quotes/export?format=xlsx&quote_id=' + qn.id)).buf.toString('base64'), dry: true })).d.groups, 1);
+    assert.equal((await call('own', '/io/shoots/import', { filename: 'x.pdf', data: b64('x'), dry: true })).s, 400);
+    ok('Excel/CSV: bölüm bazında indirme (Türkçe Excel uyumlu CSV, .xlsx, alış yalnızca inf.cost), çekim/teklif/finans/rapor yükleme (önizleme, hatalı satırı atlama, yetki), teklif durumu Bekliyor/Reddedildi');
+  }
   // Silme
   assert.equal((await call('pm', '/reports/' + old.d.id, null, 'DELETE')).s, 200); assert.equal((await call('own', '/reports/' + old.d.id)).s, 404);
   ok('Raporlar: Instagram linkleri (1. satır + eklenen satırlar), herkese açık izlenme/beğeni/yorum çekildi (sayfalama, gizli beğeni, bulunamayan hesap), kişi bazında 5 ayrı sıralama, toplu sonuçlar, marka ve üretici geçmişine göre performans durumu, kaydetme/gönderme elle ve ekran görüntüsünden, müşteri çıktısında iç not yok, Claude yorumu ve geçmiş analizi');
@@ -1753,30 +1822,34 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       assert.equal((await c6('/cash/transactions?status=acik')).d.rows.length, 0); assert.equal((await c6('/cash/transactions?status=eslesti')).d.rows.length, 2);
       assert.equal((await c6('/cash/sync', {})).s, 200); tx = (await c6('/cash/transactions')).d.rows; assert.equal(tx.length, 4); assert.equal(tx.filter((x) => x.match_status === 'eslesti').length, 2, 'yeniden eşitleme eşleşmeleri korur');
       assert.equal(POSTED.length, posts0, 'eşitleme ve eşleştirme Paraşüt’e yazmaz');
-      // Otomatik ödeme eşleştirmesi: açıklamada kullanıcı adı birebir + tutar ±1 TL + tek aday + belge tamam
+      // Otomatik ödeme eşleştirmesi: açıklamada kullanıcı adı birebir ya da ad soyad tam + tutar ±1 TL + tek aday; belge eksikse de ödendi (uyarıyla)
       { const ta = new DatabaseSync(PD + '/infy.db'); const nowI = new Date().toISOString(); const d0 = nowI.slice(0, 10);
         const mkInf = (name, handle, pm) => { const id = ta.prepare("INSERT INTO influencers(ws,name,payment_method) VALUES(1,?,?)").run(name, pm).lastInsertRowid; ta.prepare("INSERT INTO accounts(influencer_id,platform,handle,followers) VALUES(?,'instagram',?,1000)").run(id, handle); return id; };
         const mkPay = (inf, amount, pm, docType, docRec) => ta.prepare("INSERT INTO influencer_payables(ws,campaign_id,influencer_id,source,amount,currency,fx_rate,doc_type,doc_received,status,payment_method,created_at) VALUES(1,?,?,'manuel',?,'TRY',1,?,?,'bekliyor',?,?)").run(cid, inf, amount, docType, docRec, pm, nowI).lastInsertRowid;
         const mkTx = (ext, amount, desc) => ta.prepare("INSERT INTO parasut_transactions(ws,external_id,account_ext_id,date,amount,currency,description,tx_type,synced_at) VALUES(1,?,'a1',?,?,'TRL',?,'account_credit',?)").run(ext, d0, amount, desc, nowI).lastInsertRowid;
-        const iD = mkInf('Dilara Kaya', 'dilara.kaya1', 'fatura'), iM = mkInf('Mert Yemek', 'mertyemek', 'fatura'), iZ = mkInf('Zeynep', 'zeynep_ck', 'fatura');
+        const iD = mkInf('Dilara Kaya', 'dilara.kaya1', 'fatura'), iM = mkInf('Mert Yemek', 'mertyemek', 'fatura'), iZ = mkInf('Zeynep', 'zeynep_ck', 'fatura'), iA = mkInf('Ayşe Nur Demir', 'aysnr', 'fatura'), iE = mkInf('Ece', 'ece.yz', 'fatura');
         const pD = mkPay(iD, 5000, 'fatura', 'fatura', 1), pM = mkPay(iM, 3000, 'fatura', 'fatura', 0); mkPay(iZ, 1000, 'fatura', 'fatura', 1); mkPay(iZ, 1000, 'fatura', 'fatura', 1);
-        const tD = mkTx('x1', -6000, '@Dilara.Kaya1 - Kış kampanyası ödeme'), tN = mkTx('x2', -6000, 'DILARA KAYA havale'), tM = mkTx('x3', -3600, 'mertyemek odeme'), tZ = mkTx('x4', -1200, 'zeynep_ck');
+        const pA = mkPay(iA, 2000, 'fatura', 'fatura', 1); mkPay(iE, 700, 'fatura', 'fatura', 1);
+        const tD = mkTx('x1', -6000, '@Dilara.Kaya1 - Kış kampanyası ödeme'), tN = mkTx('x2', -7000, 'DILARA KAYA havale'), tM = mkTx('x3', -3600, 'mertyemek odeme'), tZ = mkTx('x4', -1200, 'zeynep_ck');
+        const tA = mkTx('x5', -2400, 'AYŞE NUR DEMİR EFT ödemesi'), tE = mkTx('x6', -840, 'ECE havale');
         ta.close();
         const am = await c6('/cash/auto-match', {}); assert.equal(am.s, 200, JSON.stringify(am.d));
-        assert.equal(am.d.done, 1); assert.equal(am.d.items[0].tx_id, tD); assert.equal(am.d.items[0].payable_id, pD);
-        assert.ok(am.d.skipped.some((x) => x.tx_id === tM && /belge/.test(x.reason))); assert.ok(am.d.skipped.some((x) => x.tx_id === tZ && /birden fazla/.test(x.reason)));
-        assert.ok(!am.d.skipped.some((x) => x.tx_id === tN) && !am.d.items.some((x) => x.tx_id === tN), 'kullanıcı adı birebir geçmeyen hareket otomatik işlenmez');
+        assert.equal(am.d.done, 3, JSON.stringify(am.d)); const itD = am.d.items.find((x) => x.tx_id === tD); assert.equal(itD.payable_id, pD);
+        const itM = am.d.items.find((x) => x.tx_id === tM); assert.ok(itM && itM.payable_id === pM && itM.doc_missing, 'belge gelmemiş ödeme de ödendi olur, belge eksik işaretiyle');
+        assert.equal(am.d.items.find((x) => x.tx_id === tA)?.payable_id, pA, 'ad soyadı tam geçen hareket eşleşir');
+        assert.ok(am.d.skipped.some((x) => x.tx_id === tZ && /birden fazla/.test(x.reason)));
+        assert.ok(!am.d.items.some((x) => x.tx_id === tN), 'tutarı tutmayan hareket işlenmez'); assert.ok(!am.d.items.some((x) => x.tx_id === tE), 'tek kelimelik ad yetmez');
         const tb = new DatabaseSync(PD + '/infy.db'); assert.equal(tb.prepare('SELECT status FROM influencer_payables WHERE id=?').get(pD).status, 'odendi');
         assert.equal(tb.prepare('SELECT match_auto, match_status FROM parasut_transactions WHERE id=?').get(tD).match_auto, 1);
-        assert.equal(tb.prepare('SELECT status FROM influencer_payables WHERE id=?').get(pM).status, 'bekliyor'); tb.close();
-        assert.equal((await c6('/cash')).d.auto_count, 1); assert.equal((await c6('/cash/transactions?status=eslesti')).d.rows.find((x) => x.id === tD).match_auto, 1);
+        assert.equal(tb.prepare('SELECT status, doc_received FROM influencer_payables WHERE id=?').get(pM).status, 'odendi'); tb.close();
+        assert.equal((await c6('/cash')).d.auto_count, 3); assert.equal((await c6('/cash/transactions?status=eslesti')).d.rows.find((x) => x.id === tD).match_auto, 1);
         assert.equal((await c6('/cash/auto-match', {})).d.done, 0, 'ikinci çalıştırma tekrar işlemez');
         assert.equal((await c6(`/cash/transactions/${tD}/unmatch`, {})).s, 200);
         assert.equal((await c6('/cash/auto-match', {})).d.done, 0, 'geri alınan hareket bir daha otomatik eşlenmez');
         assert.equal((await put6('/cash/settings', { auto_pay: false })).d.auto_pay, 0); assert.equal((await c6('/cash/auto-match', {})).d.off, true);
         assert.equal((await put6('/cash/settings', { auto_pay: true })).d.auto_pay, 1);
         assert.equal(POSTED.length, posts0, 'otomatik eşleştirme Paraşüt’e yazmaz');
-        const tc = new DatabaseSync(PD + '/infy.db'); tc.prepare("DELETE FROM parasut_transactions WHERE external_id IN ('x1','x2','x3','x4')").run(); tc.close(); }
+        const tc = new DatabaseSync(PD + '/infy.db'); tc.prepare("DELETE FROM parasut_transactions WHERE external_id IN ('x1','x2','x3','x4','x5','x6')").run(); tc.close(); }
       // "Ödendi" + Paraşüt'e işle: istisna → hesaptan brüt çıkar, Paraşüt'e para çıkışı açılır; ikinci kez işlenmez
       const tdd = new DatabaseSync(PD + '/infy.db');
       const i3 = tdd.prepare("INSERT INTO influencers(ws,name,payment_method) VALUES(1,'esraco','istisna')").run().lastInsertRowid;

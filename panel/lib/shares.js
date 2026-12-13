@@ -40,6 +40,7 @@ export function registerShares(ctx) {
     out.canvaAuto?.(u, ws, { kind: body.kind, refId, title: doc.title, html: doc.html }); // Canva bağlıysa arka planda düzenlenebilir kopya
     const key = JSON.stringify(opts);
     const ex = active(ws, body.kind, refId).find((s) => (s.opts || '{}') === key);
+    def.onShare?.(u, ws, refId);
     if (ex) return { ...pub(ex, req), reused: true };
     const token = crypto.randomBytes(24).toString('base64url');
     run('INSERT INTO doc_shares(token,ws,kind,ref_id,opts,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)', token, ws, body.kind, refId, key, u.id, now(), new Date(Date.now() + SHARE_DAYS * 864e5).toISOString());

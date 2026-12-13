@@ -63,9 +63,10 @@ function shell(active, html) {
   // İş akışına göre gruplanmış menü
   const G = [
     ['Günlük iş', [['today', 'Bugün'], ['ask', 'Infy’ye sor'], ['tasks', 'Yapılacaklar'], ['calendar', 'İçerik takvimi'], ['mail', 'Mail']]],
-    ['Satış', [['brands', 'Markalar'], ['influencers', 'Influencer havuzu'], ['shortlists', 'Kısa listeler'], ['quotes', 'Teklifler'], ...(can('brand.w') || can('inf.w') ? [['legal', 'Hukuk']] : []), ['assistant', 'Infy Asistan'], ['import', 'Excel/CSV aktar']]],
-    ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['posts', 'Paylaşım takvimi'], ['reports', 'Raporlar'], ['rights', 'Kullanım hakları']]],
+    ['Satış', [['brands', 'Markalar'], ['influencers', 'Influencer havuzu'], ['shortlists', 'Kısa listeler'], ['quotes', 'Teklifler'], ['assistant', 'Infy Asistan']]],
+    ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['posts', 'Paylaşım takvimi'], ['reports', 'Raporlar']]],
     ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('finance.r') ? [['cash', 'Kasa ve Bankalar'], ['receivables', 'Tahsilat takibi']] : []), ...(can('finance.r') && can('inf.cost') ? [['profit', 'Kârlılık']] : []), ...(can('finance.r') && can('inf.cost') ? [['ledger', 'Gelir / Gider']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
+    ['Hukuk', [...(can('brand.w') || can('inf.w') ? [['legal', 'Sözleşmeler']] : []), ['rights', 'Kullanım hakları']]],
     ['Ayarlar', [['integrations', 'Entegrasyonlar'], ['claude', 'Claude bağlantısı'], ['security', 'Güvenlik'], ...(can('team.view') ? [['audit', 'İşlem geçmişi']] : [])]],
   ];
   const flat = G.flatMap(([, items]) => items);
@@ -120,7 +121,7 @@ const NAV = (() => { try { return { max: 0, scroll: {}, ...JSON.parse(sessionSto
 let NAV_I = 0, ROUTING = false, ROUTE_PAGE = { page: '', id: '' };
 const navSave = () => { try { const k = Object.keys(NAV.scroll).map(Number).sort((a, b) => a - b); for (const x of k.slice(0, -80)) delete NAV.scroll[x]; sessionStorage.infyNav = JSON.stringify(NAV); } catch { /* gizli sekme */ } };
 // Detay sayfalarının üst listesi: geçmiş yoksa (bağlantıyla doğrudan açıldıysa) Geri buraya döner
-const NAV_PARENT = { quote: ['#/quotes', 'Teklifler'], proposal: ['#/quotes?tur=sunum', 'PDF sunumlar'], brand: ['#/brands', 'Markalar'], influencer: ['#/influencers', 'Influencer havuzu'], shortlist: ['#/shortlists', 'Kısa listeler'],
+const NAV_PARENT = { import: ['#/influencers', 'Influencer havuzu'], quote: ['#/quotes', 'Teklifler'], proposal: ['#/quotes?tur=sunum', 'PDF sunumlar'], brand: ['#/brands', 'Markalar'], influencer: ['#/influencers', 'Influencer havuzu'], shortlist: ['#/shortlists', 'Kısa listeler'],
   campaign: ['#/campaigns', 'Kampanyalar'], report: ['#/reports', 'Raporlar'], 'report-new': ['#/reports', 'Raporlar'], 'shoot-plan': ['#/shoots', 'Çekim takvimi'], ledger: ['#/finance', 'Finans'] };
 function navParent() {
   const { page, id } = ROUTE_PAGE;
@@ -429,6 +430,7 @@ async function shootsPage(_id, _sub, qs = {}) {
     ${planReady ? `<div class="row"><a class="btn" href="/api/shoots/plan?${planQs}" target="_blank" rel="noopener">Önizle</a><a class="btn p" href="/api/shoots/plan/pdf?${planQs}">PDF indir</a>${W ? `<button class="btn" onclick="A.shootCanva(this)">Canva'da düzenle</button>` : ''}<button class="btn" onclick="A.shootCopy()">Tabloyu kopyala</button></div>
     <p class="muted" style="margin:4px 0 0">“Canva'da düzenle”, sunumu Canva hesabınıza düzenlenebilir tasarım olarak aktarır; düzenleyip Canva'dan paylaşabilirsiniz (Canva bağlantısı gerekir). “Tabloyu kopyala” satırları Canva'daki mevcut tablonuza yapıştırmak içindir.</p>` : ''}</div>
   ${W ? shootCanvaTplCard(ctpl, cdes, planReady) : ''}`);
+  ioAppend('shoots', { label: 'Tüm çekimler (plan, marka, tarih, saat, influencer, mekan, durum)', upload: W, note: 'Satırlar Marka + Plan adına göre gruplanır; plan varsa ona eklenir, yoksa yeni plan açılır. Tarih boşsa çekim “tarihi belirlenecek” olur.' });
 }
 // Tarihi henüz belirlenmemiş çekimler: plan kaydedilir, tarih/saat sonradan satırda girilir
 function undatedCard(rows, W) {
@@ -843,6 +845,7 @@ async function influencerShoots(id) {
 
 // ---------- Hukuk: sözleşme şablonları (Word ya da metin) → marka / influencer bilgisiyle doldurulmuş sözleşme ----------
 const PARTY_TR = { marka: 'Marka', influencer: 'Influencer', ikisi: 'Marka + influencer' };
+const hukukTabs = (on) => `<div class="tabs">${can('brand.w') || can('inf.w') ? `<a href="#/legal" class="${on === 'legal' ? 'on' : ''}">Sözleşmeler</a>` : ''}<a href="#/rights" class="${on === 'rights' ? 'on' : ''}">Kullanım hakları</a></div>`;
 async function legalPage(_id, _sub, qs = {}) {
   const [tpls, contracts, F, brandsL, infs, camps] = await Promise.all([api('/legal/templates'), api('/legal/contracts'), api('/legal/fields'), api('/brands'), api('/influencers'), api('/campaigns')]);
   const opt = (list, sel, lab = (x) => x.name) => list.map((x) => `<option value="${x.id}" ${String(sel ?? '') === String(x.id) ? 'selected' : ''}>${esc(lab(x))}</option>`).join('');
@@ -861,9 +864,10 @@ async function legalPage(_id, _sub, qs = {}) {
       <div id="lgFill"></div>`
       : `<div class="card muted">Henüz sözleşme şablonu yok. “Şablonlar” sekmesinden Word dosyası yükleyin ya da metin şablonu yazın.</div>`;
   } else if (tab === 'sablonlar') {
-    body = `<div class="card"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Sözleşme şablonları</h3><button class="btn p" onclick="A.lgTplForm()">+ Şablon ekle</button></div>
+    body = `<div class="card"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Sözleşme şablonları</h3>${tpls.some((t) => t.preset) && tpls.filter((t) => t.preset).length >= 2 ? '' : '<button class="btn" onclick="A.lgPresets()">Hazır şablonları geri yükle</button>'}<button class="btn p" onclick="A.lgTplForm()">+ Şablon ekle</button></div>
+      <p class="muted" style="margin:6px 0 0;max-width:80ch">Hazır şablonlar: Influencer İş Birliği Sözleşmesi (mutabakat formundaki içerik onayı, 6 ay paylaşım + reklam kullanım hakkı, taahhüt ve cezai şart) ve Marka Hizmet Sözleşmesi. Genel bir taslaktır; her iş için alanları kontrol et, imzadan önce avukatına okut.</p>
       <div id="lgTpl"></div>
-      ${tpls.length ? `<table><tr><th>Şablon</th><th>Taraf</th><th>Biçim</th><th>Alanlar</th><th></th></tr>${tpls.map((t) => `<tr><td><b>${esc(t.name)}</b>${t.file_name ? `<div class="muted">${esc(t.file_name)}</div>` : ''}</td><td>${esc(PARTY_TR[t.party] || '')}</td><td>${t.format === 'docx' ? 'Word (.docx)' : 'Metin'}</td>
+      ${tpls.length ? `<table><tr><th>Şablon</th><th>Taraf</th><th>Biçim</th><th>Alanlar</th><th></th></tr>${tpls.map((t) => `<tr><td><b>${esc(t.name)}</b>${t.preset ? ' <span class="pill g" title="Infy’nin hazırladığı temel şablon; düzenleyebilirsin">Hazır</span>' : ''}${t.file_name ? `<div class="muted">${esc(t.file_name)}</div>` : ''}</td><td>${esc(PARTY_TR[t.party] || '')}</td><td>${t.format === 'docx' ? 'Word (.docx)' : 'Metin'}</td>
         <td>${t.fields.length ? t.fields.map((f) => `<span class="pill ${f.auto ? 'g' : 'w'}" title="${f.auto ? 'Panelden dolar' : 'Elle girilir'}">${esc(f.label)}</span>`).join(' ') : '<span class="muted">Alan yok</span>'}</td>
         <td class="nw"><a class="btn s p" href="#/legal?sekme=olustur&sablon=${t.id}">Kullan</a> ${t.format === 'docx' ? `<a class="btn s" href="/api/legal/templates/${t.id}/file">Word</a>` : ''} <button class="btn s" onclick="A.lgTplForm(${t.id})">Düzenle</button> <button class="btn s" onclick="A.lgTplDel(${t.id})">Sil</button></td></tr>`).join('')}</table>` : '<p class="muted">Henüz şablon yok. Sözleşme örneklerinizi Word dosyası olarak yükleyebilir ya da metin olarak yapıştırabilirsiniz.</p>'}</div>
       <div class="card">${fieldHelp}</div>`;
@@ -873,7 +877,7 @@ async function legalPage(_id, _sub, qs = {}) {
       <td class="muted">${esc(new Date(c.created_at).toLocaleString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}${c.created_by_name ? '<br>' + esc(c.created_by_name) : ''}</td>
       <td class="nw">${c.locked ? '<span class="muted">Ücret içerir · maliyet yetkisi gerekir</span>' : `<a class="btn s p" href="/api/legal/contracts/${c.id}/docx">Word</a>${c.format === 'text' ? ` <a class="btn s" href="/api/legal/contracts/${c.id}/pdf">PDF</a> <a class="btn s" href="/api/legal/contracts/${c.id}/preview" target="_blank" rel="noopener">Önizle</a>` : ''} <button class="btn s" onclick="A.lgDel(${c.id})">Sil</button>`}</td></tr>`).join('')}</table>` : '<p class="muted">Henüz oluşturulmuş sözleşme yok.</p>'}</div>`;
   }
-  shell('legal', `<div class="row"><h1 class="grow">Hukuk</h1></div><p class="muted" style="margin:0">Ajansın sözleşme taslakları. Şablondaki alanlar seçilen marka, influencer ve kampanyanın bilgileriyle doldurulur; Word şablonu Word olarak, metin şablonu Word ve PDF olarak iner. Influencer ücreti (alış) yalnızca maliyet yetkisi olan kullanıcılarda dolar; müşteri fiyatı ve marj sözleşmeye girmez.</p>${tabs}${body}`);
+  shell('legal', `<div class="row"><h1 class="grow">Hukuk</h1></div>${hukukTabs('legal')}<p class="muted" style="margin:0">Ajansın sözleşme taslakları. Hazır “Infy temel” influencer ve marka sözleşmeleri Türk mevzuatına (TBK, FSEK, KVKK, Ticari Reklam Yönetmeliği md. 23/A) göre hazırlanmıştır; imzadan önce avukatına kontrol ettirmeni öneririz. Şablondaki alanlar seçilen marka, influencer ve kampanyanın bilgileriyle doldurulur; Word şablonu Word olarak, metin şablonu Word ve PDF olarak iner. Influencer ücreti (alış) yalnızca maliyet yetkisi olan kullanıcılarda dolar; müşteri fiyatı ve marj sözleşmeye girmez.</p>${tabs}${body}`);
   if (tab === 'olustur' && tpls.length) {
     const hint = () => { const pt = $('#lgT').selectedOptions[0]?.dataset.party; $('#lgB').closest('label').style.opacity = pt === 'influencer' ? .6 : 1; $('#lgI').closest('label').style.opacity = pt === 'marka' ? .6 : 1; };
     $('#lgT').onchange = hint; hint();
@@ -900,6 +904,7 @@ async function legalPage(_id, _sub, qs = {}) {
   LG_CTX = { tpls, fieldHelp };
 }
 let LG_CTX = null;
+A.lgPresets = async () => { await api('/legal/presets/restore', { body: {} }); toast('Hazır şablonlar eklendi'); route(); };
 A.lgTplForm = (id) => {
   const t = id ? LG_CTX.tpls.find((x) => x.id === id) : null;
   $('#lgTpl').innerHTML = `<form class="card form" id="lgtf" style="margin:10px 0"><h3 style="grid-column:1/-1;margin:0">${t ? 'Şablonu düzenle' : 'Yeni şablon'}</h3>
@@ -1123,9 +1128,42 @@ addEventListener('hashchange', () => A.notifClose());
 
 // ---------- Web sitesi başvuruları (Markalar ve Influencer havuzu içinde sekme) ----------
 const APP_ST = { yeni: ['Yeni', 'w'], incelendi: ['İncelendi', ''], eklendi: ['Eklendi', 'g'], reddedildi: ['Reddedildi', 'r'] };
+// ---- Bölüm altı Excel / CSV indir-yükle (çekim planı, raporlar, teklifler, influencer havuzu, finans) ----
+function ioAppend(section, o = {}) { const m = $('main'); if (!m || m.querySelector('#io_card_' + section)) return; m.insertAdjacentHTML('beforeend', ioCard(section, o)); }
+function ioCard(section, { label = '', query = '', upload = true, note = '', uploadHref = '' } = {}) {
+  const q = query ? '&' + query : '';
+  return `<section class="card iocard" id="io_card_${section}" style="margin-top:26px"><div class="row" style="margin:0"><h3 class="grow" style="margin:0">Excel / CSV</h3>
+    <a class="btn s" href="/api/io/${section}/export?format=xlsx${q}" download>⬇ Excel indir</a><a class="btn s" href="/api/io/${section}/export?format=csv${q}" download>⬇ CSV indir</a></div>
+    <p class="muted" style="margin:6px 0 0">${esc(label)}${label ? ' · ' : ''}Excel’de Türkçe karakterler ve sütunlar bozulmadan açılır.</p>
+    ${upload ? `<div class="row"><span class="muted grow" style="max-width:70ch">${note}</span>${uploadHref ? `<a class="btn s" href="${uploadHref}">⬆ Dosyadan yükle</a>` : `<a class="btn s" href="/api/io/${section}/template?format=xlsx" download>Örnek şablon</a><label class="btn s">⬆ Dosyadan yükle<input type="file" accept=".xlsx,.csv" hidden onchange="A.ioUp('${section}',this)"></label>`}</div><div id="io_${section}" aria-live="polite"></div>` : ''}</section>`;
+}
+let IOF = null;
+A.ioUp = async (sec, input) => {
+  const f = input.files[0]; input.value = ''; if (!f) return; const box = $('#io_' + sec); if (!box) return;
+  box.innerHTML = '<p class="muted">Dosya okunuyor…</p>';
+  try {
+    const data = String(await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); })).split(',')[1];
+    IOF = { sec, filename: f.name, data };
+    const d = await api(`/io/${sec}/import`, { body: { filename: f.name, data, dry: true } });
+    box.innerHTML = `<div class="card" style="margin-top:10px;background:var(--surface,#fff)"><b>${esc(f.name)}</b> · ${d.rows} satır
+      ${d.summary.length ? `<ul style="margin:8px 0">${d.summary.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${d.errors.length ? `<div class="warn"><b>${d.errors.length} satır yüklenemez:</b><ul style="margin:4px 0">${d.errors.slice(0, 12).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${d.errors.length > 12 ? '…' : ''}</div>` : ''}
+      <div class="row">${d.groups ? `<button class="btn p" onclick="A.ioGo(this,${d.errors.length ? 1 : 0})">${d.errors.length ? 'Hatalıları atlayıp yükle' : 'Yükle'}</button>` : '<span class="muted">Yüklenecek satır yok.</span>'}<button class="btn" onclick="A.ioCancel('${sec}')">Vazgeç</button></div></div>`;
+  } catch (e) { box.innerHTML = `<div class="warn">${esc(e.message || 'Dosya okunamadı')}</div>`; }
+};
+A.ioGo = async (btn, skip) => {
+  if (!IOF) return; btn.disabled = true; btn.textContent = 'Yükleniyor…';
+  try {
+    const r = await api(`/io/${IOF.sec}/import`, { body: { filename: IOF.filename, data: IOF.data, skip_errors: !!skip } });
+    toast(`${r.done} kayıt oluşturuldu${r.failed.length ? ` · ${r.failed.length} grup yüklenemedi` : ''}`);
+    if (r.failed.length) { $('#io_' + IOF.sec).innerHTML = `<div class="warn">${r.failed.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`; IOF = null; return; }
+    IOF = null; route();
+  } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Yükle'; } }
+};
+A.ioCancel = (sec) => { const b = $('#io_' + sec); if (b) b.innerHTML = ''; IOF = null; };
 function appTabs(kind, on, newCount) {
   const base = kind === 'brand' ? 'brands' : 'influencers';
-  return `<div class="tabs"><a href="#/${base}" class="${on ? '' : 'on'}">${kind === 'brand' ? 'Markalar' : 'Havuz'}</a><a href="#/${base}/applications" class="${on ? 'on' : ''}">${kind === 'brand' ? 'Marka başvuruları' : 'Influencer başvuruları'}${newCount ? ` <span class="pill w">${newCount} yeni</span>` : ''}</a></div>`;
+  return `<div class="tabs"><a href="#/${base}" class="${on ? '' : 'on'}">${kind === 'brand' ? 'Markalar' : 'Havuz'}</a>${kind === 'brand' ? '' : `<a href="#/influencers/blacklist" class="${on === 'bl' ? 'on' : ''}">Kara liste</a>`}<a href="#/${base}/applications" class="${on === true ? 'on' : ''}">${kind === 'brand' ? 'Marka başvuruları' : 'Influencer başvuruları'}${newCount ? ` <span class="pill w">${newCount} yeni</span>` : ''}</a></div>`;
 }
 async function applicationsView(kind, qs = {}) {
   const st = qs.durum || '';
@@ -1375,7 +1413,7 @@ async function brand(id) {
   <h2>Görüşme geçmişi</h2><form class="row" id="ix"><input name="note" class="grow" placeholder="Görüşme notu"><input type="date" name="date"><button class="btn">Ekle</button></form>
   ${b.interactions.map((x) => `<div class="muted">${esc(x.date)} · ${esc(x.user)}: <span style="color:var(--t)">${esc(x.note)}</span></div>`).join('')}
   <h2>Kısa listeler</h2>${b.shortlists.map((s) => `<div><a href="#/shortlist/${s.id}">${esc(s.name)}</a></div>`).join('') || '<div class="muted">Influencer havuzundan filtreleyip kısa liste oluşturun.</div>'}<a class="btn" href="#/influencers">Influencer seç →</a>
-  <h2>Teklifler (sürüm ve onay geçmişi)</h2><table><tr><th>Paket</th><th>Sürüm</th><th>Durum</th><th>Onay tarihi</th></tr>${b.quotes.map((q) => `<tr><td><a href="#/quote/${q.id}">${esc(q.package_name)}</a></td><td>v${q.version}</td><td>${esc(q.status)}</td><td>${q.approved_at ? new Date(q.approved_at).toLocaleString('tr-TR') : ''}</td></tr>`).join('')}</table>
+  <h2>Teklifler (sürüm ve onay geçmişi)</h2><table><tr><th>Paket</th><th>Sürüm</th><th>Durum</th><th>Onay tarihi</th></tr>${b.quotes.map((q) => `<tr><td><a href="#/quote/${q.id}">${esc(q.package_name)}</a></td><td>v${q.version}</td><td>${qStatusPill(q.status)}</td><td>${q.approved_at ? new Date(q.approved_at).toLocaleString('tr-TR') : ''}</td></tr>`).join('')}</table>
   <h2>Kampanyalar</h2>${b.campaigns.map((c) => `<div><a href="#/campaign/${c.id}">${esc(c.name)}</a> <span class="pill">${esc(c.status)}</span></div>`).join('') || '<div class="muted">-</div>'}`);
   $('#ix').onsubmit = async (e) => { e.preventDefault(); await api(`/brands/${id}/interactions`, { body: formData(e.target) }); route(); };
 }
@@ -1437,25 +1475,28 @@ async function influencers(sub, _x, aqs = {}) {
     const body = await applicationsView('influencer', aqs);
     return shell('influencers', `<div class="row"><h1 class="grow">Influencer havuzu</h1></div>${appTabs('influencer', true, ac.influencer)}${body}`);
   }
-  const f = JSON.parse(sessionStorage.if || '{}'); const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+  const BLV = sub === 'blacklist'; // Kara liste sekmesi: havuzun yalnız kara listedeki influencerları
+  const f0 = JSON.parse(sessionStorage.if || '{}'); const f = BLV ? { ...f0, bl: 'sadece' } : (f0.bl === 'sadece' ? { ...f0, bl: '' } : f0);
+  const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
   const [rows0, filters, brandsL, perfR, metaS] = await Promise.all([api('/influencers?' + qs), api('/filters'), api('/brands'), api('/influencer-performance').catch(() => ({ rows: {} })), can('inf.w') ? api('/integrations/meta').catch(() => null) : null]);
   const PF = perfR.rows; const isort = sessionStorage.isort || 'ad'; const rows = perfSort(rows0, PF, isort);
   // Takipçi: yalnızca sayı; yetkisi olan tıklayıp elle düzeltir (Instagram dışındaki hesaplarda kısa platform etiketi)
   const PL = { tiktok: 'TikTok', youtube: 'YouTube' };
   const fol = (i) => i.accounts.map((a) => { const v = a.followers != null ? numf(a.followers) : ''; const lab = PL[a.platform] ? `<span class="muted">${PL[a.platform]}</span> ` : ''; return `<div class="fol">${lab}${can('inf.w') ? `<input class="fedit" inputmode="numeric" value="${esc(v)}" placeholder="—" aria-label="${esc((a.handle || i.name) + ' takipçi')}" title="Düzenlemek için tıklayın" onfocus="this.select()" onkeydown="if(event.key==='Enter')this.blur();if(event.key==='Escape'){this.value=this.defaultValue;this.blur()}" onchange="A.folSet(${a.id},this)">` : (v || '<span class="muted">—</span>')}</div>`; }).join('') || '<span class="muted">—</span>';
   const pr = (i, t) => { const p = i.prices.find((x) => x.item_type === t); return p ? money(p.sell_price, p.currency) + (p.buy_price != null ? `<div class="muted">alış ${money(p.buy_price, p.currency)}</div>` : '') : '—'; };
-  shell('influencers', `<div class="row"><h1 class="grow">Influencer havuzu <span class="pill">${rows.length}</span></h1>${can('inf.w') ? '<button class="btn" onclick="A.newInf()">+ Hızlı ekle</button> <a class="btn" href="#/import">Excel/CSV aktar</a>' : ''}${can('inf.w') && canDocs() ? ' <a class="btn" href="#/influencers/docs">Toplu belge yükle</a>' : ''}${metaS?.ready ? ' <a class="btn" href="#/influencers/meta">Meta’da üretici bul</a> <button class="btn" onclick="A.metaBatch(this)" title="Takipçi, etkileşim, izlenme ve kitle demografisini Meta üretici pazar yerinden günceller">↻ Meta’dan güncelle</button>' : ''}</div>${ac ? appTabs('influencer', false, ac.influencer) : ''}<div id="ni"></div>
+  shell('influencers', `<div class="row"><h1 class="grow">${BLV ? 'Kara liste' : 'Influencer havuzu'} <span class="pill">${rows.length}</span></h1>${can('inf.w') && !BLV ? '<button class="btn" onclick="A.newInf()">+ Hızlı ekle</button>' : ''}${can('inf.w') && canDocs() ? ' <a class="btn" href="#/influencers/docs">Toplu belge yükle</a>' : ''}${metaS?.ready ? ' <a class="btn" href="#/influencers/meta">Meta’da üretici bul</a> <button class="btn" onclick="A.metaBatch(this)" title="Takipçi, etkileşim, izlenme ve kitle demografisini Meta üretici pazar yerinden günceller">↻ Meta’dan güncelle</button>' : ''}</div>${appTabs('influencer', BLV ? 'bl' : false, ac?.influencer || 0)}${BLV ? '<p class="muted" style="max-width:80ch">Kara listedeki influencerlar teklif ve kısa listelere eklenirken uyarı verir. Bir influencerı kara listeye almak ya da çıkarmak için profilinde “Kara liste” alanını değiştir; Excel dosyasındaki “Kara Liste” sayfası da buraya işlenir.</p>' : ''}<div id="ni"></div>
   <form class="row" id="ff"><input name="q" placeholder="Ara: ad, @kullanıcı, kategori" value="${esc(f.q || '')}" class="grow"><input name="city" placeholder="Şehir" value="${esc(f.city || '')}" size="10"><input name="category" placeholder="Kategori" value="${esc(f.category || '')}" size="10">
   <select name="platform"><option value="">Platform</option>${['instagram', 'tiktok', 'youtube'].map((p) => `<option ${f.platform === p ? 'selected' : ''}>${p}</option>`)}</select><input name="min" type="number" placeholder="Min takipçi" value="${esc(f.min || '')}" size="8"><input name="max" type="number" placeholder="Max" value="${esc(f.max || '')}" size="8">
   <select name="gender" aria-label="Cinsiyet"><option value="">Cinsiyet</option>${['Kadın', 'Erkek', 'Çift', 'Anonim'].map((x) => `<option ${f.gender === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
   <select name="agency" aria-label="Ajans"><option value="">Ajans</option><option value="yok" ${f.agency === 'yok' ? 'selected' : ''}>Ajanssız</option><option value="var" ${f.agency === 'var' ? 'selected' : ''}>Ajanslı</option></select>
-  <select name="bl" aria-label="Kara liste"><option value="">Kara liste dahil</option><option value="gizle" ${f.bl === 'gizle' ? 'selected' : ''}>Kara listeyi gizle</option><option value="sadece" ${f.bl === 'sadece' ? 'selected' : ''}>Yalnız kara liste</option></select><button class="btn">Filtrele</button><button type="button" class="btn" onclick="A.saveFilter()">Filtreyi kaydet</button><label class="row" style="margin:0;gap:6px">Sırala <select onchange="sessionStorage.isort=this.value;route()" aria-label="Sıralama">${Object.entries(PERF_SORT).map(([k, t]) => `<option value="${k}" ${isort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></form>
+  ${BLV ? '' : `<select name="bl" aria-label="Kara liste"><option value="">Kara liste dahil</option><option value="gizle" ${f.bl === 'gizle' ? 'selected' : ''}>Kara listeyi gizle</option></select>`}<button class="btn">Filtrele</button><button type="button" class="btn" onclick="A.saveFilter()">Filtreyi kaydet</button><label class="row" style="margin:0;gap:6px">Sırala <select onchange="sessionStorage.isort=this.value;route()" aria-label="Sıralama">${Object.entries(PERF_SORT).map(([k, t]) => `<option value="${k}" ${isort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></form>
   <div class="row">${filters.filter((x) => x.page === 'inf').map((x) => `<a class="pill" href="#" onclick='sessionStorage.if=${jsAttr(x.query)};route();return false'>★ ${esc(x.name)}</a>`).join('')}</div>
   <div class="row card"><b>${sel.size} seçili</b><select id="slb"><option value="">Marka seçin…</option>${brandsL.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`)}</select><button class="btn p" onclick="A.mkShort()" ${sel.size ? '' : 'disabled'}>Kısa liste oluştur</button><button class="btn s" onclick="A.selAll(${jsAttr(rows.map((r) => r.id))})">Görünenleri seç</button><button class="btn s" onclick="sel.clear();saveSel();route()">Temizle</button>${can('inf.w') ? `<button class="btn s danger" onclick="A.infDel()" ${sel.size ? '' : 'disabled'}>Seçilenleri sil</button>` : ''}</div>
   <div class="scroll"><table><tr><th></th><th>Ad</th><th class="n">Takipçi</th><th class="n" title="${esc(perfR.note || '')}">Puan</th><th>Şehir</th><th class="hide-m">Kategoriler</th><th class="n">Reels</th><th class="n">Story</th><th class="n hide-m">TikTok</th></tr>
   ${rows.map((i) => `<tr><td><input type="checkbox" ${sel.has(i.id) ? 'checked' : ''} onchange="A.sel(${i.id},this.checked)"></td><td>${avatar(i)}<a href="#/influencer/${i.id}">${esc(i.name)}</a>${i.accounts[0] ? ` <a class="iglink" href="${esc(safeUrl(profileUrl(i.accounts[0])))}" target="_blank" rel="noopener" title="${esc(i.accounts[0].platform)} profilini aç" aria-label="${esc(i.accounts[0].platform)} profilini aç">↗</a>` : ''} ${blPill(i)}${[i.gender, i.agency === 'var' ? 'Ajanslı' : i.agency && i.agency !== 'yok' ? 'Ajans: ' + i.agency : '', can('inf.cost') ? (i.barter ? 'Barter' : i.list_budget ? 'Bütçe alış ' + money(i.list_budget, 'TRY') : '') : '', i.list_budget_sell ? 'Bütçe satış ' + money(i.list_budget_sell, 'TRY') : ''].filter(Boolean).length ? `<div class="muted">${esc([i.gender, i.agency === 'var' ? 'Ajanslı' : i.agency && i.agency !== 'yok' ? 'Ajans: ' + i.agency : '', can('inf.cost') ? (i.barter ? 'Barter' : i.list_budget ? 'Bütçe alış ' + money(i.list_budget, 'TRY') : '') : '', i.list_budget_sell ? 'Bütçe satış ' + money(i.list_budget_sell, 'TRY') : ''].filter(Boolean).join(' · '))}</div>` : ''}</td><td class="n">${fol(i)}</td><td class="n">${perfPill(PF[i.id])}</td><td>${esc(i.city)}</td><td class="hide-m">${esc(i.categories)}</td><td class="n">${pr(i, 'reels')}</td><td class="n">${pr(i, 'story')}</td><td class="n hide-m">${pr(i, 'tiktok')}</td></tr>`).join('')}</table></div>`);
   window.sel = sel; window.saveSel = saveSel;
-  $('#ff').onsubmit = (e) => { e.preventDefault(); sessionStorage.if = JSON.stringify(formData(e.target)); route(); };
+  $('#ff').onsubmit = (e) => { e.preventDefault(); const d = formData(e.target); if (BLV) d.bl = f0.bl === 'sadece' ? '' : (f0.bl || ''); sessionStorage.if = JSON.stringify(d); route(); };
+  ioAppend('influencers', { label: BLV ? 'Kara liste' : 'Influencer havuzu (filtredeki liste)', query: BLV ? 'bl=sadece' : (f.bl ? 'bl=' + f.bl : ''), upload: can('inf.w'), uploadHref: '#/import', note: 'Yeni influencerları ve güncel takipçi/fiyat bilgilerini Excel ya da CSV ile ekle; mükerrer hesaplar önizlemede gösterilir.' });
 }
 // Influencer profilinde Instagram'dan takipçi / profil fotoğrafı güncelle (Meta Business Discovery)
 A.igRefresh = async (id, what) => {
@@ -1691,7 +1732,7 @@ A.accUpd = async (accId, patch) => { await api('/accounts/' + accId, { method: '
 // ---------- İçe aktarma ----------
 let IMP = null;
 async function importPage() {
-  shell('import', `<h1>Excel / CSV içe aktarma</h1><p class="muted">Desteklenen: .xlsx, .csv (virgül veya noktalı virgül). Aynı kişinin farklı platform hesapları tek kartta birleştirilir. Kullanıcı adı hücresindeki bağlantı okunur; adres her zaman kanonik profil linkine çevrilir. “Kara Liste” adlı sayfa varsa o hesaplar işaretlenir. Kayıtlı hesaplar tekrar aktarılınca takipçi, izlenme ve etkileşim güncellenir.</p>
+  shell('influencers', `<div class="row"><h1 class="grow">Influencer havuzuna Excel / CSV yükle</h1><a class="btn" href="#/influencers">← Havuza dön</a></div><p class="muted">Desteklenen: .xlsx, .csv (virgül veya noktalı virgül). Aynı kişinin farklı platform hesapları tek kartta birleştirilir. Kullanıcı adı hücresindeki bağlantı okunur; adres her zaman kanonik profil linkine çevrilir. “Kara Liste” adlı sayfa varsa o hesaplar işaretlenir. Kayıtlı hesaplar tekrar aktarılınca takipçi, izlenme ve etkileşim güncellenir.</p>
   <input type="file" id="file" accept=".xlsx,.csv"> <a href="/ornek-influencer.csv" download>Örnek CSV indir</a><div id="map"></div><div id="prev"></div>`);
   $('#file').onchange = async (e) => {
     const file = e.target.files[0]; const buf = await file.arrayBuffer(); let bin = ''; new Uint8Array(buf).forEach((b) => (bin += String.fromCharCode(b)));
@@ -1943,14 +1984,35 @@ async function quotes(_id, _sub, qs = {}) {
     <select onchange="location.hash=this.dataset.base+(this.value?(this.dataset.base.includes('?')?'&':'?')+'marka='+this.value:'')" data-base="${go(tur, '')}" aria-label="Marka filtresi"><option value="">Tüm markalar</option>${[...brandsSeen].map(([id, n]) => `<option value="${id}" ${+bid === +id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
   ${can('quote.w') ? bsBar('quotes', 'teklif/sunum') : ''}
   ${items.length ? `<div class="scroll"><table><tr>${can('quote.w') ? `<th>${bsAllBox('quotes', items.map((x) => (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id))}</th>` : ''}<th>Tür</th><th>Marka</th><th>Paket / başlık</th><th>Sürüm</th><th class="n">Üretici</th><th class="n">KDV hariç</th><th>Durum</th><th>Tarih</th><th></th></tr>
-  ${items.map((x) => `<tr>${can('quote.w') ? `<td>${bsBox('quotes', (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id, x.name)}</td>` : ''}<td><span class="kind ${x.kind}">${x.kind === 'teklif' ? 'Teklif' : 'PDF sunum'}</span></td><td>${esc(x.brand || '—')}</td><td><a href="${x.href}">${esc(x.name)}</a></td><td>v${x.version}</td><td class="n">${x.influencers ?? '—'}</td><td class="n">${money(x.net, x.currency)}</td><td>${esc(x.status || '')}${x.approved_at ? `<div class="muted">onay ${new Date(x.approved_at).toLocaleDateString('tr-TR')}</div>` : ''}</td><td>${x.at ? new Date(x.at).toLocaleDateString('tr-TR') : ''}</td><td style="white-space:nowrap">${x.extra}</td></tr>`).join('')}</table></div>` : '<p class="muted">Bu filtrede teklif yok.</p>'}`);
+  ${items.map((x) => `<tr>${can('quote.w') ? `<td>${bsBox('quotes', (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id, x.name)}</td>` : ''}<td><span class="kind ${x.kind}">${x.kind === 'teklif' ? 'Teklif' : 'PDF sunum'}</span></td><td>${esc(x.brand || '—')}</td><td><a href="${x.href}">${esc(x.name)}</a></td><td>v${x.version}</td><td class="n">${x.influencers ?? '—'}</td><td class="n">${money(x.net, x.currency)}</td><td>${x.kind === 'teklif' ? qStatusSel(x.id, x.status, x.approved_at ? 'onay ' + new Date(x.approved_at).toLocaleDateString('tr-TR') : x.status === 'gönderildi' ? 'gönderildi' : '') : esc(x.status || '')}</td><td>${x.at ? new Date(x.at).toLocaleDateString('tr-TR') : ''}</td><td style="white-space:nowrap">${x.extra}</td></tr>`).join('')}</table></div>` : '<p class="muted">Bu filtrede teklif yok.</p>'}`);
   if (qs.yeni && can('quote.w')) A.qcOpen();
+  ioAppend('quotes', { label: 'Tüm teklifler: satırlar (influencer · içerik · adet · fiyat) ve özet', upload: can('quote.w'), note: 'Her satır bir influencer içeriği: Marka, Paket, Kullanıcı adı, İçerik, Adet, Birim satış. Aynı marka + paket satırları tek teklif olur ve “Bekliyor” durumunda açılır.' });
 }
+// Teklif durumu: Bekliyor (taslak / gönderildi / fiyat teyidi) · Onaylandı · Reddedildi
+const qst = (s) => s === 'onaylandı' ? 'onaylandi' : s === 'reddedildi' ? 'reddedildi' : 'bekliyor';
+const QST_TR = { bekliyor: 'Bekliyor', onaylandi: 'Onaylandı', reddedildi: 'Reddedildi' };
+const qStatusPill = (s) => `<span class="qst ${qst(s)}">${QST_TR[qst(s)]}</span>`;
+function qStatusSel(id, s, sub = '') {
+  const k = qst(s); const W = can('quote.w') || can('quote.approve');
+  if (!W) return qStatusPill(s) + (sub ? `<div class="muted">${sub}</div>` : '');
+  return `<select class="qst ${k}" aria-label="Teklif durumu" data-old="${k}" onchange="A.qStatus(${id},this)">${Object.entries(QST_TR).filter(([v]) => v !== 'onaylandi' || can('quote.approve') || k === 'onaylandi').map(([v, l]) => `<option value="${v}" ${v === k ? 'selected' : ''}>${l}</option>`).join('')}</select>${sub ? `<div class="muted">${sub}</div>` : ''}`;
+}
+A.qStatus = async (id, sel) => {
+  const v = sel.value, old = sel.dataset.old;
+  if (v === 'onaylandi' && !confirm('Teklif onaylansın mı?\n\nKampanya açılır ve teklifteki influencer maliyetleri Finans › Influencer ödemelerine “bekliyor” olarak düşer.')) { sel.value = old; return; }
+  if (old === 'onaylandi' && !confirm('Onay geri alınsın mı? (Kampanya açıldıysa önce kampanyanın silinmesi gerekir.)')) { sel.value = old; return; }
+  sel.disabled = true;
+  try {
+    const r = await api(`/quotes/${id}/status`, { body: { status: v === 'onaylandi' ? 'onaylandı' : v } });
+    toast(v === 'onaylandi' ? `Onaylandı${r.campaign_created ? ' · kampanya açıldı' : ''}${r.payables?.created ? ` · ${r.payables.created} influencer ödemesi eklendi` : ''}` : QST_TR[v]);
+    route();
+  } catch (e) { sel.value = old; sel.disabled = false; throw e; }
+};
 const QL_MODES = { satir_toplam: 'Influencer başına fiyat + toplam', satir: 'Yalnızca influencer başına fiyat', toplam: 'Yalnızca toplam bütçe' };
 async function quote(id) {
   const [q, qInteg, qDesigns, qShares] = await Promise.all([api('/quotes/' + id), api('/integrations'), api(`/quotes/${id}/canva/designs`), api(`/shares?kind=quote_list&ref_id=${id}`).catch(() => [])]); const ed = ['taslak', 'Fiyat teyidi bekliyor'].includes(q.status) && can('quote.w'); const sc = can('inf.cost'); const T = q.totals; const c = q.currency;
   const dis = ed ? '' : 'disabled';
-  shell('quotes', `<div class="row"><h1 class="grow">Teklif — <a href="#/brand/${q.brand.id}">${esc(q.brand.name)}</a> · ${esc(q.package_name)} v${q.version} <span class="pill">${esc(q.status)}</span></h1>
+  shell('quotes', `<div class="row"><h1 class="grow">Teklif — <a href="#/brand/${q.brand.id}">${esc(q.brand.name)}</a> · ${esc(q.package_name)} v${q.version} ${qStatusSel(q.id, q.status)}</h1>
   ${can('quote.w') ? `<button class="btn" onclick="A.openQuoteCheck(${q.id})">Teklifi kontrol et</button><button class="btn" onclick="A.qlShare(${q.id})">PDF olarak gönder</button>` : ''}<button class="btn p" onclick="A.qlDown(${q.id})">İndir</button></div>
   <div id="qcheck"></div>
   <form class="card" id="qlf" style="margin:12px 0"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Teklif sunum listesi</h3><a class="btn s" href="/api/quotes/${q.id}/list/preview" target="_blank" rel="noopener" id="qlPrev">Önizle</a><a class="btn s" target="_blank" rel="noopener" href="/api/quotes/${q.id}/export">Sade müşteri çıktısı</a></div>
@@ -1976,7 +2038,7 @@ async function quote(id) {
   ${ed ? '<button class="btn p">Kaydet ve hesapla</button>' : ''}</form>
   <div class="kpi" style="margin-top:12px"><div>Ara toplam<b>${money(T.subtotal, c)}</b></div><div>Hizmet bedeli<b>${money(T.fee, c)}</b></div><div>İndirim<b>${money(T.discount, c)}</b></div><div>KDV hariç toplam<b>${money(T.net, c)}</b></div><div>KDV<b>${money(T.vat, c)}</b></div><div>Genel toplam<b>${money(T.total, c)}</b></div>${sc ? `<div>Influencer maliyeti (iç)<b>${money(T.cost, c)}</b></div>${T.withholding ? `<div>Stopaj (iç)<b>${money(T.withholding, c)}</b><span class="muted">istisna/gider pusulası</span></div>` : ''}<div>Ajans marjı (iç)<b>${money(T.margin, c)}</b></div>` : ''}</div>
   <div class="row" style="margin-top:12px">${can('quote.w') ? `<button class="btn" onclick="A.qv(${q.id})">Yeni sürüm</button><button class="btn" onclick="A.qalt(${q.id})">Alternatif paket</button>` : ''}${q.status === 'taslak' && can('quote.w') ? `<button class="btn" onclick="A.qsend(${q.id})">Gönderildi işaretle</button>` : ''}
-  ${q.status !== 'onaylandı' && can('quote.approve') ? `<button class="btn p" onclick="A.qok(${q.id})">Teklifi onayla</button>` : ''}
+  ${q.status !== 'onaylandı' && can('quote.approve') ? `<button class="btn p" onclick="A.qok(${q.id})">Teklifi onayla</button>` : ''}${q.status !== 'onaylandı' && q.status !== 'reddedildi' && can('quote.w') ? `<button class="btn" onclick="A.qrej(${q.id})">Reddedildi</button>` : ''}
   ${q.status === 'onaylandı' ? (q.campaign ? `<a class="btn p" href="#/campaign/${q.campaign.id}">Kampanyaya git</a>` : can('campaign.w') ? `<button class="btn p" onclick="A.qconv(${q.id})">Kampanyaya dönüştür</button>` : '') : ''}
   ${q.approved_at ? `<span class="muted">v${q.version} onay tarihi: ${new Date(q.approved_at).toLocaleString('tr-TR')}</span>` : ''}</div>`);
   $('#qlf').onsubmit = async (e) => { e.preventDefault(); await qlSave(id); toast('Sunum ayarları kaydedildi'); };
@@ -2001,7 +2063,8 @@ A.dupLine = (b) => { const tr = b.closest('tr'); const n = tr.cloneNode(true); n
 A.qv = async (id) => { const r = await api(`/quotes/${id}/version`, { body: {} }); location.hash = '#/quote/' + r.id; };
 A.qalt = async (id) => { const n = prompt('Alternatif paket adı', 'Paket B'); if (n) { const r = await api(`/quotes/${id}/version`, { body: { package_name: n } }); location.hash = '#/quote/' + r.id; } };
 A.qsend = async (id) => { await api(`/quotes/${id}/send`, { body: {} }); route(); };
-A.qok = async (id) => { if (confirm('Bu teklif sürümü onaylanacak. Emin misiniz?')) { await api(`/quotes/${id}/approve`, { body: {} }); toast('Onaylandı'); route(); } };
+A.qok = async (id) => { if (confirm('Bu teklif sürümü onaylanacak.\n\nKampanya açılır ve teklifteki influencer maliyetleri Finans › Influencer ödemelerine düşer. Emin misiniz?')) { const r = await api(`/quotes/${id}/approve`, { body: {} }); toast(`Onaylandı${r.campaign_created ? ' · kampanya açıldı' : ''}${r.payables?.created ? ` · ${r.payables.created} influencer ödemesi eklendi` : ''}`); route(); } };
+A.qrej = async (id) => { if (confirm('Teklif “Reddedildi” olarak işaretlensin mi?')) { await api(`/quotes/${id}/status`, { body: { status: 'reddedildi' } }); toast('Reddedildi'); route(); } };
 A.qconv = async (id) => { const r = await api(`/quotes/${id}/convert`, { body: {} }); location.hash = '#/campaign/' + r.id; };
 let QCHECK_STATE = null;
 A.openQuoteCheck = async (qid) => {
@@ -2279,6 +2342,7 @@ async function finance() {
   <form class="row" id="as"><input name="q" class="grow" placeholder="Soru sorun"><button class="btn p">Sor</button></form><div id="ans"></div>`);
   $('#oh') && ($('#oh').onsubmit = async (e) => { e.preventDefault(); await api('/finance', { body: { ...formData(e.target), kind: 'overhead' } }); route(); });
   $('#as').onsubmit = (e) => { e.preventDefault(); A.ask(formData(e.target).q); };
+  ioAppend('finance', { label: `Finans kayıtları (fatura, tahsilat, maliyet, ödeme, iade, genel gider)${can('inf.cost') ? '' : ' · influencer ödemeleri yetkin olmadığı için hariç'}`, upload: can('finance.w'), note: 'Sütunlar: Tarih, Tür (Fatura, Tahsilat, Maliyet, Ödeme, İade, Genel gider), Kategori, Kampanya, Tutar, Para birimi, Kur, Vade, Not.' });
 }
 A.parasutSync = async () => { const r = await api('/parasut/sync', { body: {} }); toast(`Eşitlendi: ${r.contacts} cari, ${r.invoices} fatura${r.cancelled ? ` · ${r.cancelled} iptal edilmiş fatura ayrıldı` : ''}`, r.cancelled ? 8000 : undefined); route(); };
 A.parasutSyncAll = async (btn) => {
@@ -2795,7 +2859,7 @@ A.calKind = (k, on) => { const s = JSON.parse(sessionStorage.calk || '{"pub":1,"
 async function rightsPage(_id, _sub, qs = {}) {
   const d = await api('/rights' + (qs.state ? '?state=' + qs.state : ''));
   const f = (k, t) => `<a class="btn s ${qs.state === k || (!qs.state && !k) ? 'p' : ''}" href="#/rights${k ? '?state=' + k : ''}">${t}${k && d.counts[k] ? ' (' + d.counts[k] + ')' : ''}</a>`;
-  shell('rights', `<h1>Kullanım hakları</h1><p class="muted">Bitiş tarihi, yayın tarihi + kullanım süresi (ay) ile otomatik hesaplanır; elle girilen bitiş korunur. Bitişe ${d.warn_days} gün kala kampanya sorumlusuna “uzatma teklifi gönder” görevi düşer.</p>
+  shell('rights', `<div class="row"><h1 class="grow">Hukuk</h1></div>${hukukTabs('rights')}<h2 style="margin-top:6px">Kullanım hakları</h2><p class="muted">Bitiş tarihi, yayın tarihi + kullanım süresi (ay) ile otomatik hesaplanır; elle girilen bitiş korunur. Bitişe ${d.warn_days} gün kala kampanya sorumlusuna “uzatma teklifi gönder” görevi düşer.</p>
   <div class="row">${f('', 'Tümü')}${f('bitiyor', 'Bitiyor')}${f('aktif', 'Aktif')}${f('bitti', 'Bitti')}${f('yayin_bekleniyor', 'Yayın bekleniyor')}</div>
   <div class="scroll"><table><tr><th>Üretici</th><th>Marka · Kampanya</th><th>İçerik</th><th>Hak</th><th>Başlangıç</th><th>Bitiş</th><th class="n">Kalan</th><th>Durum</th></tr>
   ${d.rows.map((r) => `<tr><td>${esc(r.influencer || '-')}</td><td><a href="#/campaign/${r.campaign_id}/deliv">${esc(r.brand)} · ${esc(r.campaign)}</a></td><td>${ITEMS[r.type] || r.type}</td><td>${r.paid_ad_permission ? 'Reklam' : ''}${r.paid_ad_permission && r.organic_usage ? ' + ' : ''}${r.organic_usage ? 'Organik' : ''}${r.usage_months ? ` · ${r.usage_months} ay` : ''}${r.usage_platform ? ` · ${esc(r.usage_platform)}` : ''}</td><td>${esc(r.usage_start || '—')}</td><td>${esc(r.usage_end || '—')}</td><td class="n">${r.days_left == null ? '—' : r.days_left < 0 ? Math.abs(r.days_left) + ' gün önce' : r.days_left + ' gün'}</td><td><span class="pill ${RSTATE[r.state][1]}">${RSTATE[r.state][0]}</span></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Kayıt yok</td></tr>'}</table></div>`);
@@ -3144,7 +3208,7 @@ function payablesTable(rows, { showCampaign = true } = {}) {
 async function payablesPage(_id, _sub, qs = {}) {
   const d = await api('/payables' + (qs.status ? '?status=' + qs.status : ''));
   const f = (k, t) => `<a class="btn s ${qs.status === k || (!qs.status && !k) ? 'p' : ''}" href="#/payables${k ? '?status=' + k : ''}">${t}</a>`;
-  shell('payables', `<h1>Influencer ödemeleri</h1><p class="muted">Kampanyanın Finans sekmesinden “Tekliften ödenecekleri oluştur” ile alış fiyatlarından kayıt üretilir. Ödeme yapıldığında influencer’a giden tutar ve vergi dairesine ödenecek stopaj/tevkifat ayrı fiilî ödeme kayıtları olarak finansa işlenir; beklenen brüt kâr değişmez. Tutar influencer’ın istediği net tutardır; ödeme yöntemi influencer profilinden gelir.</p>
+  shell('payables', `<h1>Influencer ödemeleri</h1><p class="muted">Teklif “Onaylandı” yapılınca teklifteki influencer alışları buraya “bekliyor” olarak kendiliğinden düşer (eski kampanyalar için Finans sekmesindeki “Tekliften ödenecekleri oluştur”). Kasa ve Bankalar eşitlenince, Paraşüt’te o influencerın kullanıcı adı ya da ad soyadıyla aynı tutarda bir ödeme çıkışı varsa kayıt “Ödendi” olur; belgesi gelmemişse “belge eksik” uyarısı kalır. Ödeme yapıldığında influencer’a giden tutar ve vergi dairesine ödenecek stopaj/tevkifat ayrı fiilî ödeme kayıtları olarak finansa işlenir; beklenen brüt kâr değişmez. Tutar influencer’ın istediği net tutardır; ödeme yöntemi influencer profilinden gelir.</p>
   <div class="kpi">${Object.entries(d.totals).map(([c, t]) => `<div>Bekleyen (${c})<b>${money(t.bekliyor, c)}</b></div><div>Geciken (${c})<b>${money(t.geciken, c)}</b></div><div>Ödenen (${c})<b>${money(t.odendi, c)}</b></div>${t.vergi_bekliyor ? `<div>Bekleyen stopaj/tevkifat (${c})<b>${money(t.vergi_bekliyor, c)}</b><span class="muted">vergi dairesine</span></div>` : ''}`).join('') || '<div>Kayıt yok<b>—</b></div>'}<div>Belgesi gelmeyen<b>${d.doc_missing}</b></div></div>
   <div class="row">${f('', 'Tümü')}${f('bekliyor', 'Bekleyen')}${f('odendi', 'Ödenen')}${f('iptal', 'İptal')}</div>${payablesTable(d.rows)}`);
 }
@@ -3617,6 +3681,7 @@ A.qcSave = async (btn) => {
 
 // ---------- Raporlar: Instagram video sonuçları, sıralamalar, geçmiş analizi, yapay zekâ yorumu ----------
 const RM = ['views', 'likes', 'comments', 'saves', 'shares', 'story_views'];
+const repStatus = (r) => r.status === 'gonderildi' ? `<span class="qst onaylandi" title="${r.sent_at ? 'Gönderildi: ' + new Date(r.sent_at).toLocaleString('tr-TR') : ''}">Markaya gönderildi</span>` : '<span class="qst bekliyor">Taslak</span>';
 const RM_TR = { views: 'İzlenme', likes: 'Beğeni', comments: 'Yorum', saves: 'Kaydetme', shares: 'Gönderme', story_views: 'Hikâye görüntülenme' };
 const pctf = (n) => n == null ? '—' : '%' + numf(n);
 const dchip = (n) => n == null ? '<span class="muted">—</span>' : `<span class="dchip ${n >= 15 ? 'up' : n <= -15 ? 'down' : 'flat'}">${n > 0 ? '+' : ''}%${numf(n)}</span>`;
@@ -3635,7 +3700,7 @@ async function reports(_id, _sub, qs = {}) {
   const bid = qs.marka || '';
   const [list, brandsL, ov] = await Promise.all([api('/reports' + (bid ? '?brand_id=' + bid : '')), api('/brands'), api('/insights' + (bid ? '?brand_id=' + bid : ''))]);
   const T = ov.totals; const ins = ov.insight; const canW = can('deliv.w');
-  shell('reports', `<div class="row"><h1 class="grow" style="margin:0">Raporlar</h1>${canW ? `<a class="btn p" href="#/report-new${bid ? '?marka=' + bid : ''}">Yeni rapor oluştur</a>` : ''}</div>
+  shell('reports', `<div class="row"><h1 class="grow" style="margin:0">Raporlar</h1>${canW ? `<a class="btn p" href="#/report-new${bid ? '?marka=' + bid : ''}">Rapor al</a>` : ''}</div>
   <p class="muted" style="max-width:76ch">Markalar için yapılan işlerin sonuçları. Rapor videoları ve kampanya içeriklerine girilen performans birlikte değerlendirilir.</p>
   <div class="row"><label style="display:flex;gap:8px;align-items:center">Marka <select onchange="location.hash='#/reports'+(this.value?'?marka='+this.value:'')"><option value="">Tüm markalar</option>${brandsL.map((b) => `<option value="${b.id}" ${+bid === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label></div>
   <div class="kpi" style="margin:14px 0">${[['İş (rapor + kampanya)', numf(T.works)], ['Video', numf(T.posts)], ['Üretici', numf(T.creators)], ['Toplam izlenme', numf(T.views)], ['Video başına izlenme', numf(T.avg_views)], ['Etkileşim oranı', pctf(T.er)]].map(([l, v]) => `<div>${l}<b>${v}</b></div>`).join('')}</div>
@@ -3652,7 +3717,8 @@ async function reports(_id, _sub, qs = {}) {
 
   <h2>Raporlar</h2>
   ${canW ? bsBar('reports', 'rapor') : ''}
-  ${list.length ? `<table><tr>${canW ? `<th>${bsAllBox('reports', list.map((r) => r.id))}</th>` : ''}<th>Rapor</th><th>Marka</th><th>Dönem</th><th class="n">Video</th><th class="n">Üretici</th><th class="n">İzlenme</th><th>Yorum</th></tr>${list.map((r) => `<tr>${canW ? `<td>${bsBox('reports', r.id, r.title)}</td>` : ''}<td><a href="#/report/${r.id}">${esc(r.title)}</a></td><td>${esc(r.brand)}</td><td>${esc([r.period_start, r.period_end].filter(Boolean).join(' → ') || r.created_at.slice(0, 10))}</td><td class="n">${r.posts}</td><td class="n">${r.creators}</td><td class="n">${numf(r.views)}</td><td>${r.ai_at ? '<span class="pill">var</span>' : ''}</td></tr>`).join('')}</table>` : `<div class="card"><p style="margin:0">Henüz rapor yok.${canW ? ` <a href="#/report-new${bid ? '?marka=' + bid : ''}">İlk raporu oluştur</a>: marka seç, üreticilerin Instagram video bağlantılarını yapıştır.` : ''}</p></div>`}`);
+  ${list.length ? `<table><tr>${canW ? `<th>${bsAllBox('reports', list.map((r) => r.id))}</th>` : ''}<th>Rapor</th><th>Marka / çalışma</th><th>Durum</th><th>Dönem</th><th class="n">Video</th><th class="n">Üretici</th><th class="n">İzlenme</th><th>Son veri</th></tr>${list.map((r) => `<tr>${canW ? `<td>${bsBox('reports', r.id, r.title)}</td>` : ''}<td><a href="#/report/${r.id}">${esc(r.title)}</a></td><td>${esc(r.brand)}${r.campaign ? `<div class="muted">${esc(r.campaign)}</div>` : ''}</td><td>${repStatus(r)}</td><td>${esc([r.period_start, r.period_end].filter(Boolean).join(' → ') || r.created_at.slice(0, 10))}</td><td class="n">${r.posts}</td><td class="n">${r.creators}</td><td class="n">${numf(r.views)}</td><td class="muted">${r.fetched_at ? new Date(r.fetched_at).toLocaleDateString('tr-TR') : '—'}</td></tr>`).join('')}</table>` : `<div class="card"><p style="margin:0">Henüz rapor yok.${canW ? ` <a href="#/report-new${bid ? '?marka=' + bid : ''}">Rapor al</a>: marka ve çalışmayı seç, video bağlantılarını yapıştır.` : ''}</p></div>`}`);
+  ioAppend('reports', { label: `Rapor videoları ve sonuçlar${bid ? ' (seçili marka)' : ''}`, query: bid ? 'brand_id=' + bid : '', upload: canW, note: 'Her satır bir video: Marka, Rapor, Kampanya, Video bağlantısı (ya da kullanıcı adı) ve istersen İzlenme, Beğeni, Yorum, Kaydetme, Gönderme. Aynı marka + rapor adı tek taslak rapor olur.' });
 }
 function insightHtml(ins) {
   const TAG = { 'öne çıkan': 'ustunde', 'yükselişte': 'ustunde', 'istikrarlı': 'ortalama', 'düşüşte': 'altinda', 'zayıf': 'altinda', 'veri yetersiz': 'yok' };
@@ -3671,7 +3737,7 @@ let RN = null;
 async function reportNew(_id, _sub, qs = {}) {
   const [brandsL, infs, camps] = await Promise.all([api('/brands'), api('/influencers'), api('/campaigns')]);
   RN = { brandsL, infs, camps, brand_id: qs.marka || '', campaign_id: '', title: '', period_start: '', period_end: '', rows: [{ url: '', influencer_id: '', handle: '' }] };
-  shell('reports', `<div class="row"><h1 class="grow" style="margin:0">Yeni rapor</h1><a class="btn" href="#/reports">Raporlara dön</a></div><div id="rnf"></div>`);
+  shell('reports', `<div class="row"><h1 class="grow" style="margin:0">Rapor al</h1><a class="btn" href="#/reports">Raporlara dön</a></div><div id="rnf"></div>`);
   renderRN();
 }
 function renderRN() {
@@ -3680,14 +3746,16 @@ function renderRN() {
   el.innerHTML = `<div class="card">
   <div class="form">
     <label>Marka*<select onchange="A.rnF('brand_id',this.value,true)"><option value="">Marka seç…</option>${RN.brandsL.map((b) => `<option value="${b.id}" ${+RN.brand_id === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
-    <label>Kampanya (isteğe bağlı)<select onchange="A.rnF('campaign_id',this.value,true)" ${RN.brand_id ? '' : 'disabled'}><option value="">—</option>${camps.map((c) => `<option value="${c.id}" ${+RN.campaign_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label>Çalışma / kampanya<select onchange="A.rnF('campaign_id',this.value,true)" ${RN.brand_id ? '' : 'disabled'}><option value="">—</option>${camps.map((c) => `<option value="${c.id}" ${+RN.campaign_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
     <label>Rapor adı<input value="${esc(RN.title)}" placeholder="ör. Kasım lansmanı sonuçları" oninput="A.rnF('title',this.value)"></label>
     <label>Dönem başlangıcı<input type="date" value="${esc(RN.period_start)}" onchange="A.rnF('period_start',this.value)"></label>
     <label>Dönem bitişi<input type="date" value="${esc(RN.period_end)}" onchange="A.rnF('period_end',this.value)"></label>
   </div></div>
   <div class="card" style="margin-top:14px">
-  <div class="row" style="margin-top:0"><h2 class="grow" style="margin:0">Instagram videoları</h2>${RN.campaign_id ? '<button class="btn s" onclick="A.rnFromCampaign()">Kampanyadaki yayın linklerini ekle</button>' : ''}</div>
-  <p class="muted" style="max-width:80ch">Videonun Instagram’daki “Bağlantıyı kopyala” adresini yapıştır. Üretici, bağlantıdaki kullanıcı adından ya da havuzdaki @hesabından bulunur; bulunamazsa listeden seç. Birden fazla bağlantıyı tek seferde yapıştırırsan satırlara bölünür.</p>
+  <div class="row" style="margin-top:0"><h2 class="grow" style="margin:0">Video bağlantıları</h2>${RN.campaign_id ? '<button class="btn s" onclick="A.rnFromCampaign()">Kampanyadaki yayın linklerini ekle</button>' : ''}</div>
+  <p class="muted" style="max-width:80ch">Yalnızca videoların Instagram bağlantısını yapıştırman yeter (her satıra bir bağlantı). Videoyu paylaşan hesabı panel bulur: bağlantıda kullanıcı adı yoksa markanın ve çalışmanın influencerlarının son paylaşımları arasında arar. Üretici ve @kullanıcı adı sütunları isteğe bağlıdır.</p>
+  <textarea id="rnBulk" rows="3" placeholder="Bağlantıları buraya yapıştır…&#10;https://www.instagram.com/reel/…&#10;https://www.instagram.com/reel/…" aria-label="Video bağlantılarını toplu yapıştır" style="width:100%;margin-bottom:8px"></textarea>
+  <div class="row" style="margin:0 0 10px"><button class="btn s" onclick="A.rnBulk()">Bağlantıları listeye ekle</button></div>
   <table class="rnt"><colgroup><col style="width:34px"><col><col style="width:230px"><col style="width:170px"><col style="width:64px"></colgroup><tr><th>#</th><th>Video bağlantısı</th><th>Üretici</th><th>@kullanıcı adı</th><th></th></tr>
   ${RN.rows.map((r, i) => { const pr = r.url ? igParse(r.url) : undefined; const bad = r.url && (!pr || !pr.code);
     return `<tr><td class="muted">${i + 1}</td><td><input type="url" value="${esc(r.url)}" placeholder="https://www.instagram.com/reel/…" oninput="A.rnUrl(${i},this.value)" onpaste="A.rnPaste(event,${i})" aria-label="${i + 1}. video bağlantısı" ${bad ? 'aria-invalid="true" style="border-color:#e0a1ac"' : ''}>${bad ? `<div class="muted" style="color:#b0162f">${pr ? 'Bağlantıda video kodu yok' : 'Instagram video bağlantısı değil'}</div>` : ''}</td>
@@ -3697,7 +3765,7 @@ function renderRN() {
   </table>
   <div class="row"><button class="btn" onclick="A.rnAdd()">+ Video linki ekle</button><span class="grow"></span><span class="muted">${RN.rows.filter((r) => r.url).length} video</span></div>
   </div>
-  <div class="row" style="margin-top:14px"><span class="grow muted">Kaydedince izlenme, beğeni ve yorum Instagram’dan çekilir. Kaydetme ve gönderme rapor sayfasında ekran görüntüsünden ya da elle girilir.</span><button class="btn p" id="rnsave" onclick="A.rnSave(this)" ${RN.brand_id ? '' : 'disabled'}>Raporu oluştur</button></div>`;
+  <div class="row" style="margin-top:14px"><span class="grow muted" style="max-width:70ch">Taslak olarak kaydedip sonra listeye dönebilirsin. “Güncel verileri çek” izlenme, beğeni ve yorumu Instagram’dan anlık alır. Kaydetme ve gönderme sayıları Instagram’da yalnızca hesap sahibine görünür; üreticinin istatistik ekran görüntüsünden ya da elle girilir.</span><button class="btn" onclick="A.rnSave(this,false)" ${RN.brand_id ? '' : 'disabled'}>Taslak olarak kaydet</button><button class="btn p" id="rnsave" onclick="A.rnSave(this,true)" ${RN.brand_id ? '' : 'disabled'}>Kaydet ve güncel verileri çek</button></div>`;
 }
 A.rnF = (k, v, re) => { RN[k] = v; if (k === 'brand_id') RN.campaign_id = ''; if (re) renderRN(); };
 A.rnRow = (i, k, v) => { RN.rows[i][k] = v; };
@@ -3717,15 +3785,23 @@ A.rnFromCampaign = async () => {
   if (!add.length) return toast('Kampanyada eklenmemiş Instagram yayın linki yok');
   RN.rows = [...RN.rows.filter((r) => r.url), ...add]; renderRN(); toast(`${add.length} yayın linki eklendi`);
 };
-A.rnSave = async (btn) => {
+A.rnBulk = () => {
+  const t = $('#rnBulk')?.value || ''; const urls = (t.match(/https?:\/\/\S+/g) || []).map((u) => u.replace(/[),.;]+$/, ''));
+  if (!urls.length) return toast('Yapıştırılan metinde bağlantı yok');
+  const have = new Set(RN.rows.map((r) => r.url)); const rows = urls.filter((u) => !have.has(u)).map((u) => ({ url: u, influencer_id: '', handle: '' })); rows.forEach(rnFill);
+  RN.rows = [...RN.rows.filter((r) => r.url), ...rows]; if (!RN.rows.length) RN.rows = [{ url: '', influencer_id: '', handle: '' }];
+  renderRN(); toast(`${rows.length} bağlantı eklendi${urls.length > rows.length ? ` · ${urls.length - rows.length} zaten listede` : ''}`);
+};
+A.rnSave = async (btn, fetch) => {
   const posts = RN.rows.filter((r) => r.url).map((r) => ({ url: r.url, influencer_id: r.influencer_id ? +r.influencer_id : null, handle: r.handle }));
   if (!posts.length) return toast('En az bir video bağlantısı ekle');
-  btn.disabled = true; btn.textContent = 'Oluşturuluyor, veriler çekiliyor…';
+  const label = btn.textContent; btn.disabled = true; btn.textContent = fetch ? 'Kaydediliyor, veriler çekiliyor…' : 'Kaydediliyor…';
   try {
-    const r = await api('/reports', { body: { brand_id: +RN.brand_id, campaign_id: RN.campaign_id ? +RN.campaign_id : null, title: RN.title, period_start: RN.period_start || null, period_end: RN.period_end || null, posts } });
-    const f = r.fetch; toast(!f?.configured ? 'Rapor oluşturuldu. Instagram bağlantısı yok: değerleri Videolar sekmesinde gir.' : `Rapor oluşturuldu · ${f.updated} videonun verisi çekildi${f.errors.length ? ` · ${f.errors.length} sorun` : ''}`);
+    const r = await api('/reports', { body: { brand_id: +RN.brand_id, campaign_id: RN.campaign_id ? +RN.campaign_id : null, title: RN.title, period_start: RN.period_start || null, period_end: RN.period_end || null, posts, fetch } });
+    const f = r.fetch;
+    toast(!fetch ? 'Taslak rapor kaydedildi' : !f?.configured ? 'Taslak kaydedildi. Instagram bağlantısı yok: değerleri Videolar sekmesinde gir.' : `Taslak kaydedildi · ${f.updated} videonun verisi çekildi${f.resolved ? ` · ${f.resolved} videonun hesabı bulundu` : ''}${f.errors.length ? ` · ${f.errors.length} sorun` : ''}`);
     RN = null; location.hash = `#/report/${r.id}/${f?.configured && f.updated ? 'siralama' : 'videolar'}`;
-  } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Raporu oluştur'; } }
+  } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = label; } }
 };
 
 // ---- Rapor sayfası ----
@@ -3746,10 +3822,12 @@ async function report(id, sub) {
   else if (tab === 'karsilastirma') body = compareHtml(v);
   else if (tab === 'yorum') body = aiHtml(v, integ.ai, canW);
   else body = postsHtml(v, canW);
-  shell('reports', `<div class="row"><div class="brandhead">${brandLogo(v.brand, 56)}</div><div class="grow"><h1 style="margin:0">${esc(v.title)}</h1><div class="muted"><a href="#/brand/${v.brand.id}">${esc(v.brand.name)}</a>${v.campaign ? ` · <a href="#/campaign/${v.campaign.id}">${esc(v.campaign.name)}</a>` : ''}${v.period_start ? ' · ' + esc(v.period_start) + (v.period_end ? ' → ' + esc(v.period_end) : '') : ''} · ${v.totals.posts} video · ${v.people.length} üretici</div></div>
-    ${canW && v.ig.configured ? `<button class="btn" onclick="A.rFetch(this)">Verileri yeniden çek</button>` : ''}<a class="btn" target="_blank" rel="noopener" href="/api/reports/${id}/export">Müşteri raporu</a><a class="btn p" href="/api/reports/${id}/pdf">PDF indir</a></div>
+  shell('reports', `<div class="row"><div class="brandhead">${brandLogo(v.brand, 56)}</div><div class="grow"><h1 style="margin:0">${esc(v.title)}</h1><div class="muted"><a href="#/brand/${v.brand.id}">${esc(v.brand.name)}</a>${v.campaign ? ` · <a href="#/campaign/${v.campaign.id}">${esc(v.campaign.name)}</a>` : ''}${v.period_start ? ' · ' + esc(v.period_start) + (v.period_end ? ' → ' + esc(v.period_end) : '') : ''} · ${v.totals.posts} video · ${v.people.length} üretici</div>
+    <div class="row" style="margin:8px 0 0;gap:8px">${repStatus(v)}<span class="muted">${v.fetched_at ? 'Son veri: ' + new Date(v.fetched_at).toLocaleString('tr-TR') : 'Veri henüz çekilmedi'}</span></div></div>
+    ${canW ? `<button class="btn" onclick="A.rFetch(this)" ${v.ig.configured ? '' : `title="${esc(v.ig.label)}"`}>↻ Güncel verileri çek</button>` : ''}<a class="btn" target="_blank" rel="noopener" href="/api/reports/${id}/export">Önizle</a>${canW ? `<button class="btn p" onclick="A.rSend()">Markaya gönder</button>` : `<a class="btn p" href="/api/reports/${id}/pdf">PDF indir</a>`}</div>
   ${warn.length ? `<div class="warn" style="margin-top:12px">${warn.map((w) => `<div>${w}</div>`).join('')}</div>` : ''}
   <div class="tabs">${Tb('siralama', 'Sıralamalar')}${Tb('toplu', 'Toplu sonuçlar')}${Tb('karsilastirma', 'Geçmişle karşılaştırma')}${Tb('yorum', 'Yapay zekâ yorumu')}${Tb('videolar', 'Videolar ve veriler')}</div>${body}`);
+  ioAppend('reports', { label: 'Bu raporun videoları ve sonuçları', query: 'report_id=' + id, upload: false });
 }
 function rankingsHtml(v) {
   return `<div class="rkgrid">${RM.map((k) => { const rows = v.rankings[k]; const max = rows.find((x) => x.value != null)?.value || 1; const has = rows.some((x) => x.value != null);
@@ -3819,10 +3897,28 @@ A.rSave = async (btn) => {
   } finally { if (btn.isConnected) btn.disabled = false; }
 };
 A.rFetch = async (btn) => {
-  btn.disabled = true; btn.textContent = 'Çekiliyor…';
-  try { const f = await api(`/reports/${RV.id}/fetch`, { body: {} }); toast(`${f.updated} videonun verisi güncellendi${f.errors.length ? ` · ${f.errors.length} sorun` : ''}`); route(); }
-  finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Verileri yeniden çek'; } }
+  if (!RV.ig.configured) return toast(`Instagram verisi çekilemiyor: ${RV.ig.label}. ${RV.ig.help || ''}`);
+  btn.disabled = true; btn.textContent = 'Güncel veriler çekiliyor…';
+  try { const f = await api(`/reports/${RV.id}/fetch`, { body: {} }); toast(`${f.updated} videonun verisi güncellendi${f.resolved ? ` · ${f.resolved} videonun hesabı bulundu` : ''}${f.errors.length ? ` · ${f.errors.length} sorun` : ''}`); route(); }
+  finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = '↻ Güncel verileri çek'; } }
 };
+// Markaya gönder: PDF ya da web bağlantısı (ikisi de raporu "Markaya gönderildi" yapar)
+A.rSend = () => {
+  document.querySelector('.dlgwrap')?.remove(); const id = RV.id;
+  const w = document.createElement('div'); w.className = 'dlgwrap';
+  w.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="rsT"><h3 id="rsT" style="margin-top:0">Markaya gönder</h3>
+    <p class="muted" style="margin-top:0">${esc(RV.brand.name)} · ${esc(RV.title)}. Markaya giden raporda iç notlar, yapay zekâ yorumu, fiyat/maliyet ve üreticilerin diğer markalardaki geçmişi yer almaz.${RV.status === 'gonderildi' ? '' : ' Gönderince rapor “Markaya gönderildi” olarak işaretlenir.'}</p>
+    <div class="cards" style="grid-template-columns:1fr 1fr;gap:10px">
+      <a class="card" style="text-decoration:none" href="/api/reports/${id}/pdf?gonder=1" onclick="setTimeout(()=>{document.querySelector('.dlgwrap')?.remove();route()},1500)"><b>PDF olarak indir</b><div class="muted">Dosyayı e-posta ya da WhatsApp ile kendin gönderirsin.</div></a>
+      <a class="card" style="text-decoration:none" href="#" onclick="A.docShare('report',${id},{},${jsAttr(RV.brand.name + ' · ' + RV.title)});return false"><b>Web bağlantısı</b><div class="muted">Markaya özel, güncel kalan bağlantı; açan kişi PDF de indirebilir.</div></a>
+    </div>
+    <div class="row">${RV.status === 'gonderildi' ? '<button class="btn s" onclick="A.rStatus(\'taslak\')">Taslağa geri al</button>' : '<button class="btn s" onclick="A.rStatus(\'gonderildi\')">Gönderildi olarak işaretle</button>'}<span class="grow"></span><button class="btn" id="rsClose">Kapat</button></div></div>`;
+  document.body.appendChild(w);
+  const close = () => { w.remove(); document.removeEventListener('keydown', k); };
+  const k = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', k); w.onclick = (e) => { if (e.target === w) close(); }; $('#rsClose').onclick = close;
+};
+A.rStatus = async (st) => { await api(`/reports/${RV.id}/status`, { body: { status: st } }); document.querySelector('.dlgwrap')?.remove(); toast(st === 'gonderildi' ? 'Markaya gönderildi olarak işaretlendi' : 'Taslağa alındı'); route(); };
 A.rShot = async (postId, input) => {
   const f = input.files[0]; if (!f) return; const lab = input.closest('label'); const old = lab.firstChild.textContent; lab.firstChild.textContent = 'Okunuyor…';
   try {

@@ -35,6 +35,12 @@ export function registerReports(ctx) {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
   const repOf = (id, ws) => owned('reports', id, ws);
+  // Durum: yeni rapor "taslak"; markaya PDF ya da web bağlantısı gönderilince "gonderildi" (sent_at). Eski raporlar gönderilmiş sayılır.
+  { const rc = new Set(all('PRAGMA table_info(reports)').map((c) => c.name));
+    if (!rc.has('status')) { run("ALTER TABLE reports ADD COLUMN status TEXT DEFAULT 'taslak'"); run("UPDATE reports SET status='gonderildi'"); }
+    if (!rc.has('sent_at')) run('ALTER TABLE reports ADD COLUMN sent_at TEXT');
+    if (!rc.has('fetched_at')) run('ALTER TABLE reports ADD COLUMN fetched_at TEXT'); }
+  const markSent = (u, ws, r, how) => { if (r.status !== 'gonderildi') { run("UPDATE reports SET status='gonderildi', sent_at=?, updated_at=? WHERE id=?", now(), now(), r.id); audit(u, ws, 'markaya gönder', 'rapor', r.id, { how }); } };
 
   // ---------- Ölçüm yardımcıları ----------
   const erPublic = (p) => p.views > 0 && p.likes != null && p.comments != null ? (p.likes + p.comments) / p.views * 100 : null;
@@ -132,6 +138,7 @@ export function registerReports(ctx) {
     };
     const out = {
       id: r.id, title: r.title, period_start: r.period_start, period_end: r.period_end, notes: client ? undefined : r.notes, created_at: r.created_at, updated_at: r.updated_at,
+      status: client ? undefined : (r.status || 'taslak'), sent_at: client ? undefined : r.sent_at, fetched_at: client ? undefined : r.fetched_at,
       brand, campaign, posts, people, totals, rankings, comparison, brand_comparison: brandCmp, gaps,
       ig: igStatus(),
       notes_method: [
@@ -208,7 +215,7 @@ export function registerReports(ctx) {
   }
 
   R('GET', '/api/reports', ({ ws, query }) => {
-    const rows = all(`SELECT r.id, r.title, r.brand_id, r.campaign_id, r.period_start, r.period_end, r.created_at, r.updated_at, r.ai_at, b.name brand, b.logo_url,
+    const rows = all(`SELECT r.id, r.title, r.brand_id, r.campaign_id, r.period_start, r.period_end, r.created_at, r.updated_at, r.ai_at, r.status, r.sent_at, r.fetched_at, b.name brand, b.logo_url, (SELECT name FROM campaigns WHERE id=r.campaign_id) campaign,
       (SELECT COUNT(*) FROM report_posts p WHERE p.report_id=r.id) posts, (SELECT SUM(views) FROM report_posts p WHERE p.report_id=r.id) views,
       (SELECT COUNT(DISTINCT COALESCE(p.influencer_id, p.handle)) FROM report_posts p WHERE p.report_id=r.id) creators
       FROM reports r JOIN brands b ON b.id=r.brand_id WHERE r.ws=? ${query.brand_id ? 'AND r.brand_id=?' : ''} ORDER BY COALESCE(r.period_end, substr(r.created_at,1,10)) DESC, r.id DESC`, ...[ws, ...(query.brand_id ? [+query.brand_id] : [])]);
@@ -222,7 +229,7 @@ export function registerReports(ctx) {
     run('BEGIN');
     let id;
     try {
-      id = run('INSERT INTO reports(ws,brand_id,campaign_id,title,period_start,period_end,notes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)', ws, h.brand_id, h.campaign_id, h.title, h.period_start, h.period_end, h.notes, u.id, now(), now()).lastInsertRowid;
+      id = run("INSERT INTO reports(ws,brand_id,campaign_id,title,period_start,period_end,notes,created_by,created_at,updated_at,status) VALUES(?,?,?,?,?,?,?,?,?,?,'taslak')", ws, h.brand_id, h.campaign_id, h.title, h.period_start, h.period_end, h.notes, u.id, now(), now()).lastInsertRowid;
       savePosts(u, ws, id, posts, { replace: true });
       run('COMMIT');
     } catch (e) { run('ROLLBACK'); throw e; }
@@ -297,9 +304,9 @@ export function registerReports(ctx) {
     return { configured: false, label: !c.token ? 'META_ACCESS_TOKEN tanımlı değil' : 'META_IG_USER_ID (Infy’nin Instagram işletme hesabı kimliği) tanımlı değil', help: 'İzlenme, beğeni ve yorumu otomatik çekmek için .env.local dosyasına META_ACCESS_TOKEN ve META_IG_USER_ID ekle. O zamana kadar değerleri elle ya da ekran görüntüsünden girebilirsin.' };
   }
   const MEDIA_FIELDS = 'id,permalink,media_type,media_product_type,timestamp,like_count,comments_count,view_count';
-  async function discover(cfg, handle, codes) {
+  async function discover(cfg, handle, codes, maxPages = 6) {
     const found = new Map(); let followers = null, after = null;
-    for (let page = 0; page < 6 && found.size < codes.size; page++) {
+    for (let page = 0; page < maxPages && found.size < codes.size; page++) {
       const fields = `business_discovery.username(${handle}){username,followers_count,media${after ? `.after(${after})` : ''}.limit(50){${MEDIA_FIELDS}}}`;
       let res, d;
       try {
@@ -323,14 +330,16 @@ export function registerReports(ctx) {
     const cfg = igCfg();
     const posts = all("SELECT * FROM report_posts WHERE report_id=? AND platform='instagram' AND shortcode IS NOT NULL", reportId).filter((p) => !onlyIds || onlyIds.includes(p.id));
     if (!cfg.token || !cfg.igUser) return { configured: false, updated: 0, errors: [], message: igStatus().help };
+    const cache = new Map(); const resolved = await resolveHandles(cfg, ws, repOf(reportId, ws), posts, cache);
     const byHandle = new Map(); const errors = [];
     for (const p of posts) {
-      if (!p.handle) { run('UPDATE report_posts SET fetch_error=? WHERE id=?', 'Kullanıcı adı bilinmiyor: üreticiyi seç ya da @kullanıcı adını yaz', p.id); errors.push({ id: p.id, error: 'kullanıcı adı yok' }); continue; }
+      if (!p.handle) { run('UPDATE report_posts SET fetch_error=? WHERE id=?', 'Videoyu paylaşan hesap bulunamadı: markanın çalıştığı üreticilerin son paylaşımlarında yok. Videolar sekmesinde üreticiyi seç ya da @kullanıcı adını yaz', p.id); errors.push({ id: p.id, error: 'kullanıcı adı yok' }); continue; }
       if (!byHandle.has(p.handle)) byHandle.set(p.handle, []); byHandle.get(p.handle).push(p);
     }
     let updated = 0;
     for (const [handle, list] of byHandle) {
-      const r = await discover(cfg, handle, new Set(list.map((p) => p.shortcode)));
+      const want = new Set(list.map((p) => p.shortcode)); const c = cache.get(handle);
+      const r = c && [...want].every((k) => c.found.has(k)) ? c : await discover(cfg, handle, want);
       if (r.error) {
         for (const p of list) run('UPDATE report_posts SET fetch_error=? WHERE id=?', r.error, p.id);
         errors.push({ handle, error: r.error }); if (r.fatal) break; continue;
@@ -351,14 +360,61 @@ export function registerReports(ctx) {
         updated++;
       }
     }
-    run('UPDATE reports SET updated_at=? WHERE id=?', now(), reportId);
-    audit(u, ws, 'instagram verisi çek', 'rapor', reportId, { updated, errors: errors.length });
-    return { configured: true, updated, errors };
+    run('UPDATE reports SET updated_at=?, fetched_at=? WHERE id=?', now(), now(), reportId);
+    audit(u, ws, 'instagram verisi çek', 'rapor', reportId, { updated, errors: errors.length, resolved });
+    return { configured: true, updated, errors, resolved };
   }
   R('POST', '/api/reports/:id/fetch', async ({ u, ws, p, body }) => {
     need(u, 'deliv.w'); const r = repOf(p.id, ws);
     const res = await fetchReport(u, ws, r.id, Array.isArray(body.post_ids) ? body.post_ids.map(Number) : null);
     return { ...res, report: reportView(repOf(p.id, ws)) };
+  });
+
+  // Yalnızca video bağlantısı verilen satırlar: Instagram'ın kopyalanan bağlantısı kullanıcı adını içermez, oEmbed de artık hesap adı vermez.
+  // Aday hesaplar: bu rapordaki diğer videoların hesapları → kampanyanın üreticileri (içerik, çekim, teklif) → markayla çalışmış üreticiler
+  // (teklif, kampanya, çekim, paylaşım takvimi, önceki raporlar). Her adayın son ~100 paylaşımında video kodu aranır; bulunan hesap satıra yazılır.
+  async function resolveHandles(cfg, ws, rep, posts, cache) {
+    const need = posts.filter((p) => !p.handle && p.shortcode); if (!need.length) return 0;
+    const ids = (sql, ...a) => all(sql, ...a).map((x) => x.influencer_id).filter(Boolean);
+    const tiers = [
+      posts.filter((p) => p.influencer_id).map((p) => p.influencer_id),
+      rep.campaign_id ? [...ids('SELECT influencer_id FROM deliverables WHERE campaign_id=?', rep.campaign_id), ...ids('SELECT influencer_id FROM shoots WHERE ws=? AND campaign_id=?', ws, rep.campaign_id),
+        ...ids('SELECT l.influencer_id FROM quote_lines l JOIN campaigns c ON c.quote_id=l.quote_id WHERE c.id=?', rep.campaign_id)] : [],
+      [...ids('SELECT l.influencer_id FROM quote_lines l JOIN quotes q ON q.id=l.quote_id WHERE q.ws=? AND q.brand_id=? ORDER BY q.id DESC', ws, rep.brand_id),
+        ...ids('SELECT d.influencer_id FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id WHERE c.ws=? AND c.brand_id=? ORDER BY c.id DESC', ws, rep.brand_id),
+        ...ids('SELECT influencer_id FROM shoots WHERE ws=? AND brand_id=? ORDER BY id DESC', ws, rep.brand_id),
+        ...ids('SELECT influencer_id FROM posts WHERE ws=? AND brand_id=? ORDER BY id DESC', ws, rep.brand_id),
+        ...ids('SELECT rp.influencer_id FROM report_posts rp JOIN reports r ON r.id=rp.report_id WHERE r.ws=? AND r.brand_id=? ORDER BY r.id DESC', ws, rep.brand_id)],
+    ];
+    const handles = []; const seen = new Set(posts.map((p) => p.handle).filter(Boolean));
+    for (const h of posts.map((p) => p.handle).filter(Boolean)) if (!handles.some((x) => x.h === h)) handles.push({ h, id: posts.find((p) => p.handle === h)?.influencer_id || null });
+    for (const tier of tiers) for (const id of tier) {
+      for (const a of all("SELECT handle FROM accounts WHERE influencer_id=? AND platform='instagram' AND handle IS NOT NULL", id)) { const h = cleanHandle(a.handle); if (validHandle(h) && !seen.has(h)) { seen.add(h); handles.push({ h, id }); } }
+    }
+    let left = new Set(need.map((p) => p.shortcode)); let found = 0;
+    for (const { h, id } of handles.slice(0, Number(process.env.REPORT_RESOLVE_MAX || 40))) {
+      if (!left.size) break;
+      const r = await discover(cfg, h, left, 2); if (r.error) { if (r.fatal) break; continue; }
+      cache.set(h, r);
+      for (const [code] of r.found) {
+        for (const p of need.filter((x) => x.shortcode === code)) {
+          const inf = id || one("SELECT a.influencer_id FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=? AND a.platform='instagram' AND lower(replace(a.handle,'@',''))=? LIMIT 1", ws, h)?.influencer_id || null;
+          run('UPDATE report_posts SET handle=?, influencer_id=COALESCE(influencer_id, ?) WHERE id=?', h, inf, p.id); p.handle = h; p.influencer_id = p.influencer_id || inf; found++;
+        }
+        left.delete(code);
+      }
+    }
+    return found;
+  }
+
+  // Markaya gönder: PDF ya da markaya özel web bağlantısı (/s/<token>); ikisi de raporu "gönderildi" yapar
+  const clientHtml = (ws, id) => { const r = repOf(id, ws); const v = reportView(r, { client: true }); return { html: reportHtml(v).replace('<button onclick="print()">PDF olarak kaydet</button>', ''), title: `${v.brand?.name || ''} · ${v.title}` }; };
+  ctx.shareKind?.('report', { label: 'rapor', check: (u, ws, id, read) => { if (!read) need(u, 'deliv.w'); repOf(id, ws); }, render: (ws, id) => clientHtml(ws, id), onShare: (u, ws, id) => markSent(u, ws, repOf(id, ws), 'bağlantı') });
+  R('POST', '/api/reports/:id/status', ({ u, ws, p, body }) => {
+    need(u, 'deliv.w'); const r = repOf(p.id, ws); const st = body?.status === 'gonderildi' ? 'gonderildi' : body?.status === 'taslak' ? 'taslak' : null;
+    if (!st) throw new HttpErr(400, 'Durum taslak ya da gonderildi olmalı');
+    run('UPDATE reports SET status=?, sent_at=?, updated_at=? WHERE id=?', st, st === 'gonderildi' ? (r.sent_at || now()) : null, now(), r.id);
+    audit(u, ws, 'durum', 'rapor', r.id, { from: r.status, to: st }); return { ok: true, status: st };
   });
 
   // ---------- Ekran görüntüsünden okuma (kaydetmez, öneri döner) ----------
@@ -494,11 +550,12 @@ ${v.notes_method.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></
     const r = repOf(p.id, ws); audit(u, ws, 'rapor dışa aktar', 'rapor', r.id, { format: 'html' });
     return { __html: reportHtml(reportView(r, { client: true })) };
   });
-  R('GET', '/api/reports/:id/pdf', async ({ u, ws, p }) => {
+  R('GET', '/api/reports/:id/pdf', async ({ u, ws, p, query }) => {
     const r = repOf(p.id, ws); const v = reportView(r, { client: true });
     let html = reportHtml(v).replace('src="/infy-logo.png"', `src="file://${ctx.ROOT}/public/infy-logo.png"`).replace('<button onclick="print()">PDF olarak kaydet</button>', '');
     if (v.brand?.logo_url?.startsWith('/uploads/')) html = html.replace(`src="${esc(v.brand.logo_url)}"`, `src="file://${ctx.UPLOADS_DIR}/${v.brand.logo_url.slice(9)}"`);
     const pdf = await renderHtmlToPdf(html); audit(u, ws, 'rapor pdf indir', 'rapor', r.id, { bytes: pdf.length });
+    if (query?.gonder === '1') { need(u, 'deliv.w'); markSent(u, ws, r, 'pdf'); }
     return { __pdf: pdf, filename: `${v.brand?.name || 'marka'}-${v.title}.pdf`.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ._-]+/g, '_') };
   });
 

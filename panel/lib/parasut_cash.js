@@ -25,6 +25,8 @@ const needsMatch = (t) => !NO_MATCH.has(t.tx_type) && Math.abs(t.amount || 0) >=
 const handleTokens = (desc) => new Set(String(desc || '').replace(/İ/g, 'i').toLowerCase().split(/[\s,;:|/()\[\]"'“”‘’\-–—+*#!?]+/).map((w) => w.replace(/^@+/, '').replace(/\.+$/, '')).filter((w) => w.length >= 3));
 const normHandle = (h) => String(h || '').trim().replace(/^@+/, '').replace(/\/+$/, '').replace(/İ/g, 'i').toLowerCase();
 const isoShift = (iso, n) => { const d = new Date(String(iso).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+// Ad soyad (en az iki kelime, her biri ≥2 harf) açıklamada tam geçiyor mu
+const fullName = (name, dk) => { const ws = String(name || '').split(/\s+/).map(normKey).filter((w) => w.length >= 2); return ws.length >= 2 && ws.join('').length >= 6 && dk.includes(ws.join('')); };
 const near = (a, b) => a != null && b != null && Math.abs(Math.abs(a) - Math.abs(b)) <= 1;
 
 export function registerParasutCash(ctx) {
@@ -98,7 +100,8 @@ export function registerParasutCash(ctx) {
 
   const cur = (c) => (c === 'TRL' || !c ? 'TRY' : c);
 
-  // ---- Otomatik ödeme eşleştirmesi: çıkış hareketinin açıklamasında kullanıcı adı BİREBİR + tutar ±1 TL + tek aday + belge tamam ----
+  // ---- Otomatik ödeme eşleştirmesi: çıkış hareketinin açıklamasında kullanıcı adı BİREBİR (ya da influencerın ad soyadı tam) + tutar ±1 TL
+  //      (ödenecek net ya da kayıt tutarı) + tek aday. Banka o kişiye ödemeyi gösteriyorsa ödendi işaretlenir; belge gelmediyse "belge eksik" uyarısı kalır. ----
   const autoOn = (ws) => (one('SELECT auto_pay FROM cash_settings WHERE ws=?', ws)?.auto_pay ?? 1) === 1;
   function autoPlan(ws) {
     const txs = all("SELECT * FROM parasut_transactions WHERE ws=? AND match_status IS NULL AND amount<0 AND COALESCE(match_auto,0)<>-1 ORDER BY date, id", ws).filter(needsMatch);
@@ -109,15 +112,15 @@ export function registerParasutCash(ctx) {
     const hs = {}; for (const a of all('SELECT influencer_id, handle FROM accounts WHERE handle IS NOT NULL')) { const h = normHandle(a.handle); if (h.length >= 3) (hs[a.influencer_id] ??= new Set()).add(h); }
     const plan = [];
     for (const t of txs) {
-      const toks = handleTokens(t.description); if (!toks.size) continue;
-      let c = pays.filter((p) => cur(p.currency) === cur(t.currency) && near(t.amount, p.out) && [...(hs[p.influencer_id] || [])].some((h) => toks.has(h))
+      const toks = handleTokens(t.description); const dk = normKey(t.description); if (!toks.size && !dk) continue;
+      const who = (p) => [...(hs[p.influencer_id] || [])].some((h) => toks.has(h)) || fullName(p.influencer, dk);
+      let c = pays.filter((p) => cur(p.currency) === cur(t.currency) && (near(t.amount, p.out) || near(t.amount, p.amount)) && who(p)
         && (!p.created_at || !t.date || t.date >= isoShift(p.created_at, -7))); // ödeme kaydından çok önceki eski bir ödemeyle eşleşmesin
-      if (c.length > 1) { const dk = normKey(t.description); const byBrand = c.filter((p) => { const bk = normKey(p.brand); return bk.length >= 3 && dk.includes(bk); }); if (byBrand.length) c = byBrand; }
+      if (c.length > 1) { const byBrand = c.filter((p) => { const bk = normKey(p.brand); return bk.length >= 3 && dk.includes(bk); }); if (byBrand.length) c = byBrand; }
       if (!c.length) continue;
       if (c.length > 1) { plan.push({ t, skip: `${c[0].influencer || 'Influencer'} için birden fazla bekleyen ödeme tutuyor (marka adı açıklamada yok)` }); continue; }
       const p = c[0];
-      if (!p.doc_received && p.doc_type !== 'yok') { plan.push({ t, p, skip: 'fatura/belge henüz gelmedi' }); continue; }
-      plan.push({ t, p });
+      plan.push({ t, p, no_doc: !p.doc_received && p.doc_type !== 'yok' });
     }
     const cnt = {}; for (const x of plan) if (!x.skip) cnt[x.p.id] = (cnt[x.p.id] || 0) + 1;
     return plan.map((x) => (!x.skip && cnt[x.p.id] > 1 ? { ...x, skip: 'aynı ödemeye birden fazla banka hareketi tutuyor' } : x));
@@ -130,11 +133,11 @@ export function registerParasutCash(ctx) {
       const base = { tx_id: x.t.id, date: x.t.date, amount: x.t.amount, description: x.t.description, influencer: x.p?.influencer || null, payable_id: x.p?.id || null };
       if (x.skip) { skipped.push({ ...base, reason: x.skip }); continue; }
       try {
-        const res = await ctx.payPayable(u, ws, x.p.id, { date: x.t.date });
+        const res = await ctx.payPayable(u, ws, x.p.id, { date: x.t.date, confirm_no_doc: x.no_doc, note: 'Paraşüt banka hareketinden otomatik' });
         run('UPDATE influencer_payables SET parasut_tx_ext=?, parasut_account_ext=? WHERE id=?', x.t.external_id, x.t.account_ext_id, x.p.id);
         run("UPDATE parasut_transactions SET match_kind='payable', match_id=?, match_status='eslesti', match_label=?, finance_entry_id=?, matched_by=?, matched_at=?, match_auto=1 WHERE id=? AND match_status IS NULL",
           String(x.p.id), `Influencer ödemesi · ${x.p.influencer || ''} · ${x.p.brand || ''}`, res.finance_entry_id, u.id, now(), x.t.id);
-        items.push({ ...base, brand: x.p.brand, campaign: x.p.campaign });
+        items.push({ ...base, brand: x.p.brand, campaign: x.p.campaign, doc_missing: !!x.no_doc });
       } catch (e) { skipped.push({ ...base, reason: e.message }); }
     }
     if (items.length) audit(u, ws, 'banka hareketi otomatik eşleştir', 'finans', null, { count: items.length, items: items.map((d) => ({ tx: d.tx_id, payable: d.payable_id, amount: d.amount })) });

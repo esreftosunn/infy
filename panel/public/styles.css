@@ -574,3 +574,12 @@ tr.sel td{background:#fde8f3}
 .qccost h4{margin:0 0 6px}.qccost table{width:100%}.qccost td{padding:6px 4px;border-bottom:1px solid var(--line)}
 .qccost tr.tot td{border-bottom:0;border-top:2px solid #26101f}.qccost tr.pos td b{color:#17633a}.qccost tr.neg td b{color:#b0162f}
 @media (max-width:900px){.qccost{grid-template-columns:1fr}}
+/* Teklif / rapor durumu: Bekliyor · Onaylandı · Reddedildi */
+.qst{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap;border:1px solid transparent;vertical-align:middle}
+select.qst{width:auto;min-height:30px;padding:3px 26px 3px 10px;font-size:13px;cursor:pointer}
+.qst.bekliyor{background:#fff4cf;color:#6a5000;border-color:#f0dc94}
+.qst.onaylandi{background:#e2f3e7;color:#17633a;border-color:#b9e0c6}
+.qst.reddedildi{background:#fde3e7;color:#b0162f;border-color:#f3bcc6}
+h1 .qst{font-size:14px;margin-left:6px}
+.iocard{border-style:dashed}
+@media (max-width:900px){select.qst{min-height:42px;font-size:16px}}

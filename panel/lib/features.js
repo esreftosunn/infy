@@ -113,8 +113,10 @@ export function registerFeatures(ctx) {
     }
     return { rows, totals, doc_missing: rows.filter((r) => r.doc_missing).length };
   });
-  R('POST', '/api/campaigns/:id/payables/generate', ({ u, ws, p, body }) => {
-    need(u, 'finance.w'); need(u, 'inf.cost'); const c = campOf(p.id, ws);
+  R('POST', '/api/campaigns/:id/payables/generate', ({ u, ws, p, body }) => { need(u, 'finance.w'); need(u, 'inf.cost'); return genQuotePayables(u, ws, p.id, body || {}); });
+  // Onaylı tekliften influencer ödemeleri (teklif onayında otomatik de çağrılır; UNIQUE ile tekrar etmez, alış yetkisi gerekmez çünkü tutar sunucuda hesaplanır)
+  function genQuotePayables(u, ws, campaignId, body) {
+    const c = campOf(campaignId, ws);
     const days = Number.isFinite(+body.due_days) ? +body.due_days : 30;
     const due = body.due_date && isDate(body.due_date) ? body.due_date : shiftDate(c.end_date && isDate(c.end_date) ? c.end_date : today(), days);
     const q = one('SELECT * FROM quotes WHERE id=?', c.quote_id);
@@ -128,7 +130,8 @@ export function registerFeatures(ctx) {
     }
     audit(u, ws, 'ödenecekleri oluştur', 'kampanya', c.id, { created, skipped });
     return { created, skipped, zero_cost: zero, due_date: due };
-  });
+  }
+  ctx.genQuotePayables = genQuotePayables;
   R('POST', '/api/payables', ({ u, ws, body }) => {
     need(u, 'finance.w'); need(u, 'inf.cost'); const c = campOf(body.campaign_id, ws); owned('influencers', body.influencer_id, ws);
     const amount = num(body.amount); if (!(amount > 0)) throw new HttpErr(400, 'Tutar zorunlu');
