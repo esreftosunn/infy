@@ -1973,7 +1973,7 @@ async function quotes(_id, _sub, qs = {}) {
   const brandsSeen = new Map([...rows.map((q) => [q.brand_id, q.brand]), ...props.filter((p) => p.brand_id).map((p) => [p.brand_id, p.brand_name])]);
   const items = [
     ...rows.map((q) => ({ kind: 'teklif', id: q.id, brand_id: q.brand_id, brand: q.brand, name: q.package_name, version: q.version, status: q.status, approved_at: q.approved_at, net: q.net, currency: q.currency, at: q.created_at, href: '#/quote/' + q.id, extra: q.proposals.length ? `<a class="pill" href="#/proposal/${q.proposals[0].id}" title="Bu tekliften üretilen PDF sunum">PDF v${q.proposals[0].version}</a>` : '', influencers: q.influencers })),
-    ...props.map((p) => ({ kind: 'sunum', id: p.id, brand_id: p.brand_id, brand: p.brand_name, name: p.title, version: p.version, status: p.quote_id ? 'Tekliften üretildi' : 'Sunum', net: p.net_total, currency: p.currency, at: p.created_at, href: '#/proposal/' + p.id, extra: `<a class="btn s" target="_blank" rel="noopener" href="/api/proposals/${p.id}/preview">Önizle</a> <a class="btn s" href="/api/proposals/${p.id}/pdf">PDF</a>${p.quote_id ? ` <a class="pill" href="#/quote/${p.quote_id}">teklif</a>` : ''}`, influencers: p.unique_influencers })),
+    ...props.map((p) => ({ kind: 'sunum', id: p.id, brand_id: p.brand_id, brand: p.brand_name, name: p.title, version: p.version, status: p.quote_id && p.quote_status ? p.quote_status : p.status === 'onaylandi' ? 'onaylandı' : p.status === 'reddedildi' ? 'reddedildi' : 'bekliyor', pquote: p.quote_status ? p.quote_id : null, net: p.net_total, currency: p.currency, at: p.created_at, href: '#/proposal/' + p.id, extra: `<a class="btn s" target="_blank" rel="noopener" href="/api/proposals/${p.id}/preview">Önizle</a> <a class="btn s" href="/api/proposals/${p.id}/pdf">PDF</a>${p.quote_id ? ` <a class="pill" href="#/quote/${p.quote_id}">teklif</a>` : ''}`, influencers: p.unique_influencers })),
   ].filter((x) => (!tur || (tur === 'sunum' ? x.kind === 'sunum' : x.kind === 'teklif')) && (!bid || +x.brand_id === +bid)).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   const go = (t, b) => `#/quotes${[t ? 'tur=' + t : '', b ? 'marka=' + b : ''].filter(Boolean).join('&').replace(/^/, (m) => m ? '?' : '')}`;
   const link = (t, label) => `<a href="${go(t, bid)}" class="${tur === t ? 'on' : ''}">${label}</a>`;
@@ -1984,7 +1984,7 @@ async function quotes(_id, _sub, qs = {}) {
     <select onchange="location.hash=this.dataset.base+(this.value?(this.dataset.base.includes('?')?'&':'?')+'marka='+this.value:'')" data-base="${go(tur, '')}" aria-label="Marka filtresi"><option value="">Tüm markalar</option>${[...brandsSeen].map(([id, n]) => `<option value="${id}" ${+bid === +id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
   ${can('quote.w') ? bsBar('quotes', 'teklif/sunum') : ''}
   ${items.length ? `<div class="scroll"><table><tr>${can('quote.w') ? `<th>${bsAllBox('quotes', items.map((x) => (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id))}</th>` : ''}<th>Tür</th><th>Marka</th><th>Paket / başlık</th><th>Sürüm</th><th class="n">Üretici</th><th class="n">KDV hariç</th><th>Durum</th><th>Tarih</th><th></th></tr>
-  ${items.map((x) => `<tr>${can('quote.w') ? `<td>${bsBox('quotes', (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id, x.name)}</td>` : ''}<td><span class="kind ${x.kind}">${x.kind === 'teklif' ? 'Teklif' : 'PDF sunum'}</span></td><td>${esc(x.brand || '—')}</td><td><a href="${x.href}">${esc(x.name)}</a></td><td>v${x.version}</td><td class="n">${x.influencers ?? '—'}</td><td class="n">${money(x.net, x.currency)}</td><td>${x.kind === 'teklif' ? qStatusSel(x.id, x.status, x.approved_at ? 'onay ' + new Date(x.approved_at).toLocaleDateString('tr-TR') : x.status === 'gönderildi' ? 'gönderildi' : '') : esc(x.status || '')}</td><td>${x.at ? new Date(x.at).toLocaleDateString('tr-TR') : ''}</td><td style="white-space:nowrap">${x.extra}</td></tr>`).join('')}</table></div>` : '<p class="muted">Bu filtrede teklif yok.</p>'}`);
+  ${items.map((x) => `<tr>${can('quote.w') ? `<td>${bsBox('quotes', (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id, x.name)}</td>` : ''}<td><span class="kind ${x.kind}">${x.kind === 'teklif' ? 'Teklif' : 'PDF sunum'}</span></td><td>${esc(x.brand || '—')}</td><td><a href="${x.href}">${esc(x.name)}</a></td><td>v${x.version}</td><td class="n">${x.influencers ?? '—'}</td><td class="n">${money(x.net, x.currency)}</td><td>${x.kind === 'teklif' ? qStatusSel(x.id, x.status, x.approved_at ? 'onay ' + new Date(x.approved_at).toLocaleDateString('tr-TR') : x.status === 'gönderildi' ? 'gönderildi' : '') : x.pquote ? qStatusSel(x.pquote, x.status, `<a href="#/quote/${x.pquote}">teklifin durumu</a>`) : pStatusSel(x.id, x.status)}</td><td>${x.at ? new Date(x.at).toLocaleDateString('tr-TR') : ''}</td><td style="white-space:nowrap">${x.extra}</td></tr>`).join('')}</table></div>` : '<p class="muted">Bu filtrede teklif yok.</p>'}`);
   if (qs.yeni && can('quote.w')) A.qcOpen();
   ioAppend('quotes', { label: 'Tüm teklifler: satırlar (influencer · içerik · adet · fiyat) ve özet', upload: can('quote.w'), note: 'Her satır bir influencer içeriği: Marka, Paket, Kullanıcı adı, İçerik, Adet, Birim satış. Aynı marka + paket satırları tek teklif olur ve “Bekliyor” durumunda açılır.' });
 }
@@ -2007,6 +2007,15 @@ A.qStatus = async (id, sel) => {
     toast(v === 'onaylandi' ? `Onaylandı${r.campaign_created ? ' · kampanya açıldı' : ''}${r.payables?.created ? ` · ${r.payables.created} influencer ödemesi eklendi` : ''}` : QST_TR[v]);
     route();
   } catch (e) { sel.value = old; sel.disabled = false; throw e; }
+};
+// Bağımsız PDF sunumun durumu (tekliften üretilen sunum teklifin durumunu gösterir)
+function pStatusSel(id, s) {
+  const k = qst(s); if (!can('quote.w')) return qStatusPill(s);
+  return `<select class="qst ${k}" aria-label="Sunum durumu" data-old="${k}" onchange="A.pStatus(${id},this)">${Object.entries(QST_TR).map(([v, l]) => `<option value="${v}" ${v === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+}
+A.pStatus = async (id, sel) => {
+  const v = sel.value, old = sel.dataset.old; sel.disabled = true;
+  try { await api(`/proposals/${id}/status`, { body: { status: v } }); toast(QST_TR[v]); route(); } catch (e) { sel.value = old; sel.disabled = false; throw e; }
 };
 const QL_MODES = { satir_toplam: 'Influencer başına fiyat + toplam', satir: 'Yalnızca influencer başına fiyat', toplam: 'Yalnızca toplam bütçe' };
 async function quote(id) {

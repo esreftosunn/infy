@@ -710,6 +710,15 @@ ok('Canva: şablonlar, kampanya dosyası bağlantısı ve slayt sırasıyla sunu
     ],
   })).d;
   assert.equal(pr2.version, 2);
+  { // Bağımsız PDF sunum durumu: Bekliyor başlar, Onaylandı/Reddedildi; tüm sürümler aynı durumda, yeni sürüm durumu taşır
+    const L = async () => (await call('own', '/proposals')).d.filter((x) => x.group_id === pr1.group_id);
+    assert.ok((await L()).every((x) => x.status === 'bekliyor'));
+    assert.equal((await call('own', `/proposals/${pr2.id}/status`, { status: 'onaylandı' })).d.status, 'onaylandi');
+    assert.ok((await L()).every((x) => x.status === 'onaylandi'));
+    assert.equal((await call('own', `/proposals/${pr2.id}/status`, { status: 'x' })).s, 400);
+    assert.equal((await call('fin', `/proposals/${pr2.id}/status`, { status: 'reddedildi' })).s, 403);
+    assert.equal((await call('own', `/proposals/${pr2.id}/status`, { status: 'bekliyor' })).d.status, 'bekliyor');
+  }
   assert.equal((await call('own', '/proposals/' + pr1.id)).d.summary.net_total, 135000);
   assert.equal((await call('own', '/proposals/' + pr2.id)).d.summary.net_total, 145000);
   // HTML önizleme kontrolü: tam 3 profil sayfası, doğru kişi grafikleri, eski Roastory verisi veya alış fiyatı YOK
@@ -1388,6 +1397,8 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('pm', `/quotes/${cq.d.id}/proposal`, {})).d.version, 3);
   assert.equal((await call('own', '/quotes/' + cq.d.id)).d.proposals.length, 3);
   assert.equal((await call('own', '/proposals')).d.filter((x) => x.quote_id === cq.d.id).length, 3);
+  assert.ok((await call('own', '/proposals')).d.filter((x) => x.quote_id === cq.d.id).every((x) => x.quote_status === 'taslak'), 'tekliften üretilen sunum teklifin durumunu taşır');
+  assert.equal((await call('pm', `/proposals/${pr1.d.id}/status`, { status: 'reddedildi' })).s, 409);
   // Kişisel API anahtarı: okuma + görev ekleme; yazma ve anahtar yönetimi kapalı
   const tk = (await call('pm', '/me/tokens', { name: 'Test Claude' })).d; assert.match(tk.token, /^infy_/); assert.equal(tk.config.mcpServers['infy-panel'].env.INFY_TOKEN, tk.token);
   const bt = (path, opts = {}) => fetch(B + path, { method: opts.method || 'GET', headers: { Authorization: 'Bearer ' + tk.token, 'Content-Type': 'application/json' }, body: opts.body ? JSON.stringify(opts.body) : undefined }).then(async (r) => ({ s: r.status, d: await r.json().catch(() => null) }));

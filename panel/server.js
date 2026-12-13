@@ -79,6 +79,8 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   { const pc = cols('influencer_payables'); for (const [c, t] of [['payment_method', 'TEXT'], ['parasut_tx_ext', 'TEXT'], ['parasut_account_ext', 'TEXT']]) if (!pc.has(c)) db.exec(`ALTER TABLE influencer_payables ADD COLUMN ${c} ${t}`); }
   if (!cols('deliverables').has('delivered_at')) db.exec('ALTER TABLE deliverables ADD COLUMN delivered_at TEXT');
   if (!cols('proposals').has('quote_id')) db.exec('ALTER TABLE proposals ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE SET NULL');
+  if (!cols('proposals').has('status')) db.exec("ALTER TABLE proposals ADD COLUMN status TEXT DEFAULT 'bekliyor'"); // PDF sunum durumu: bekliyor | onaylandi | reddedildi
+  if (!cols('proposals').has('status_at')) db.exec('ALTER TABLE proposals ADD COLUMN status_at TEXT');
   if (!cols('canva_designs').has('quote_id')) db.exec('ALTER TABLE canva_designs ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE CASCADE');
   if (!cols('parasut_transactions').has('match_auto')) db.exec('ALTER TABLE parasut_transactions ADD COLUMN match_auto INTEGER'); // 1 = otomatik eşleşti, -1 = geri alındı (bir daha otomatik eşlenmez)
   if (!cols('posts').has('shoot_id')) db.exec('ALTER TABLE posts ADD COLUMN shoot_id INTEGER'); // çekim takviminden otomatik paylaşım
@@ -3829,6 +3831,7 @@ R('GET', '/api/proposals', ({ u, ws }) => {
     const sum = computeProposalSummary(p, loadProfilesMap(ws, p.items));
     return {
       id: p.id, group_id: p.group_id, version: p.version, brand_id: p.brand_id, brand_name: p.brand_name, quote_id: p.quote_id || null,
+      status: r.status || 'bekliyor', status_at: r.status_at || null, quote_status: r.quote_id ? one('SELECT status FROM quotes WHERE id=?', r.quote_id)?.status || null : null,
       title: p.title, currency: p.currency, vat_mode: p.vat_mode, valid_until: p.valid_until,
       unique_influencers: sum.unique_influencers, counts: sum.counts, net_total: sum.net_total, gross_total: sum.gross_total,
       ...(can(u, 'inf.cost') ? { buy_total: sum.buy_total, gross_profit: sum.gross_profit, gross_margin: sum.gross_margin } : {}),
@@ -3837,6 +3840,16 @@ R('GET', '/api/proposals', ({ u, ws }) => {
   });
 });
 
+// PDF sunum durumu. Tekliften üretilen sunumda durum teklifin durumudur (arayüz teklifin durumunu değiştirir); bağımsız sunumda kendi durumu.
+R('POST', '/api/proposals/:id/status', ({ u, ws, p, body }) => {
+  need(u, 'quote.w'); const row = owned('proposals', p.id, ws);
+  const st = { bekliyor: 'bekliyor', onaylandi: 'onaylandi', 'onaylandı': 'onaylandi', reddedildi: 'reddedildi' }[String(body?.status || '')];
+  if (!st) throw new HttpErr(400, 'Durum bekliyor, onaylandı ya da reddedildi olmalı');
+  if (row.quote_id && one('SELECT 1 FROM quotes WHERE id=?', row.quote_id)) throw new HttpErr(409, 'Bu sunum bir tekliften üretildi; durumu teklif üzerinden değişir');
+  run('UPDATE proposals SET status=?, status_at=? WHERE ws=? AND group_id=?', st, now(), ws, row.group_id); // tüm sürümler aynı durumda
+  audit(u, ws, 'durum', 'pdf sunum', row.id, { from: row.status || 'bekliyor', to: st });
+  return { ok: true, status: st };
+});
 R('GET', '/api/proposals/:id', ({ u, ws, p }) => {
   const row = owned('proposals', p.id, ws);
   const prop = proposalObjFromRow(row);
@@ -3908,6 +3921,7 @@ R('POST', '/api/proposals', ({ u, ws, body }) => {
     body.payment_terms ?? DEFAULT_TERMS.payment_terms, body.valid_until || null,
     Array.isArray(body.terms_bullets) && body.terms_bullets.length ? JSON.stringify(body.terms_bullets) : null,
     JSON.stringify(normalizedItems), u.id, now(), prevRow?.quote_id || null).lastInsertRowid;
+  if (prevRow?.status && prevRow.status !== 'bekliyor') run('UPDATE proposals SET status=?, status_at=? WHERE id=?', prevRow.status, prevRow.status_at, id); // yeni sürüm grubun durumunu taşır
 
   const prop = proposalObjFromRow(one('SELECT * FROM proposals WHERE id=?', id));
   const sum = computeProposalSummary(prop, loadProfilesMap(ws, prop.items));
