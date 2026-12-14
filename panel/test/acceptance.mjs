@@ -1373,10 +1373,13 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const lr = await call('pm', '/reports', { brand_id: rb.id, title: 'Sadece link', fetch: false, posts: [{ url: 'https://www.instagram.com/reel/LNK777ll/?igsh=q' }] }); assert.equal(lr.s, 200, JSON.stringify(lr.d));
     let lv = (await call('pm', '/reports/' + lr.d.id)).d; assert.equal(lv.status, 'taslak'); assert.ok(!lv.fetched_at);
     assert.ok((await call('pm', '/reports')).d.find((x) => x.id === lr.d.id).status === 'taslak');
+    { const L = (await call('pm', '/reports')).d; const firstSent = L.findIndex((x) => x.status === 'gonderildi'); assert.ok(firstSent === -1 || L.slice(firstSent).every((x) => x.status === 'gonderildi'), 'taslak raporlar listenin başında');
+      assert.equal(L[0].id, lr.d.id, 'en yeni taslak en üstte'); assert.ok(L.some((x) => x.quote_id && x.status === 'taslak'), 'tekliften açılan taslak rapor listede'); }
     const lf = await call('pm', `/reports/${lr.d.id}/fetch`, {}); assert.equal(lf.s, 200, JSON.stringify(lf.d)); assert.equal(lf.d.resolved, 1); assert.equal(lf.d.updated, 1);
     lv = (await call('pm', '/reports/' + lr.d.id)).d; const lp = lv.posts[0]; assert.equal(lp.handle, h1); assert.equal(lp.influencer_id, five[1]); assert.equal(lp.views, 41000); assert.ok(lv.fetched_at);
     const sh = await call('pm', '/shares', { kind: 'report', ref_id: lr.d.id }); assert.equal(sh.s, 200, JSON.stringify(sh.d));
     lv = (await call('pm', '/reports/' + lr.d.id)).d; assert.equal(lv.status, 'gonderildi'); assert.ok(lv.sent_at);
+    { const L = (await call('pm', '/reports')).d; const i = L.findIndex((x) => x.id === lr.d.id); assert.ok(i > 0 && L.slice(0, i).some((x) => x.status === 'taslak') && L.slice(i).every((x) => x.status === 'gonderildi'), 'gönderilen rapor taslakların altına iner'); }
     const pubHtml = await (await fetch(`http://localhost:${PORT}/s/${sh.d.token}`)).text(); assert.ok(pubHtml.includes('Sadece link') && !/GIZLI|alış|marj/i.test(pubHtml), 'markaya giden bağlantı raporu gösterir, iç bilgi yok');
     assert.equal((await call('pm', `/reports/${lr.d.id}/status`, { status: 'taslak' })).d.status, 'taslak'); assert.equal((await call('fin', `/reports/${lr.d.id}/status`, { status: 'gonderildi' })).s, 403);
     const csvB = Buffer.from(await (await fetch(`${B}/io/reports/export?format=csv&report_id=${lr.d.id}`, { headers: { cookie: jar.pm } })).arrayBuffer()); const csv = csvB.toString('utf8'); assert.ok(csvB[0] === 0xef && csvB[1] === 0xbb && csv.includes('LNK777ll') && csv.includes('41000') && csv.includes(';'));

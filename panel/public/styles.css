@@ -602,3 +602,4 @@ h1 .qst{font-size:14px;margin-left:6px}
 .modal.pickmodal{max-width:720px}
 .pickmodal .pmlist{max-height:min(52vh,520px);overflow:auto;border:1px solid var(--b);border-radius:10px}
 @media (max-width:900px){.modal.pickmodal{max-height:94vh}.pickmodal .pmlist{max-height:56vh}}
+.card.drafts .planlist{grid-template-columns:1fr}

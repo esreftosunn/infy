@@ -218,10 +218,10 @@ export function registerReports(ctx) {
   }
 
   R('GET', '/api/reports', ({ ws, query }) => {
-    const rows = all(`SELECT r.id, r.title, r.brand_id, r.campaign_id, r.period_start, r.period_end, r.created_at, r.updated_at, r.ai_at, r.status, r.sent_at, r.fetched_at, b.name brand, b.logo_url, (SELECT name FROM campaigns WHERE id=r.campaign_id) campaign,
+    const rows = all(`SELECT r.id, r.title, r.brand_id, r.campaign_id, r.period_start, r.period_end, r.created_at, r.updated_at, r.ai_at, r.status, r.sent_at, r.fetched_at, r.quote_id, r.proposal_group, b.name brand, b.logo_url, (SELECT name FROM campaigns WHERE id=r.campaign_id) campaign,
       (SELECT COUNT(*) FROM report_posts p WHERE p.report_id=r.id) posts, (SELECT SUM(views) FROM report_posts p WHERE p.report_id=r.id) views,
       (SELECT COUNT(DISTINCT COALESCE(p.influencer_id, p.handle)) FROM report_posts p WHERE p.report_id=r.id) creators
-      FROM reports r JOIN brands b ON b.id=r.brand_id WHERE r.ws=? ${query.brand_id ? 'AND r.brand_id=?' : ''} ORDER BY COALESCE(r.period_end, substr(r.created_at,1,10)) DESC, r.id DESC`, ...[ws, ...(query.brand_id ? [+query.brand_id] : [])]);
+      FROM reports r JOIN brands b ON b.id=r.brand_id WHERE r.ws=? ${query.brand_id ? 'AND r.brand_id=?' : ''} ORDER BY CASE WHEN COALESCE(r.status,'taslak')='taslak' THEN 0 ELSE 1 END, CASE WHEN COALESCE(r.status,'taslak')='taslak' THEN r.created_at END DESC, COALESCE(r.period_end, substr(r.created_at,1,10)) DESC, r.id DESC`, ...[ws, ...(query.brand_id ? [+query.brand_id] : [])]); // taslaklar en üstte (yeni açılan önce), sonra gönderilenler dönem sırasıyla
     return rows;
   });
   R('POST', '/api/reports', async ({ u, ws, body }) => {
