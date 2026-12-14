@@ -573,6 +573,49 @@ A.shootForm = (s) => {
 const infPick = (infs, q) => { const qq = infQ(q); return (qq ? infs.filter((i) => infHit(i, qq)) : infs.slice()).sort((a, b) => String(a.name).localeCompare(String(b.name), 'tr')); };
 const infPickRow = (i, on, addTxt, onTxt) => { const a = i.accounts?.[0]; return `<button type="button" class="spi ${on ? 'on' : ''}" role="option" aria-selected="${on}" data-i="${i.id}">${avatar(i)}<span class="grow"><b>${esc(i.name)}</b> ${a?.handle ? `<span class="muted">@${esc(a.handle)}</span>` : ''}${a?.followers != null ? ` <span class="muted">· ${numf(a.followers)}</span>` : ''}${i.city ? ` <span class="muted">· ${esc(i.city)}</span>` : ''}</span><span class="spadd">${on ? onTxt : addTxt}</span></button>`; };
 // Toplu çekim planı (teklif ekranındaki gibi satır satır): influencer ara → ekle → tarih → saat. İsteğe bağlı paylaşım takvimine de düşer.
+// Çekim planına influencer ekle: arama + influencer havuzu penceresi; seçilenler plana tarihsiz çekim olarak eklenir (tarih/saat satırda girilir)
+A.planAddInf = () => {
+  const P = SH_CTX.plan; if (!P) return;
+  const inPlan = new Set(SH_CTX.rows.concat(SH_CTX.undated).filter((r) => r.influencer_id && r.status !== 'iptal').map((r) => r.influencer_id));
+  const pool = [...SH_CTX.infs].filter((i) => !i.blacklisted || inPlan.has(i.id)).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  const cats = [...new Set(pool.flatMap((i) => String(i.categories || '').split(',').map((x) => x.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b, 'tr'));
+  const sel = new Set();
+  const ov = document.createElement('div'); ov.className = 'modal-ov';
+  ov.innerHTML = `<div class="card modal pickmodal" role="dialog" aria-modal="true" aria-labelledby="pmT"><div class="row" style="margin:0"><h2 id="pmT" class="grow" style="margin:0">Plana influencer ekle</h2><button type="button" class="btn s" data-x aria-label="Kapat">×</button></div>
+    <p class="muted" style="margin:0">${esc(P.title)} · ad, @kullanıcı adı, profil bağlantısı, şehir ya da kategoriyle ara; ya da havuzdan seç.</p>
+    <div class="row" style="margin:0;gap:8px"><input type="search" class="grow" data-q placeholder="Ara: ad, @kullanıcı adı, şehir, kategori" aria-label="Influencer ara" autocomplete="off">${cats.length ? `<select data-c aria-label="Kategori" style="width:auto"><option value="">Tüm kategoriler</option>${cats.map((c) => `<option>${esc(c)}</option>`).join('')}</select>` : ''}</div>
+    <div class="muted" data-cnt></div>
+    <div class="spres inline pmlist" role="listbox" aria-multiselectable="true" aria-label="Influencer havuzu"></div>
+    <div class="row" style="margin:0;justify-content:flex-end"><span class="muted grow" data-n>Seçim yok</span><a class="btn" href="#/influencers" data-x>Havuza git</a><button type="button" class="btn" data-x>Vazgeç</button><button type="button" class="btn p" data-ok disabled>Plana ekle</button></div></div>`;
+  document.body.appendChild(ov);
+  const $$ = (q) => ov.querySelector(q); const res = $$('.pmlist'), inp = $$('[data-q]'), catSel = $$('[data-c]');
+  const close = () => { ov.remove(); document.removeEventListener('keydown', esc_); };
+  const esc_ = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', esc_);
+  ov.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', close)); ov.onclick = (e) => { if (e.target === ov) close(); };
+  const foot = () => { $$('[data-n]').textContent = sel.size ? `${sel.size} influencer seçildi` : 'Seçim yok'; $$('[data-ok]').disabled = !sel.size; $$('[data-ok]').textContent = sel.size ? `Plana ekle (${sel.size})` : 'Plana ekle'; };
+  const draw = () => {
+    const qq = infQ(inp.value), c = catSel?.value || '';
+    const hits = pool.filter((i) => (!qq || infHit(i, qq)) && (!c || String(i.categories || '').split(',').map((x) => x.trim()).includes(c)));
+    const shown = hits.slice(0, 300);
+    $$('[data-cnt]').textContent = `${qq || c ? `${hits.length} eşleşme` : `Havuzda ${pool.length} influencer`} · planda ${inPlan.size}`;
+    res.innerHTML = shown.length ? shown.map((i) => { const f = Math.max(0, ...(i.accounts || []).map((a) => a.followers || 0)); const on = inPlan.has(i.id), ch = sel.has(i.id);
+      return `<button type="button" class="spi${on || ch ? ' on' : ''}" role="option" aria-selected="${on || ch}" data-i="${i.id}" ${on ? 'disabled' : ''}>${avatar(i)}<span class="grow"><b>${esc(i.name)}</b> ${i.accounts?.[0]?.handle ? `<span class="muted">@${esc(i.accounts[0].handle)}</span>` : ''}<span class="muted">${[i.city, f ? numf(f) + ' takipçi' : '', i.categories].filter(Boolean).map((x) => ' · ' + esc(x)).join('')}</span></span><span class="spadd">${on ? '✓ Planda' : ch ? '✓ Seçildi' : '+ Seç'}</span></button>`; }).join('')
+      + (hits.length > shown.length ? `<div class="muted" style="padding:6px 10px">İlk ${shown.length} gösteriliyor; daraltmak için aramaya yaz.</div>` : '')
+      : `<div class="muted" style="padding:10px">Bulunamadı. Havuzda yoksa “Havuza git” › “+ Hızlı ekle” ile ekleyip burada seçebilirsin.</div>`;
+    res.querySelectorAll('[data-i]:not([disabled])').forEach((b) => b.onclick = () => { const id = +b.dataset.i; sel.has(id) ? sel.delete(id) : sel.add(id); const y = res.scrollTop; draw(); res.scrollTop = y; foot(); });
+  };
+  inp.oninput = draw; if (catSel) catSel.onchange = draw;
+  inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); res.querySelector('[data-i]:not([disabled])')?.click(); } };
+  $$('[data-ok]').onclick = async () => {
+    const b = $$('[data-ok]'); b.disabled = true; b.textContent = 'Ekleniyor…';
+    try {
+      const r = await api('/shoots/bulk', { body: { plan_id: P.id, brand_id: P.brand_id, campaign_id: P.campaign_id || '', items: [...sel].map((id) => ({ influencer_id: id })), posts: { enabled: false } } });
+      close(); toast(`${r.created ?? sel.size} influencer plana eklendi — tarih ve saatleri satırda gir`, 5000); route();
+    } catch (e) { b.disabled = false; foot(); throw e; }
+  };
+  draw(); foot(); inp.focus();
+};
 A.shootPlan = (o = {}) => {
   const { brandsL, camps, team, f } = SH_CTX; const P = SH_CTX.plan;
   const opt = (list, sel) => list.map((x) => `<option value="${x.id}" ${String(sel ?? '') === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
@@ -690,7 +733,7 @@ function plansCard(plans, brandId) {
   const open = sessionStorage.plansAll === '1'; const shown = open ? list : list.slice(0, 6);
   const range = (p) => p.first_date ? (p.first_date === p.last_date ? shootDay(p.first_date, true) : `${shootDay(p.first_date, true)} – ${shootDay(p.last_date, true)}`) : 'Tarih yok';
   return `<div class="card plans"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Mevcut çekim planları <span class="pill">${list.length}</span></h3>${brandId ? '<span class="muted">Seçili markanın planları</span>' : ''}</div>
-    <div class="planlist">${shown.map((p) => `<a class="planitem" href="#/shoot-plan/${p.id}">${brandLogo({ name: p.brand, logo_url: p.brand_logo }, 40)}<span class="grow"><b>${esc(p.title)}</b><span class="muted">${esc([p.brand, p.campaign].filter(Boolean).join(' · '))}</span><span class="muted">${p.n} çekim · ${esc(range(p))}${p.location ? ' · 📍 ' + esc(p.location) : ''}</span></span>${p.undated ? `<span class="pill w" title="Tarihi belirlenecek çekim">${p.undated} tarihsiz</span>` : ''}${p.done ? `<span class="pill g">${p.done} çekildi</span>` : ''}</a>`).join('')}</div>
+    <div class="planlist">${shown.map((p) => `<a class="planitem" href="#/shoot-plan/${p.id}">${brandLogo({ name: p.brand, logo_url: p.brand_logo }, 40)}<span class="grow"><b>${esc(p.title)}</b><span class="muted">${esc([p.brand, p.campaign].filter(Boolean).join(' · '))}</span><span class="muted">${p.n} çekim · ${esc(range(p))}${p.location ? ' · 📍 ' + esc(p.location) : ''}</span></span>${p.quote_id && p.undated ? '<span class="pill" title="Onaylanan tekliften açılan taslak plan">Taslak · tekliften</span>' : ''}${p.undated ? `<span class="pill w" title="Tarihi belirlenecek çekim">${p.undated} tarihsiz</span>` : ''}${p.done ? `<span class="pill g">${p.done} çekildi</span>` : ''}</a>`).join('')}</div>
     ${list.length > 6 ? `<button class="btn s" onclick="sessionStorage.plansAll='${open ? '0' : '1'}';route()">${open ? 'Daha az göster' : `Tümünü göster (${list.length})`}</button>` : ''}</div>`;
 }
 
@@ -710,14 +753,15 @@ async function shootPlanPage(id) {
   <p class="muted" style="margin:4px 0 12px">“PDF olarak gönder” markaya yalnızca bu planı gösteren özel bir bağlantı oluşturur (Infy ve marka logosu, kampanya, konum, çekim tablosu; fiyat ve iç not yok). <a href="/api/shoot-plans/${P.id}/preview" target="_blank" rel="noopener">Önizle</a>${W ? ` · <button class="linkbtn" onclick="A.planCanva(${P.id},this)">Canva'da düzenle</button>` : ''}</p>
   <div class="cvst" data-kind="shoot_plan" data-ref="${P.id}"></div>
   <div id="sform"></div>
-  <div class="card"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Çekimler</h3>${W ? `<button class="btn p" onclick="A.shootPlan()">+ Influencer ekle</button><button class="btn" onclick="A.shootNew('')">+ Tek çekim</button>` : ''}</div>
+  <div class="card"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Çekimler</h3>${P.quote_id && active.some((r) => !r.date) ? '<span class="pill" title="Onaylanan tekliften açıldı; tarih ve saatleri girip düzenleyin">Taslak · tekliften</span>' : ''}</div>
     ${rows.length ? `<table class="sptab plantab"><tr><th>Influencer</th><th>Tarih</th><th>Başlangıç</th><th>Bitiş</th><th>Durum</th><th>Mekan</th>${W ? '<th></th>' : ''}</tr>
     ${rows.map((s) => `<tr data-id="${s.id}" class="${s.status === 'iptal' ? 'off' : ''}"><td><div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar({ name: s.influencer || s.title, photo_url: s.influencer_photo })}<div><b>${s.influencer_id ? `<a href="#/influencer/${s.influencer_id}/cekimler">${esc(s.influencer)}</a>` : esc(s.title || '')}</b><div>${hlink(s)}${s.followers != null ? ` <span class="muted">· ${numf(s.followers)}</span>` : ''}</div></div></div></td>
       ${W ? `<td><input type="date" data-f="date" value="${esc(s.date || '')}" aria-label="Çekim tarihi"></td><td><input type="time" data-f="start_time" value="${esc(s.start_time || '')}" aria-label="Başlangıç saati"></td><td><input type="time" data-f="end_time" value="${esc(s.end_time || '')}" aria-label="Bitiş saati"></td>
       <td><select data-f="status" aria-label="Durum">${Object.entries(SH_ST).map(([k, [t]]) => `<option value="${k}" ${s.status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td>`
       : `<td>${s.date ? esc(shootDay(s.date, true)) : '<span class="pill w">Belirlenecek</span>'}</td><td>${esc(s.start_time || '—')}</td><td>${esc(s.end_time || '—')}</td><td><span class="pill ${SH_ST[s.status]?.[1] || ''}">${esc(SH_ST[s.status]?.[0] || s.status)}</span></td>`}
       <td class="muted">${esc(s.location || '—')}</td>${W ? `<td class="nw"><button class="btn s p" onclick="A.planRowSave(${s.id},this)">Kaydet</button> <button class="btn s" onclick="A.shootEdit(${s.id})">Düzenle</button> <button class="btn s" onclick="A.shootDel(${s.id})" aria-label="Çekimi sil">Sil</button></td>` : ''}</tr>`).join('')}</table>`
-    : `<p class="muted">Bu planda henüz çekim yok.${W ? ' “+ Influencer ekle” ile listeden seçip tarih ve saatleri girin.' : ''}</p>`}</div>
+    : `<p class="muted">Bu planda henüz çekim yok.${W ? ' Aşağıdaki “+ Influencer ekle” ile havuzdan seçip tarih ve saatleri girin.' : ''}</p>`}
+    ${W ? `<div class="row planadd"><button class="btn p" onclick="A.planAddInf()">+ Influencer ekle</button><button class="btn" onclick="A.shootNew('')">+ Tek çekim</button><span class="muted">Eklenen influencerlar tarihsiz gelir; tarih ve saati satırda girip “Kaydet”e bas.</span></div>` : ''}</div>
   ${W ? `<form class="card form" id="plf"><h3 style="grid-column:1/-1;margin:0">Plan bilgileri</h3>
     <label>Plan adı<input name="title" value="${esc(P.title)}" required></label>
     <label>Kampanya<select name="campaign_id"><option value="">—</option>${opt(camps.filter((c) => c.brand_id === P.brand_id), P.campaign_id)}</select></label>
@@ -1821,6 +1865,7 @@ async function proposalPage(id) {
     payment_terms: existing?.payment_terms ?? defPay,
     valid_until: existing?.valid_until || new Date(Date.now() + 15 * 864e5).toISOString().slice(0, 10),
     items: existing?.items || [],
+    target_budget: existing?.target_budget ?? '',
     brandsL,
     infsL,
   };
@@ -1893,6 +1938,9 @@ function renderProposalEditor() {
       <label>Teklif geçerlilik tarihi<input type="date" value="${esc(S.valid_until)}" onchange="PROP_STATE.valid_until=this.value"></label>
       <label style="justify-content:end"><span><input type="checkbox" ${S.service_fee_included ? 'checked' : ''} onchange="PROP_STATE.service_fee_included=this.checked;renderProposalEditor()"> Hizmet bedeli satış fiyatına dahil (ikinci kez ekleme)</span></label>
     </div>
+    <div class="qcbud" style="margin:10px 0"><label for="pTB"><b>Toplu satış bütçesi</b> <span class="muted">(KDV hariç, markanın ödeyeceği toplam)</span></label>
+      <div class="row" style="margin:4px 0 0"><input id="pTB" type="number" min="0" step="1000" value="${esc(S.target_budget ?? '')}" placeholder="ör. 250000" style="max-width:220px" onchange="PROP_STATE.target_budget=this.value;renderProposalEditor()"><button type="button" class="btn s" onclick="A.propFit()">Satırlara dağıt</button><span class="muted">${tbDiffHtml(net, +S.target_budget || 0, S.currency)}</span></div>
+      <div class="muted" style="margin-top:4px">“Satırlara dağıt” influencer başına satış fiyatlarını bu toplama göre ayarlar (satış yoksa alışa, o da yoksa içerik adedine orantılı).</div></div>
     <label style="display:block;margin-top:8px"><span class="muted">Ödeme koşulları (her satır koşullar slaytında ayrı madde olur)</span>
       <textarea rows="3" oninput="PROP_STATE.payment_terms=this.value">${esc(S.payment_terms)}</textarea>
     </label>
@@ -1951,6 +1999,14 @@ A.propAddInf = (id) => {
   PROP_STATE.items.push({ influencer_id: id, reels: 1, story: 0, tiktok: 0, youtube: 0, sell_price: prR?.sell_price || 0, buy_price: prR?.buy_price || 0 });
   renderProposalEditor();
 };
+A.propFit = () => {
+  const S = PROP_STATE; const tb = +S.target_budget || 0; if (!tb) return toast('Önce toplu satış bütçesini yaz'); if (!S.items.length) return toast('Önce influencer ekle');
+  const rows = S.items.map((x) => ({ x, qty: 1, unit_price: +x.sell_price || 0, unit_cost: +x.buy_price || 0 }));
+  if (rows.every((r) => !r.unit_price && !r.unit_cost)) rows.forEach((r) => { r.unit_cost = ['reels', 'story', 'post', 'tiktok', 'youtube', 'collab', 'etkinlik'].reduce((a, k) => a + (+r.x[k] || 0), 0) || 1; }); // adede orantılı
+  fitRows(rows, S.service_fee_included ? tb : tb / (1 + (+S.service_fee_pct || 0) / 100));
+  rows.forEach((r) => { r.x.sell_price = r.unit_price; });
+  const y = window.scrollY; renderProposalEditor(); window.scrollTo(0, y); toast('Toplu bütçe influencerlara dağıtıldı — kaydetmeyi unutma');
+};
 A.propSetItem = (idx, key, val) => { PROP_STATE.items[idx][key] = Number(val) || 0; renderProposalEditor(); };
 A.propDelItem = (idx) => { PROP_STATE.items.splice(idx, 1); renderProposalEditor(); };
 A.propLivePreview = async () => {
@@ -2000,8 +2056,8 @@ async function quotes(_id, _sub, qs = {}) {
   const tur = qs.tur || ''; const bid = qs.marka || '';
   const brandsSeen = new Map([...rows.map((q) => [q.brand_id, q.brand]), ...props.filter((p) => p.brand_id).map((p) => [p.brand_id, p.brand_name])]);
   const items = [
-    ...rows.map((q) => ({ kind: 'teklif', id: q.id, brand_id: q.brand_id, brand: q.brand, name: q.package_name, version: q.version, status: q.status, approved_at: q.approved_at, net: q.net, currency: q.currency, at: q.created_at, href: '#/quote/' + q.id, extra: q.proposals.length ? `<a class="pill" href="#/proposal/${q.proposals[0].id}" title="Bu tekliften üretilen PDF sunum">PDF v${q.proposals[0].version}</a>` : '', influencers: q.influencers })),
-    ...props.map((p) => ({ kind: 'sunum', id: p.id, brand_id: p.brand_id, brand: p.brand_name, name: p.title, version: p.version, status: p.quote_id && p.quote_status ? p.quote_status : p.status === 'onaylandi' ? 'onaylandı' : p.status === 'reddedildi' ? 'reddedildi' : 'bekliyor', pquote: p.quote_status ? p.quote_id : null, net: p.net_total, currency: p.currency, at: p.created_at, href: '#/proposal/' + p.id, extra: `<a class="btn s" target="_blank" rel="noopener" href="/api/proposals/${p.id}/preview">Önizle</a> <a class="btn s" href="/api/proposals/${p.id}/pdf">PDF</a>${p.quote_id ? ` <a class="pill" href="#/quote/${p.quote_id}">teklif</a>` : ''}`, influencers: p.unique_influencers })),
+    ...rows.map((q) => ({ kind: 'teklif', id: q.id, brand_id: q.brand_id, brand: q.brand, name: q.package_name, version: q.version, status: q.status, approved_at: q.approved_at, net: q.net, target: q.target_budget, currency: q.currency, at: q.created_at, href: '#/quote/' + q.id, extra: q.proposals.length ? `<a class="pill" href="#/proposal/${q.proposals[0].id}" title="Bu tekliften üretilen PDF sunum">PDF v${q.proposals[0].version}</a>` : '', influencers: q.influencers })),
+    ...props.map((p) => ({ kind: 'sunum', id: p.id, brand_id: p.brand_id, brand: p.brand_name, name: p.title, version: p.version, status: p.quote_id && p.quote_status ? p.quote_status : p.status === 'onaylandi' ? 'onaylandı' : p.status === 'reddedildi' ? 'reddedildi' : 'bekliyor', pquote: p.quote_status ? p.quote_id : null, net: p.net_total, target: p.target_budget, currency: p.currency, at: p.created_at, href: '#/proposal/' + p.id, extra: `<a class="btn s" target="_blank" rel="noopener" href="/api/proposals/${p.id}/preview">Önizle</a> <a class="btn s" href="/api/proposals/${p.id}/pdf">PDF</a>${p.quote_id ? ` <a class="pill" href="#/quote/${p.quote_id}">teklif</a>` : ''}`, influencers: p.unique_influencers })),
   ].filter((x) => (!tur || (tur === 'sunum' ? x.kind === 'sunum' : x.kind === 'teklif')) && (!bid || +x.brand_id === +bid)).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   const go = (t, b) => `#/quotes${[t ? 'tur=' + t : '', b ? 'marka=' + b : ''].filter(Boolean).join('&').replace(/^/, (m) => m ? '?' : '')}`;
   const link = (t, label) => `<a href="${go(t, bid)}" class="${tur === t ? 'on' : ''}">${label}</a>`;
@@ -2012,7 +2068,7 @@ async function quotes(_id, _sub, qs = {}) {
     <select onchange="location.hash=this.dataset.base+(this.value?(this.dataset.base.includes('?')?'&':'?')+'marka='+this.value:'')" data-base="${go(tur, '')}" aria-label="Marka filtresi"><option value="">Tüm markalar</option>${[...brandsSeen].map(([id, n]) => `<option value="${id}" ${+bid === +id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
   ${can('quote.w') ? bsBar('quotes', 'teklif/sunum') : ''}
   ${items.length ? `<div class="scroll"><table><tr>${can('quote.w') ? `<th>${bsAllBox('quotes', items.map((x) => (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id))}</th>` : ''}<th>Tür</th><th>Marka</th><th>Paket / başlık</th><th>Sürüm</th><th class="n">Üretici</th><th class="n">KDV hariç</th><th>Durum</th><th>Tarih</th><th></th></tr>
-  ${items.map((x) => `<tr>${can('quote.w') ? `<td>${bsBox('quotes', (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id, x.name)}</td>` : ''}<td><span class="kind ${x.kind}">${x.kind === 'teklif' ? 'Teklif' : 'PDF sunum'}</span></td><td>${esc(x.brand || '—')}</td><td><a href="${x.href}">${esc(x.name)}</a></td><td>v${x.version}</td><td class="n">${x.influencers ?? '—'}</td><td class="n">${money(x.net, x.currency)}</td><td>${x.kind === 'teklif' ? qStatusSel(x.id, x.status, x.approved_at ? 'onay ' + new Date(x.approved_at).toLocaleDateString('tr-TR') : x.status === 'gönderildi' ? 'gönderildi' : '') : x.pquote ? qStatusSel(x.pquote, x.status, `<a href="#/quote/${x.pquote}">teklifin durumu</a>`) : pStatusSel(x.id, x.status)}</td><td>${x.at ? new Date(x.at).toLocaleDateString('tr-TR') : ''}</td><td style="white-space:nowrap">${x.extra}</td></tr>`).join('')}</table></div>` : '<p class="muted">Bu filtrede teklif yok.</p>'}`);
+  ${items.map((x) => `<tr>${can('quote.w') ? `<td>${bsBox('quotes', (x.kind === 'teklif' ? 'quote:' : 'proposal:') + x.id, x.name)}</td>` : ''}<td><span class="kind ${x.kind}">${x.kind === 'teklif' ? 'Teklif' : 'PDF sunum'}</span></td><td>${esc(x.brand || '—')}</td><td><a href="${x.href}">${esc(x.name)}</a></td><td>v${x.version}</td><td class="n">${x.influencers ?? '—'}</td><td class="n">${money(x.net, x.currency)}${x.target ? `<div class="muted" title="Toplu satış bütçesi (KDV hariç)">bütçe ${money(x.target, x.currency)}</div>` : ''}</td><td>${x.kind === 'teklif' ? qStatusSel(x.id, x.status, x.approved_at ? 'onay ' + new Date(x.approved_at).toLocaleDateString('tr-TR') : x.status === 'gönderildi' ? 'gönderildi' : '') : x.pquote ? qStatusSel(x.pquote, x.status, `<a href="#/quote/${x.pquote}">teklifin durumu</a>`) : pStatusSel(x.id, x.status)}</td><td>${x.at ? new Date(x.at).toLocaleDateString('tr-TR') : ''}</td><td style="white-space:nowrap">${x.extra}</td></tr>`).join('')}</table></div>` : '<p class="muted">Bu filtrede teklif yok.</p>'}`);
   if (qs.yeni && can('quote.w')) A.qcOpen();
   ioAppend('quotes', { label: 'Tüm teklifler: satırlar (influencer · içerik · adet · fiyat) ve özet', upload: can('quote.w'), note: 'Her satır bir influencer içeriği: Marka, Paket, Kullanıcı adı, İçerik, Adet, Birim satış. Aynı marka + paket satırları tek teklif olur ve “Bekliyor” durumunda açılır.' });
 }
@@ -2027,12 +2083,12 @@ function qStatusSel(id, s, sub = '') {
 }
 A.qStatus = async (id, sel) => {
   const v = sel.value, old = sel.dataset.old;
-  if (v === 'onaylandi' && !confirm('Teklif onaylansın mı?\n\nKampanya açılır ve teklifteki influencer maliyetleri Finans › Influencer ödemelerine “bekliyor” olarak düşer.')) { sel.value = old; return; }
+  if (v === 'onaylandi' && !confirm('Teklif onaylansın mı?\n\nKampanya açılır, teklifteki influencer maliyetleri Finans › Influencer ödemelerine “bekliyor” olarak düşer; teklifteki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluşur.')) { sel.value = old; return; }
   if (old === 'onaylandi' && !confirm('Onay geri alınsın mı? (Kampanya açıldıysa önce kampanyanın silinmesi gerekir.)')) { sel.value = old; return; }
   sel.disabled = true;
   try {
     const r = await api(`/quotes/${id}/status`, { body: { status: v === 'onaylandi' ? 'onaylandı' : v } });
-    toast(v === 'onaylandi' ? `Onaylandı${r.campaign_created ? ' · kampanya açıldı' : ''}${r.payables?.created ? ` · ${r.payables.created} influencer ödemesi eklendi` : ''}` : QST_TR[v]);
+    if (v === 'onaylandi') approvedToast(r); else toast(QST_TR[v]);
     route();
   } catch (e) { sel.value = old; sel.disabled = false; throw e; }
 };
@@ -2069,24 +2125,43 @@ async function quote(id) {
   <form id="qe"><div class="form card"><label>Para birimi<select name="currency" ${dis}>${['TRY', 'EUR', 'USD'].map((x) => `<option ${x === c ? 'selected' : ''}>${x}</option>`)}</select></label>
   <label>Ajans hizmet bedeli %<input name="service_fee_pct" type="number" step="0.01" value="${q.service_fee_pct}" ${dis}></label><label>İndirim (tutar)<input name="discount" type="number" value="${q.discount}" ${dis}></label><label>KDV %<input name="vat_pct" type="number" value="${q.vat_pct}" ${dis}></label>
   <label>Vade<input name="payment_term" value="${esc(q.payment_term)}" ${dis}></label><label>Teklif geçerliliği<input type="date" name="valid_until" value="${esc(q.valid_until)}" ${dis}></label><label>Reklam kullanım süresi (ay)<input name="ad_usage_months" type="number" value="${q.ad_usage_months ?? ''}" ${dis}></label></div>
+  <div class="qcbud" style="margin:10px 0"><label for="qTB"><b>Toplu satış bütçesi</b> <span class="muted">(KDV hariç, markanın ödeyeceği toplam)</span></label>
+    <div class="row" style="margin:4px 0 0"><input id="qTB" name="target_budget" type="number" min="0" step="1000" value="${q.target_budget ?? ''}" placeholder="ör. 250000" style="max-width:220px" ${dis}>${ed ? `<button type="button" class="btn s" onclick="A.qFit()">Satırlara dağıt</button>` : ''}<span class="muted" id="qTBd">${tbDiffHtml(T.net, +q.target_budget || 0, c)}</span></div>
+    ${ed ? '<div class="muted" style="margin-top:4px">“Satırlara dağıt” birim satış fiyatlarını bu toplama göre ayarlar (satış fiyatı yoksa alışa orantılı); sonra “Kaydet ve hesapla”.</div>' : ''}</div>
   <table id="ql"><tr><th>Üretici</th><th>Kalem</th><th class="n">Adet</th><th class="n">Birim satış</th>${sc ? '<th class="n">Birim alış (iç)</th>' : ''}<th class="n">Tutar</th><th>Müşteri notu</th><th></th></tr>
-  ${q.lines.map((l) => `<tr data-id="${l.id}" data-inf="${l.influencer_id ?? ''}"><td>${l.influencer_id ? `<div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar({ name: l.influencer, photo_url: l.influencer_photo })}<span><a href="#/influencer/${l.influencer_id}">${esc(l.influencer || '—')}</a>${l.influencer_handle ? `<div>${hlink({ handle: l.influencer_handle, platform: 'instagram' })}</div>` : ''}</span></div>` : '—'}</td><td><select name="item_type" ${dis}>${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}" ${k === l.item_type ? 'selected' : ''}>${v}</option>`)}</select></td><td class="n"><input name="qty" type="number" value="${l.qty}" style="width:60px" ${dis}></td><td class="n"><input name="unit_price" type="number" value="${l.unit_price}" style="width:110px" ${dis}></td>${sc ? `<td class="n"><input name="unit_cost" type="number" value="${l.unit_cost}" style="width:110px" ${dis}></td>` : ''}<td class="n">${money(l.qty * l.unit_price, c)}</td><td><input name="client_note" value="${esc(l.client_note)}" ${dis}></td><td>${ed ? `<button type="button" class="btn s" onclick="A.dupLine(this)">+</button><button type="button" class="btn s" onclick="this.closest('tr').remove()">×</button>` : ''}</td></tr>`).join('')}</table>
+  ${q.lines.map((l) => `<tr data-id="${l.id}" data-inf="${l.influencer_id ?? ''}"><td>${l.influencer_id ? `<div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar({ name: l.influencer, photo_url: l.influencer_photo })}<span><a href="#/influencer/${l.influencer_id}">${esc(l.influencer || '—')}</a>${l.influencer_handle ? `<div>${hlink({ handle: l.influencer_handle, platform: 'instagram' })}</div>` : ''}</span></div>` : '—'}</td><td><select name="item_type" ${dis}>${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}" ${k === l.item_type ? 'selected' : ''}>${v}</option>`)}</select></td><td class="n"><input name="qty" type="number" value="${l.qty}" style="width:60px" ${dis}></td><td class="n"><input name="unit_price" type="number" value="${l.unit_price}" style="width:110px" ${dis}></td>${sc ? `<td class="n"><input name="unit_cost" type="number" value="${l.unit_cost}" style="width:110px" ${dis}></td>` : ''}<td class="n qamt">${money(l.qty * l.unit_price, c)}</td><td><input name="client_note" value="${esc(l.client_note)}" ${dis}></td><td>${ed ? `<button type="button" class="btn s" onclick="A.dupLine(this)">+</button><button type="button" class="btn s" onclick="this.closest('tr').remove()">×</button>` : ''}</td></tr>`).join('')}</table>
   <div class="row"><label class="grow">Müşteri notu<textarea name="client_notes" ${dis}>${esc(q.client_notes || '')}</textarea></label><label class="grow">İç not (dışa aktarılmaz)<textarea name="internal_notes" ${dis}>${esc(q.internal_notes || '')}</textarea></label></div>
   ${ed ? '<button class="btn p">Kaydet ve hesapla</button>' : ''}</form>
   <div class="kpi" style="margin-top:12px"><div>Ara toplam<b>${money(T.subtotal, c)}</b></div><div>Hizmet bedeli<b>${money(T.fee, c)}</b></div><div>İndirim<b>${money(T.discount, c)}</b></div><div>KDV hariç toplam<b>${money(T.net, c)}</b></div><div>KDV<b>${money(T.vat, c)}</b></div><div>Genel toplam<b>${money(T.total, c)}</b></div>${sc ? `<div>Influencer maliyeti (iç)<b>${money(T.cost, c)}</b></div>${T.withholding ? `<div>Stopaj (iç)<b>${money(T.withholding, c)}</b><span class="muted">istisna/gider pusulası</span></div>` : ''}<div>Ajans marjı (iç)<b>${money(T.margin, c)}</b></div>` : ''}</div>
   <div class="row" style="margin-top:12px">${can('quote.w') ? `<button class="btn" onclick="A.qv(${q.id})">Yeni sürüm</button><button class="btn" onclick="A.qalt(${q.id})">Alternatif paket</button>` : ''}${q.status === 'taslak' && can('quote.w') ? `<button class="btn" onclick="A.qsend(${q.id})">Gönderildi işaretle</button>` : ''}
   ${q.status !== 'onaylandı' && can('quote.approve') ? `<button class="btn p" onclick="A.qok(${q.id})">Teklifi onayla</button>` : ''}${q.status !== 'onaylandı' && q.status !== 'reddedildi' && can('quote.w') ? `<button class="btn" onclick="A.qrej(${q.id})">Reddedildi</button>` : ''}
   ${q.status === 'onaylandı' ? (q.campaign ? `<a class="btn p" href="#/campaign/${q.campaign.id}">Kampanyaya git</a>` : can('campaign.w') ? `<button class="btn p" onclick="A.qconv(${q.id})">Kampanyaya dönüştür</button>` : '') : ''}
+  ${q.shoot_plan ? `<a class="btn" href="#/shoot-plan/${q.shoot_plan.id}">Çekim planı${q.shoot_plan.undated ? ` <span class="pill w">${q.shoot_plan.undated} tarihsiz</span>` : ''}</a>` : ''}${q.report ? `<a class="btn" href="#/report/${q.report.id}">Rapor ${q.report.status === 'gonderildi' ? '' : '<span class="pill w">taslak</span>'}</a>` : ''}
   ${q.approved_at ? `<span class="muted">v${q.version} onay tarihi: ${new Date(q.approved_at).toLocaleString('tr-TR')}</span>` : ''}</div>`);
   $('#qlf').onsubmit = async (e) => { e.preventDefault(); await qlSave(id); toast('Sunum ayarları kaydedildi'); };
   $('#qlMode').onchange = () => { $('#qlPrev').href = `/api/quotes/${id}/list/preview?mode=${$('#qlMode').value}`; A.cvRefresh(); };
   $('#qlPrev').href = `/api/quotes/${id}/list/preview?mode=${$('#qlMode').value}`;
+  if (ed) $('#qe').oninput = () => qTbUpdate(c);
   $('#qe').onsubmit = async (e) => {
-    e.preventDefault(); const f = formData(e.target);
+    e.preventDefault();
+    { const tb = +($('#qTB')?.value || 0), net = qPageNet(); if (ed && tb && Math.abs(net - tb) > 1 && confirm(`Toplu satış bütçesi ${money(tb, c)}, satırların KDV hariç toplamı ${money(net, c)}. Satış fiyatları toplu bütçeye göre dağıtılıp öyle kaydedilsin mi? (İptal: satır fiyatlarıyla kaydedilir)`)) A.qFit(true); }
+    const f = formData(e.target);
     f.lines = [...document.querySelectorAll('#ql tr[data-id]')].map((tr) => ({ id: +tr.dataset.id, influencer_id: tr.dataset.inf ? +tr.dataset.inf : null, ...Object.fromEntries([...tr.querySelectorAll('input,select')].map((i) => [i.name, i.value])) }));
     await api('/quotes/' + id, { method: 'PUT', body: f }); toast('Teklif kaydedildi'); route();
   };
 }
+// Teklif sayfasında toplu satış bütçesi: satırları formdan okur, KDV hariç toplamı canlı hesaplar, “Satırlara dağıt” birim fiyatları ayarlar (kayıt “Kaydet ve hesapla” ile)
+const qPageRows = () => [...document.querySelectorAll('#ql tr[data-id]')].map((tr) => ({ tr, qty: +tr.querySelector('[name=qty]').value || 0, unit_price: +tr.querySelector('[name=unit_price]').value || 0, unit_cost: +(tr.querySelector('[name=unit_cost]')?.value || 0) }));
+function qPageNet() { const f = $('#qe'); const sub = qPageRows().reduce((a, r) => a + r.qty * r.unit_price, 0); return sub * (1 + (+f.service_fee_pct.value || 0) / 100) - (+f.discount.value || 0); }
+function qTbUpdate(cur) { const d = $('#qTBd'); if (d) d.innerHTML = tbDiffHtml(qPageNet(), +($('#qTB')?.value || 0), cur); qPageRows().forEach((r) => { const a = r.tr.querySelector('.qamt'); if (a) a.textContent = money(r.qty * r.unit_price, cur); }); }
+A.qFit = (silent) => {
+  const f = $('#qe'); const tb = +($('#qTB')?.value || 0); if (!tb) return toast('Önce toplu satış bütçesini yaz');
+  const rows = qPageRows(); if (!rows.length) return toast('Teklifte satır yok');
+  if (!fitRows(rows, (tb + (+f.discount.value || 0)) / (1 + (+f.service_fee_pct.value || 0) / 100))) return toast('Dağıtılacak satır yok');
+  rows.forEach((r) => { r.tr.querySelector('[name=unit_price]').value = r.unit_price; });
+  qTbUpdate(f.currency.value);
+  if (!silent) toast('Toplu bütçe satırlara dağıtıldı — kontrol edip “Kaydet ve hesapla”ya bas', 5000);
+};
 // Teklif sunum listesi: ayarları kaydet → önizle / indir / markaya özel bağlantı
 const qlSave = async (id) => { const f = formData($('#qlf')); if (can('quote.w')) await api(`/quotes/${id}/presentation`, { method: 'PUT', body: f }); return f.pres_price_mode || 'satir_toplam'; };
 A.qlDown = async (id) => { const m = await qlSave(id); location.href = `/api/quotes/${id}/list/pdf?mode=${encodeURIComponent(m)}`; toast('PDF hazırlanıyor…'); A.cvSoon(); };
@@ -2100,9 +2175,14 @@ A.dupLine = (b) => { const tr = b.closest('tr'); const n = tr.cloneNode(true); n
 A.qv = async (id) => { const r = await api(`/quotes/${id}/version`, { body: {} }); location.hash = '#/quote/' + r.id; };
 A.qalt = async (id) => { const n = prompt('Alternatif paket adı', 'Paket B'); if (n) { const r = await api(`/quotes/${id}/version`, { body: { package_name: n } }); location.hash = '#/quote/' + r.id; } };
 A.qsend = async (id) => { await api(`/quotes/${id}/send`, { body: {} }); route(); };
-A.qok = async (id) => { if (confirm('Bu teklif sürümü onaylanacak.\n\nKampanya açılır ve teklifteki influencer maliyetleri Finans › Influencer ödemelerine düşer. Emin misiniz?')) { const r = await api(`/quotes/${id}/approve`, { body: {} }); toast(`Onaylandı${r.campaign_created ? ' · kampanya açıldı' : ''}${r.payables?.created ? ` · ${r.payables.created} influencer ödemesi eklendi` : ''}`); route(); } };
+A.qok = async (id) => { if (confirm('Bu teklif sürümü onaylanacak.\n\nKampanya açılır, teklifteki influencer maliyetleri Finans › Influencer ödemelerine düşer; teklifteki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluşur. Emin misiniz?')) { const r = await api(`/quotes/${id}/approve`, { body: {} }); approvedToast(r); route(); } };
+// Onay sonucu: kampanya, influencer ödemeleri, taslak çekim planı ve taslak rapor
+function approvedToast(r) {
+  toast(`Onaylandı${r.campaign_created ? ' · kampanya açıldı' : ''}${r.payables?.created ? ` · ${r.payables.created} influencer ödemesi eklendi` : ''}${r.shoot_plan?.created ? ` · taslak çekim planı (${r.shoot_plan.n} influencer)` : ''}${r.report?.created ? ` · taslak rapor (${r.report.n} influencer)` : ''}`, 7000);
+  if (r.draft_warnings?.length) toast('⚠ ' + r.draft_warnings.join(' · '), 10000);
+}
 A.qrej = async (id) => { if (confirm('Teklif “Reddedildi” olarak işaretlensin mi?')) { await api(`/quotes/${id}/status`, { body: { status: 'reddedildi' } }); toast('Reddedildi'); route(); } };
-A.qconv = async (id) => { const r = await api(`/quotes/${id}/convert`, { body: {} }); location.hash = '#/campaign/' + r.id; };
+A.qconv = async (id) => { const r = await api(`/quotes/${id}/convert`, { body: {} }); approvedToast({ ...r, campaign_created: true }); location.hash = '#/campaign/' + r.id; };
 let QCHECK_STATE = null;
 A.openQuoteCheck = async (qid) => {
   const el = $('#qcheck'); if (!el) return;
@@ -3615,7 +3695,7 @@ function renderComposer() {
     <label>Vade<input value="${esc(QC.payment_term)}" oninput="A.qcF('payment_term',this.value)"></label>
     <label>Reklam kullanım süresi (ay)<input type="number" min="0" value="${QC.ad_usage_months}" oninput="A.qcF('ad_usage_months',+this.value)"></label>
   </div>
-  <div class="qcbud"><label for="qcTB"><b>Toplu bütçe</b> <span class="muted">(KDV hariç, markanın ödeyeceği toplam)</span></label>
+  <div class="qcbud"><label for="qcTB"><b>Toplu satış bütçesi</b> <span class="muted">(KDV hariç, markanın ödeyeceği toplam; teklifle birlikte kaydedilir)</span></label>
     <div class="row" style="margin:4px 0 0"><input id="qcTB" type="number" min="0" step="1000" value="${QC.target}" placeholder="${b?.est_budget ? 'Markanın tahmini bütçesi: ' + b.est_budget : 'ör. 120000'}" oninput="A.qcF('target',this.value,'t')" style="max-width:220px"><button type="button" class="btn s" onclick="A.qcFit()">Satırlara dağıt</button><span class="muted">Kâr bu tutardan tüm maliyetler düşülerek hesaplanır. “Satırlara dağıt” birim satış fiyatlarını bu toplama göre ayarlar (teklif bu fiyatlarla kaydedilir).</span></div></div>
   <div class="kpi" id="qctot" style="margin-top:10px">${qcTotHtml(T, cur, b)}</div>
   ${QC.showCost ? `<div id="qccost">${qcCostHtml(T, cur)}</div>` : ''}
@@ -3722,25 +3802,30 @@ A.qcBuild = () => {
 };
 A.qcAddLine = () => { QC.lines.push({ influencer_id: null, item_type: 'reklam_hakki', qty: 1, unit_price: 0 }); renderComposer(); };
 A.qcTot = () => { const T = qcTotals(); QC.lines.forEach((l, i) => { const c = $('#qclt' + i); if (c) c.textContent = money((+l.qty || 0) * (+l.unit_price || 0), QC.currency); }); $('#qctot').innerHTML = qcTotHtml(T, QC.currency, QC.brands.find((x) => x.id === +QC.brand_id)); const cc = $('#qccost'); if (cc) cc.innerHTML = qcCostHtml(T, QC.currency); };
+// Toplu satış bütçesini satırlara dağıt (teklif oluşturucu, teklif sayfası, PDF sunum ortak): satış fiyatı varsa ona, yoksa alışa, o da yoksa adede orantılı;
+// 100'e yuvarlanır, kalan fark en büyük satıra yazılır, ara toplam wantSub'a tam eşit olur. rows: [{ qty, unit_price, unit_cost }] → yerinde değişir
+function fitRows(rows, wantSub) {
+  const w = (l) => (+l.qty || 0) * (+l.unit_price || 0);
+  const wc = (l) => (+l.qty || 0) * (+l.unit_cost || 0);
+  const basis = rows.some((l) => w(l) > 0) ? w : rows.some((l) => wc(l) > 0) ? wc : (l) => +l.qty || 0;
+  const tot = rows.reduce((a, l) => a + basis(l), 0); if (!tot) return false;
+  rows.forEach((l) => { if (basis(l) > 0 && +l.qty) l.unit_price = Math.max(0, Math.round(wantSub * basis(l) / tot / l.qty / 100) * 100); });
+  const sub = rows.reduce((a, l) => a + w(l), 0); const big = rows.filter((l) => +l.qty && basis(l) > 0).sort((a, c) => w(c) - w(a))[0];
+  if (big && Math.abs(wantSub - sub) >= 0.01) big.unit_price = Math.round((+big.unit_price + (wantSub - sub) / big.qty) * 100) / 100;
+  return true;
+}
+const tbDiffHtml = (net, target, cur) => !target ? '' : Math.abs(net - target) < 0.5 ? `<span style="color:#17633a">Satırların KDV hariç toplamı toplu bütçeye eşit</span>` : `Satırların KDV hariç toplamı ${money(net, cur)} · fark <b style="color:${net > target ? '#b0162f' : '#17633a'}">${net > target ? '+' : ''}${money(net - target, cur)}</b>`;
 A.qcFit = () => {
   const target = +QC.target; if (!target) return toast('Önce toplu bütçeyi yaz');
   if (!QC.lines.length) return toast('Bütçede satır yok');
-  // Toplu bütçeyi (KDV hariç) satırlara dağıt: satış fiyatı varsa ona, yoksa alışa, o da yoksa eşit oranda; 100'e yuvarla, kuruş farkı en büyük satıra
-  const wantSub = (target + (+QC.discount || 0)) / (1 + (+QC.service_fee_pct || 0) / 100);
-  const w = (l) => (+l.qty || 0) * (+l.unit_price || 0);
-  const wc = (l) => (+l.qty || 0) * (+l.unit_cost || 0);
-  const basis = QC.lines.some((l) => w(l) > 0) ? w : QC.lines.some((l) => wc(l) > 0) ? wc : (l) => +l.qty || 0;
-  const tot = QC.lines.reduce((a, l) => a + basis(l), 0); if (!tot) return toast('Dağıtılacak satır yok');
-  QC.lines.forEach((l) => { if (basis(l) > 0 && +l.qty) l.unit_price = Math.max(0, Math.round(wantSub * basis(l) / tot / l.qty / 100) * 100); });
-  const sub = QC.lines.reduce((a, l) => a + w(l), 0); const big = QC.lines.filter((l) => +l.qty).sort((a, c) => w(c) - w(a))[0];
-  if (big && Math.abs(wantSub - sub) >= 0.01) big.unit_price = Math.round((+big.unit_price + (wantSub - sub) / big.qty) * 100) / 100;
+  if (!fitRows(QC.lines, (target + (+QC.discount || 0)) / (1 + (+QC.service_fee_pct || 0) / 100))) return toast('Dağıtılacak satır yok');
   renderComposer(); toast('Toplu bütçe satırlara dağıtıldı — gerekirse satır satır düzelt');
 };
 A.qcSave = async (btn) => {
   { const T = qcTotals(); const tb = +QC.target; if (tb && Math.abs(T.net - tb) > 1 && confirm(`Toplu bütçe ${money(tb, QC.currency)}, satırların toplamı ${money(T.net, QC.currency)}. Satış fiyatları toplu bütçeye göre dağıtılıp öyle kaydedilsin mi? (İptal: satır fiyatlarıyla kaydedilir)`)) A.qcFit(); btn = $('#qcsave') || btn; }
   btn.disabled = true; btn.textContent = 'Kaydediliyor…';
   try {
-    const r = await api('/quotes/compose', { body: { brand_id: +QC.brand_id, influencer_ids: [...QC.selected], lines: QC.lines, package_name: QC.package_name, currency: QC.currency, service_fee_pct: QC.service_fee_pct, discount: QC.discount, vat_pct: QC.vat_pct, payment_term: QC.payment_term, ad_usage_months: QC.ad_usage_months, client_notes: QC.client_notes } });
+    const r = await api('/quotes/compose', { body: { brand_id: +QC.brand_id, influencer_ids: [...QC.selected], lines: QC.lines, target_budget: QC.target || null, package_name: QC.package_name, currency: QC.currency, service_fee_pct: QC.service_fee_pct, discount: QC.discount, vat_pct: QC.vat_pct, payment_term: QC.payment_term, ad_usage_months: QC.ad_usage_months, client_notes: QC.client_notes } });
     toast('Teklif oluşturuldu' + (r.warnings.length ? ' · ' + r.warnings[0] : ''));
     if (QC.makeCanva) {
       btn.textContent = 'Canva’da sunum hazırlanıyor…';

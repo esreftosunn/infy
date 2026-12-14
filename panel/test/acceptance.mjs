@@ -235,6 +235,22 @@ assert.equal((await call('own', `/quotes/${qid}/convert`, {})).s, 409);
 assert.equal((await call('own', `/quotes/${qid}/status`, { status: 'bekliyor' })).s, 409);
 { const pl = (await call('own', '/payables')).d; const rows = pl.rows || pl; assert.ok(rows.some((r) => r.campaign_id === camp && r.source === 'teklif' && r.status === 'bekliyor'), 'ödeme listede bekliyor olmalı'); }
 ok('Onaylanan teklif kampanyayı açtı ve influencer maliyetleri Influencer ödemelerine düştü; aynı onaydan ikinci kampanya ve kampanyalı onayın geri alınması engellendi');
+// Onaylanan teklifteki influencerlarla taslak çekim planı (tarihsiz çekimler) ve taslak rapor (boş satırlar)
+{ assert.ok(apr.d.shoot_plan?.created && apr.d.shoot_plan.n === 5, 'onayda taslak çekim planı açılmalı');
+  const sp = (await call('own', '/shoot-plans/' + apr.d.shoot_plan.id)).d;
+  assert.equal(sp.plan.quote_id, qid); assert.equal(sp.plan.campaign_id, camp); assert.equal(sp.rows.length, 5);
+  assert.ok(sp.rows.every((r) => !r.date && !r.start_time && r.status === 'planlandi'), 'çekim tarihleri boş olmalı');
+  assert.deepEqual(new Set(sp.rows.map((r) => r.influencer_id)), new Set(five));
+  assert.ok(apr.d.report?.created && apr.d.report.n >= 1, 'onayda taslak rapor açılmalı');
+  const rp = (await call('own', '/reports/' + apr.d.report.id)).d;
+  assert.equal(rp.status, 'taslak'); assert.equal(rp.campaign?.id, camp);
+  assert.ok(rp.posts.length === apr.d.report.n && rp.posts.every((x) => !x.shortcode && x.views == null && x.likes == null && five.includes(x.influencer_id)), 'rapor satırları boş olmalı');
+  const qv = (await call('own', '/quotes/' + qid)).d; assert.equal(qv.shoot_plan.id, apr.d.shoot_plan.id); assert.equal(qv.shoot_plan.undated, 5); assert.equal(qv.report.id, apr.d.report.id);
+  // Tarih sonradan girilir (düzenlenebilir taslak)
+  assert.equal((await call('own', '/shoots/' + sp.rows[0].id, { date: '2027-01-12', start_time: '11:00' }, 'PUT')).s, 200);
+  assert.equal((await call('own', '/shoot-plans/' + sp.plan.id)).d.rows.filter((r) => r.date).length, 1);
+  assert.equal((await call('own', '/shoots/' + sp.rows[0].id, { date: '', start_time: '' }, 'PUT')).s, 200); }
+ok('Onaylanan teklifteki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluştu; sonradan düzenlenebiliyor');
 // 6. Teslimatlar: 1 Reels + 2 Story ayrı kayıt
 let c = (await call('own', '/campaigns/' + camp)).d;
 const firstDel = c.deliverables.filter((d) => d.influencer_id === five[0]);
@@ -702,7 +718,7 @@ ok('Canva: şablonlar, kampanya dosyası bağlantısı ve slayt sırasıyla sunu
   const pr2 = (await call('own', '/proposals', {
     group_id: pr1.group_id, brand_id: pBrand, brand_name: 'Mavi Dalga Kozmetik', brand_logo_url: logoUrl,
     title: 'Mavi Dalga Yaz Kampanyası', currency: 'TRY', vat_mode: 'excluded', vat_pct: 20,
-    service_fee_pct: 20, service_fee_included: true, valid_until: '2027-02-20',
+    service_fee_pct: 20, service_fee_included: true, valid_until: '2027-02-20', target_budget: 145000,
     items: [
       { influencer_id: p1, reels: 1, story: 1, sell_price: 60000, buy_price: 32000 },
       { influencer_id: p2, reels: 1, story: 1, sell_price: 50000, buy_price: 26000 },
@@ -710,6 +726,7 @@ ok('Canva: şablonlar, kampanya dosyası bağlantısı ve slayt sırasıyla sunu
     ],
   })).d;
   assert.equal(pr2.version, 2);
+  assert.equal(pr2.target_budget, 145000); assert.equal((await call('own', '/proposals')).d.find((x) => x.id === pr2.id).target_budget, 145000); assert.equal(pr1.target_budget ?? null, null);
   { // Bağımsız PDF sunum durumu: Bekliyor başlar, Onaylandı/Reddedildi; tüm sürümler aynı durumda, yeni sürüm durumu taşır
     const L = async () => (await call('own', '/proposals')).d.filter((x) => x.group_id === pr1.group_id);
     assert.ok((await L()).every((x) => x.status === 'bekliyor'));
@@ -1133,7 +1150,8 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const brands = (await call('own', '/brands')).d; const br = brands[0];
   assert.equal((await call('pm', '/quotes/compose', { brand_id: br.id, influencer_ids: [], lines: [] })).s, 400);
   assert.equal((await call('pm', '/quotes/compose', { brand_id: br.id, influencer_ids: [five[0]], lines: [{ influencer_id: five[1], item_type: 'reels', qty: 1, unit_price: 100 }] })).s, 400); // seçilmemiş üretici
-  const comp = await call('pm', '/quotes/compose', { brand_id: br.id, influencer_ids: [five[0], five[2]], package_name: 'Kış Paketi', service_fee_pct: 10, discount: 1000, vat_pct: 20,
+  assert.equal((await call('pm', '/quotes/compose', { brand_id: br.id, influencer_ids: [five[0]], target_budget: -5, lines: [{ influencer_id: five[0], item_type: 'reels', qty: 1, unit_price: 100 }] })).s, 400); // negatif toplu bütçe
+  const comp = await call('pm', '/quotes/compose', { brand_id: br.id, influencer_ids: [five[0], five[2]], package_name: 'Kış Paketi', service_fee_pct: 10, discount: 1000, vat_pct: 20, target_budget: 90000,
     lines: [{ influencer_id: five[0], item_type: 'reels', qty: 2, unit_price: 35000, unit_cost: 1 }, { influencer_id: five[2], item_type: 'story', qty: 3, unit_price: 0 }, { influencer_id: null, item_type: 'reklam_hakki', qty: 1, unit_price: 5000 }] });
   assert.equal(comp.s, 200); assert.equal(comp.d.version, 1); assert.equal(comp.d.warnings.length, 1);
   const cq = (await call('own', '/quotes/' + comp.d.id)).d;
@@ -1148,6 +1166,14 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   // Bütçe revizyonu (taslakta) ve tekliften Canva sunumu
   await call('own', '/quotes/' + comp.d.id, { ...cq, lines: cq.lines.map((l) => ({ ...l, unit_price: l.item_type === 'story' ? 4000 : l.unit_price })) }, 'PUT');
   assert.equal((await call('own', '/quotes/' + comp.d.id)).d.totals.subtotal, 87000);
+  { // Toplu satış bütçesi teklifle saklanır; teklif sayfasında değişir, listede görünür, yeni sürüme taşınır
+    const q1 = (await call('own', '/quotes/' + comp.d.id)).d; assert.equal(q1.target_budget, 90000);
+    assert.equal((await call('own', '/quotes/' + comp.d.id, { ...q1, target_budget: 95000 }, 'PUT')).s, 200);
+    assert.equal((await call('own', '/quotes/' + comp.d.id)).d.target_budget, 95000); assert.equal((await call('own', '/quotes/' + comp.d.id)).d.totals.subtotal, 87000, 'bütçe alanı satırları değiştirmez');
+    assert.equal((await call('own', '/quotes')).d.find((x) => x.id === comp.d.id).target_budget, 95000);
+    assert.equal((await call('own', '/quotes/' + comp.d.id, { ...q1, target_budget: 'abc' }, 'PUT')).s, 400);
+    const v2 = (await call('own', `/quotes/${comp.d.id}/version`, {})).d.id; assert.equal((await call('own', '/quotes/' + v2)).d.target_budget, 95000);
+    await call('own', '/bulk-delete', { items: [{ kind: 'quote', id: v2 }] }); }
   CV.autofills.length = 0;
   const qaf = (await call('own', `/quotes/${comp.d.id}/canva/autofill`, {})).d; assert.equal(qaf.designs.length, 1); assert.equal(qaf.designs[0].status, 'success');
   assert.ok(CV.autofills[0].title.includes('Kış Paketi') && !/\bv\d/.test(CV.autofills[0].title), 'sürüm eki yok'); assert.ok(!/unit_cost|buy_price/.test(JSON.stringify(CV.autofills)) && !JSON.stringify(CV.autofills).includes(listBuy.toLocaleString('tr-TR') + ','));

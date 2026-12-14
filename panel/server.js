@@ -81,6 +81,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!cols('proposals').has('quote_id')) db.exec('ALTER TABLE proposals ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE SET NULL');
   if (!cols('proposals').has('status')) db.exec("ALTER TABLE proposals ADD COLUMN status TEXT DEFAULT 'bekliyor'"); // PDF sunum durumu: bekliyor | onaylandi | reddedildi
   if (!cols('proposals').has('status_at')) db.exec('ALTER TABLE proposals ADD COLUMN status_at TEXT');
+  if (!cols('proposals').has('target_budget')) db.exec('ALTER TABLE proposals ADD COLUMN target_budget REAL'); // toplu satış bütçesi (KDV hariç)
   if (!cols('canva_designs').has('quote_id')) db.exec('ALTER TABLE canva_designs ADD COLUMN quote_id INTEGER REFERENCES quotes(id) ON DELETE CASCADE');
   if (!cols('parasut_transactions').has('match_auto')) db.exec('ALTER TABLE parasut_transactions ADD COLUMN match_auto INTEGER'); // 1 = otomatik eşleşti, -1 = geri alındı (bir daha otomatik eşlenmez)
   if (!cols('posts').has('shoot_id')) db.exec('ALTER TABLE posts ADD COLUMN shoot_id INTEGER'); // çekim takviminden otomatik paylaşım
@@ -102,8 +103,9 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!cols('report_posts').has('story_views')) db.exec('ALTER TABLE report_posts ADD COLUMN story_views INTEGER'); // hikâye görüntülenme (rapor)
   { const cd = cols('canva_designs'); for (const [c, t] of [['ref_kind', 'TEXT'], ['ref_id', 'INTEGER'], ['content_hash', 'TEXT']]) if (!cd.has(c)) db.exec(`ALTER TABLE canva_designs ADD COLUMN ${c} ${t}`); } // belgelerin otomatik Canva kopyaları
   if (!cols('shoots').has('plan_id')) db.exec('ALTER TABLE shoots ADD COLUMN plan_id INTEGER REFERENCES shoot_plans(id) ON DELETE SET NULL'); // çekim planı (marka bazlı liste)
+  if (!cols('shoot_plans').has('quote_id')) db.exec('ALTER TABLE shoot_plans ADD COLUMN quote_id INTEGER'); // onaylanan tekliften açılan taslak plan
   { const qc = cols('quotes'); for (const c of ['pres_campaign', 'pres_location', 'pres_maps_url', 'pres_price_mode']) if (!qc.has(c)) db.exec(`ALTER TABLE quotes ADD COLUMN ${c} TEXT`); }
-  { const qc = cols('quotes'); if (!qc.has('rejected_at')) db.exec('ALTER TABLE quotes ADD COLUMN rejected_at TEXT'); } // teklif sunum listesi
+  { const qc = cols('quotes'); if (!qc.has('rejected_at')) db.exec('ALTER TABLE quotes ADD COLUMN rejected_at TEXT'); if (!qc.has('target_budget')) db.exec('ALTER TABLE quotes ADD COLUMN target_budget REAL'); } // teklif sunum listesi
   const ucols = cols('users');
   if (!ucols.has('must_change_pw')) db.exec('ALTER TABLE users ADD COLUMN must_change_pw INTEGER DEFAULT 0');
   if (!ucols.has('pw_changed_at')) db.exec('ALTER TABLE users ADD COLUMN pw_changed_at TEXT');
@@ -1124,7 +1126,9 @@ function quoteFull(u, q) {
     (SELECT a.url FROM accounts a WHERE a.influencer_id=l.influencer_id ORDER BY CASE a.platform WHEN 'instagram' THEN 0 ELSE 1 END, a.id LIMIT 1) influencer_url FROM quote_lines l LEFT JOIN influencers i ON i.id=l.influencer_id WHERE quote_id=? ORDER BY l.id`, q.id);
   const t = quoteTotals(q, lines);
   if (!can(u, 'inf.cost')) delete t.cost; else { t.withholding = withholdingCost(lines); t.margin = r2(t.net - t.cost - t.withholding); }
-  return { ...q, lines: stripCost(u, lines), totals: t, brand: one('SELECT id,name FROM brands WHERE id=?', q.brand_id), campaign: one('SELECT id FROM campaigns WHERE quote_id=?', q.id), proposals: all('SELECT id, version, created_at FROM proposals WHERE quote_id=? ORDER BY version DESC', q.id), versions: all('SELECT id,version,status,approved_at FROM quotes WHERE opportunity_id=? AND package_name=? ORDER BY version', q.opportunity_id, q.package_name), packages: all('SELECT id,package_name,version,status FROM quotes WHERE opportunity_id=? ORDER BY package_name,version', q.opportunity_id) };
+  return { ...q, lines: stripCost(u, lines), totals: t, brand: one('SELECT id,name FROM brands WHERE id=?', q.brand_id), campaign: one('SELECT id FROM campaigns WHERE quote_id=?', q.id),
+    shoot_plan: one("SELECT p.id, (SELECT COUNT(*) FROM shoots s WHERE s.plan_id=p.id AND s.date IS NULL AND s.status<>'iptal') undated FROM shoot_plans p WHERE p.quote_id=? AND p.ws=?", q.id, q.ws) || null,
+    report: one('SELECT id, status FROM reports WHERE quote_id=? AND ws=?', q.id, q.ws) || null, proposals: all('SELECT id, version, created_at FROM proposals WHERE quote_id=? ORDER BY version DESC', q.id), versions: all('SELECT id,version,status,approved_at FROM quotes WHERE opportunity_id=? AND package_name=? ORDER BY version', q.opportunity_id, q.package_name), packages: all('SELECT id,package_name,version,status FROM quotes WHERE opportunity_id=? ORDER BY package_name,version', q.opportunity_id) };
 }
 R('POST', '/api/quotes', ({ u, ws, body }) => {
   need(u, 'quote.w'); const s = owned('shortlists', body.shortlist_id, ws); const b = one('SELECT * FROM brands WHERE id=?', s.brand_id);
@@ -1156,6 +1160,8 @@ R('GET', '/api/influencer-quote-prices', ({ u, ws }) => {
   }
   return out;
 });
+// Toplu satış bütçesi (KDV hariç, markanın ödeyeceği toplam): boş/0 → null; negatif olamaz
+function targetBudget(v) { if (v === undefined || v === null || v === '') return null; const n = num(v); if (n == null || !Number.isFinite(n) || !/\d/.test(String(v))) throw new HttpErr(400, 'Toplu satış bütçesi sayı olmalı'); if (n < 0) throw new HttpErr(400, 'Toplu satış bütçesi negatif olamaz'); return n ? r2(n) : null; }
 R('POST', '/api/quotes/compose', ({ u, ws, body }) => {
   need(u, 'quote.w');
   const b = owned('brands', body.brand_id, ws);
@@ -1185,8 +1191,8 @@ R('POST', '/api/quotes/compose', ({ u, ws, body }) => {
     const slId = run('INSERT INTO shortlists(ws,brand_id,opportunity_id,name,created_at) VALUES(?,?,?,?,?)', ws, b.id, opp.id, `${b.name} · ${pkg} (${new Date().toLocaleDateString('tr-TR')})`, now()).lastInsertRowid;
     for (const iid of infIds) run('INSERT OR IGNORE INTO shortlist_items(shortlist_id,influencer_id) VALUES(?,?)', slId, iid);
     const v = (one('SELECT MAX(version) v FROM quotes WHERE opportunity_id=? AND package_name=?', opp.id, pkg)?.v || 0) + 1;
-    const id = run('INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      ws, b.id, opp.id, slId, pkg, v, ['TRY', 'EUR', 'USD'].includes(body.currency) ? body.currency : b.currency || 'TRY', fee, disc, vat, String(body.payment_term || '30 gün'), body.valid_until || addDays(15), num(body.ad_usage_months) ?? 3, String(body.client_notes || ''), String(body.internal_notes || ''), 'taslak', u.id, now()).lastInsertRowid;
+    const id = run('INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at,target_budget) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      ws, b.id, opp.id, slId, pkg, v, ['TRY', 'EUR', 'USD'].includes(body.currency) ? body.currency : b.currency || 'TRY', fee, disc, vat, String(body.payment_term || '30 gün'), body.valid_until || addDays(15), num(body.ad_usage_months) ?? 3, String(body.client_notes || ''), String(body.internal_notes || ''), 'taslak', u.id, now(), targetBudget(body.target_budget)).lastInsertRowid;
     for (const l of clean) run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) VALUES(?,?,?,?,?,?,?)', id, l.inf, l.item_type, l.qty, l.price, l.cost, l.note);
     run("UPDATE opportunities SET stage='teklif' WHERE id=?", opp.id);
     db.exec('COMMIT');
@@ -1198,7 +1204,7 @@ R('POST', '/api/quotes/compose', ({ u, ws, body }) => {
 R('GET', '/api/quotes', ({ ws }) => all('SELECT q.*, b.name brand, b.logo_url FROM quotes q JOIN brands b ON b.id=q.brand_id WHERE q.ws=? ORDER BY q.id DESC', ws).map((q) => {
   const t = quoteTotals(q, all('SELECT qty, unit_price, unit_cost FROM quote_lines WHERE quote_id=?', q.id));
   return { id: q.id, version: q.version, package_name: q.package_name, status: q.status, currency: q.currency, approved_at: q.approved_at, created_at: q.created_at, brand_id: q.brand_id, brand: q.brand, logo_url: q.logo_url,
-    net: t.net, total: t.total, influencers: one('SELECT COUNT(DISTINCT influencer_id) n FROM quote_lines WHERE quote_id=? AND influencer_id IS NOT NULL', q.id).n,
+    net: t.net, total: t.total, target_budget: q.target_budget ?? null, influencers: one('SELECT COUNT(DISTINCT influencer_id) n FROM quote_lines WHERE quote_id=? AND influencer_id IS NOT NULL', q.id).n,
     proposals: all('SELECT id, version FROM proposals WHERE quote_id=? ORDER BY version DESC', q.id) };
 }));
 // Tekliften Infy PDF sunum teklifi (16:9) üret: satırlar üretici bazında toplanır, her üretimde aynı grupta yeni sürüm
@@ -1222,10 +1228,10 @@ R('POST', '/api/quotes/:id/proposal', ({ u, ws, p, body }) => {
   const groupId = 'quote-' + q.id;
   const version = (one('SELECT MAX(version) v FROM proposals WHERE ws=? AND group_id=?', ws, groupId)?.v || 0) + 1;
   const items = [...byInf.values()]; // alış fiyatı sunucudaki teklif satırından gelir; okurken yetkiye göre gizlenir
-  const id = run(`INSERT INTO proposals(ws,group_id,version,brand_id,brand_name,brand_logo_url,title,subtitle,currency,vat_mode,vat_pct,service_fee_pct,service_fee_included,payment_terms,valid_until,terms_bullets,items_json,created_by,created_at,quote_id)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  const id = run(`INSERT INTO proposals(ws,group_id,version,brand_id,brand_name,brand_logo_url,title,subtitle,currency,vat_mode,vat_pct,service_fee_pct,service_fee_included,payment_terms,valid_until,terms_bullets,items_json,created_by,created_at,quote_id,target_budget)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ws, groupId, version, brand.id, brand.name, brand.logo_url || null, `${brand.name} · ${q.package_name}`, 'Sunum Dosyası', q.currency || 'TRY', 'excluded', q.vat_pct ?? 20, q.service_fee_pct || 0, 0,
-    [`Ödeme vadesi: ${q.payment_term || '30 gün'}.`, q.ad_usage_months ? `Reklam kullanım hakkı: ${q.ad_usage_months} ay.` : ''].filter(Boolean).join('\n'), q.valid_until || '', null, JSON.stringify(items), u.id, now(), q.id).lastInsertRowid;
+    [`Ödeme vadesi: ${q.payment_term || '30 gün'}.`, q.ad_usage_months ? `Reklam kullanım hakkı: ${q.ad_usage_months} ay.` : ''].filter(Boolean).join('\n'), q.valid_until || '', null, JSON.stringify(items), u.id, now(), q.id, q.target_budget ?? null).lastInsertRowid;
   audit(u, ws, 'PDF sunum oluştur (tekliften)', 'teklif', q.id, { proposal_id: id, version });
   return { id, version, warnings };
 });
@@ -1233,7 +1239,7 @@ R('GET', '/api/quotes/:id', ({ u, ws, p }) => quoteFull(u, owned('quotes', p.id,
 R('PUT', '/api/quotes/:id', ({ u, ws, p, body }) => {
   need(u, 'quote.w'); const q = owned('quotes', p.id, ws);
   if (!['taslak', 'Fiyat teyidi bekliyor'].includes(q.status)) throw new HttpErr(409, 'Gönderilmiş/onaylanmış teklif değiştirilemez — yeni sürüm oluşturun');
-  run('UPDATE quotes SET currency=?,service_fee_pct=?,discount=?,vat_pct=?,payment_term=?,valid_until=?,ad_usage_months=?,client_notes=?,internal_notes=? WHERE id=?', body.currency, num(body.service_fee_pct) || 0, num(body.discount) || 0, num(body.vat_pct) ?? 20, body.payment_term, body.valid_until, num(body.ad_usage_months), body.client_notes || '', body.internal_notes || '', q.id);
+  run('UPDATE quotes SET currency=?,service_fee_pct=?,discount=?,vat_pct=?,payment_term=?,valid_until=?,ad_usage_months=?,client_notes=?,internal_notes=?,target_budget=? WHERE id=?', body.currency, num(body.service_fee_pct) || 0, num(body.discount) || 0, num(body.vat_pct) ?? 20, body.payment_term, body.valid_until, num(body.ad_usage_months), body.client_notes || '', body.internal_notes || '', body.target_budget !== undefined ? targetBudget(body.target_budget) : q.target_budget, q.id);
   if (Array.isArray(body.lines)) {
     const old = Object.fromEntries(all('SELECT * FROM quote_lines WHERE quote_id=?', q.id).map((l) => [l.id, l]));
     run('DELETE FROM quote_lines WHERE quote_id=?', q.id);
@@ -1248,7 +1254,7 @@ R('POST', '/api/quotes/:id/version', ({ u, ws, p, body }) => {
   need(u, 'quote.w'); const q = owned('quotes', p.id, ws);
   const pkg = body.package_name || q.package_name;
   const v = (one('SELECT MAX(version) v FROM quotes WHERE opportunity_id=? AND package_name=?', q.opportunity_id, pkg).v || 0) + 1;
-  const id = run('INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at) SELECT ws,brand_id,opportunity_id,shortlist_id,?,?,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,\'taslak\',?,? FROM quotes WHERE id=?', pkg, v, u.id, now(), q.id).lastInsertRowid;
+  const id = run('INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at,target_budget) SELECT ws,brand_id,opportunity_id,shortlist_id,?,?,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,\'taslak\',?,?,target_budget FROM quotes WHERE id=?', pkg, v, u.id, now(), q.id).lastInsertRowid;
   run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) SELECT ?,influencer_id,item_type,qty,unit_price,unit_cost,client_note FROM quote_lines WHERE quote_id=?', id, q.id);
   audit(u, ws, 'yeni sürüm', 'teklif', id, { from: q.id, version: v }); return { id };
 });
@@ -1266,7 +1272,20 @@ function approveQuote(u, ws, q) {
   let campaign_id = one('SELECT id FROM campaigns WHERE quote_id=?', q.id)?.id || null, campaign_created = false;
   if (!campaign_id) { campaign_id = convertQuote(u, ws, fresh); campaign_created = true; }
   const pay = FEAT.genQuotePayables ? FEAT.genQuotePayables(u, ws, campaign_id, {}) : { created: 0 };
-  return { ok: true, campaign_id, campaign_created, payables: pay };
+  return { ok: true, campaign_id, campaign_created, payables: pay, ...quoteDrafts(u, ws, fresh, campaign_id) };
+}
+// Onaylanan teklifteki influencerlarla taslak çekim planı (tarihsiz çekimler) ve taslak rapor (boş satırlar); teklif başına bir kez, hata onayı durdurmaz
+function quoteDrafts(u, ws, q, campaign_id) {
+  const ids = [...new Set(all('SELECT influencer_id FROM quote_lines WHERE quote_id=? AND influencer_id IS NOT NULL ORDER BY id', q.id).map((l) => l.influencer_id))];
+  const out = { shoot_plan: null, report: null, draft_warnings: [] };
+  if (!ids.length) return out;
+  const c = campaign_id ? one('SELECT name FROM campaigns WHERE id=?', campaign_id) : null;
+  try { out.shoot_plan = SHOOTS.draftPlanFromQuote?.(u, ws, { quote_id: q.id, brand_id: q.brand_id, campaign_id, influencer_ids: ids, location: q.pres_location, maps_url: q.pres_maps_url }) || null; }
+  catch (e) { out.draft_warnings.push('Çekim planı açılamadı: ' + e.message); }
+  try { out.report = REPORTS.draftFromQuote?.(u, ws, { quote_id: q.id, brand_id: q.brand_id, campaign_id, influencer_ids: ids, title: `${c?.name || one('SELECT name FROM brands WHERE id=?', q.brand_id)?.name || 'Marka'} sonuç raporu` }) || null;
+    if (out.report?.skipped?.length) out.draft_warnings.push(`Instagram hesabı kayıtlı olmayan influencer rapora eklenmedi: ${out.report.skipped.join(', ')}`); }
+  catch (e) { out.draft_warnings.push('Rapor açılamadı: ' + e.message); }
+  return out;
 }
 R('POST', '/api/quotes/:id/approve', ({ u, ws, p }) => { need(u, 'quote.approve'); return approveQuote(u, ws, owned('quotes', p.id, ws)); });
 R('POST', '/api/quotes/:id/status', ({ u, ws, p, body }) => {
@@ -1306,7 +1325,7 @@ R('POST', '/api/quotes/:id/convert', ({ u, ws, p }) => {
   if (ex) throw new HttpErr(409, 'Bu onaydan zaten kampanya oluşturuldu (#' + ex.id + ')');
   const id = convertQuote(u, ws, q);
   const pay = FEAT.genQuotePayables ? FEAT.genQuotePayables(u, ws, id, {}) : null;
-  return { id, payables: pay };
+  return { id, payables: pay, ...quoteDrafts(u, ws, q, id) };
 });
 R('GET', '/api/quotes/:id/export', ({ u, ws, p }) => {
   const q = owned('quotes', p.id, ws); const b = one('SELECT * FROM brands WHERE id=?', q.brand_id);
@@ -3856,7 +3875,7 @@ R('GET', '/api/proposals', ({ u, ws }) => {
       id: p.id, group_id: p.group_id, version: p.version, brand_id: p.brand_id, brand_name: p.brand_name, quote_id: p.quote_id || null,
       status: r.status || 'bekliyor', status_at: r.status_at || null, quote_status: r.quote_id ? one('SELECT status FROM quotes WHERE id=?', r.quote_id)?.status || null : null,
       title: p.title, currency: p.currency, vat_mode: p.vat_mode, valid_until: p.valid_until,
-      unique_influencers: sum.unique_influencers, counts: sum.counts, net_total: sum.net_total, gross_total: sum.gross_total,
+      unique_influencers: sum.unique_influencers, counts: sum.counts, net_total: sum.net_total, gross_total: sum.gross_total, target_budget: r.target_budget ?? null,
       ...(can(u, 'inf.cost') ? { buy_total: sum.buy_total, gross_profit: sum.gross_profit, gross_margin: sum.gross_margin } : {}),
       created_at: p.created_at,
     };
@@ -3917,7 +3936,7 @@ R('POST', '/api/proposals', ({ u, ws, body }) => {
 
   const groupId = body.group_id ? String(body.group_id) : crypto.randomBytes(8).toString('hex');
   const version = (one('SELECT MAX(version) v FROM proposals WHERE ws=? AND group_id=?', ws, groupId)?.v || 0) + 1;
-  const prevRow = body.group_id ? one('SELECT quote_id, items_json FROM proposals WHERE ws=? AND group_id=? ORDER BY version DESC LIMIT 1', ws, groupId) : null;
+  const prevRow = body.group_id ? one('SELECT quote_id, items_json, status, status_at FROM proposals WHERE ws=? AND group_id=? ORDER BY version DESC LIMIT 1', ws, groupId) : null;
   const prevBuy = new Map(J(prevRow?.items_json, []).map((x) => [Number(x.influencer_id), Number(x.buy_price) || 0]));
   const normalizedItems = items.map((it) => {
     const buy = can(u, 'inf.cost') ? (num(it.buy_price) || 0) : (prevBuy.get(Number(it.influencer_id)) || 0); // alış görmeyen rol revize ederken önceki alış korunur
@@ -3936,14 +3955,14 @@ R('POST', '/api/proposals', ({ u, ws, body }) => {
   const logoUrl = body.brand_logo_url !== undefined ? (body.brand_logo_url || null) : (brand?.logo_url || null);
   if (brand && logoUrl && logoUrl !== brand.logo_url) run('UPDATE brands SET logo_url=? WHERE id=?', logoUrl, brand.id);
 
-  const id = run(`INSERT INTO proposals(ws,group_id,version,brand_id,brand_name,brand_logo_url,title,subtitle,currency,vat_mode,vat_pct,service_fee_pct,service_fee_included,payment_terms,valid_until,terms_bullets,items_json,created_by,created_at,quote_id)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  const id = run(`INSERT INTO proposals(ws,group_id,version,brand_id,brand_name,brand_logo_url,title,subtitle,currency,vat_mode,vat_pct,service_fee_pct,service_fee_included,payment_terms,valid_until,terms_bullets,items_json,created_by,created_at,quote_id,target_budget)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ws, groupId, version, brand?.id || null, brandName, logoUrl, title, body.subtitle || 'Sunum Dosyası',
     body.currency || 'TRY', body.vat_mode === 'included' ? 'included' : 'excluded', num(body.vat_pct) ?? 20,
     num(body.service_fee_pct) ?? 20, body.service_fee_included === false ? 0 : 1,
     body.payment_terms ?? DEFAULT_TERMS.payment_terms, body.valid_until || null,
     Array.isArray(body.terms_bullets) && body.terms_bullets.length ? JSON.stringify(body.terms_bullets) : null,
-    JSON.stringify(normalizedItems), u.id, now(), prevRow?.quote_id || null).lastInsertRowid;
+    JSON.stringify(normalizedItems), u.id, now(), prevRow?.quote_id || null, targetBudget(body.target_budget)).lastInsertRowid;
   if (prevRow?.status && prevRow.status !== 'bekliyor') run('UPDATE proposals SET status=?, status_at=? WHERE id=?', prevRow.status, prevRow.status_at, id); // yeni sürüm grubun durumunu taşır
 
   const prop = proposalObjFromRow(one('SELECT * FROM proposals WHERE id=?', id));

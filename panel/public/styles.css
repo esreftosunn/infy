@@ -597,3 +597,8 @@ h1 .qst{font-size:14px;margin-left:6px}
 .cchip input{margin:0;width:auto;min-height:0;display:inline-block}
 .lbl{display:block;font-size:13px;font-weight:600;margin-bottom:4px}
 @media (max-width:900px){.cchip{min-height:36px}}
+/* Çekim planı: listenin altında influencer ekle + arama/havuz penceresi */
+.planadd{margin-top:12px;padding-top:12px;border-top:1px solid var(--b);gap:8px}
+.modal.pickmodal{max-width:720px}
+.pickmodal .pmlist{max-height:min(52vh,520px);overflow:auto;border:1px solid var(--b);border-radius:10px}
+@media (max-width:900px){.modal.pickmodal{max-height:94vh}.pickmodal .pmlist{max-height:56vh}}

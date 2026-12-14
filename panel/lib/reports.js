@@ -39,7 +39,8 @@ export function registerReports(ctx) {
   { const rc = new Set(all('PRAGMA table_info(reports)').map((c) => c.name));
     if (!rc.has('status')) { run("ALTER TABLE reports ADD COLUMN status TEXT DEFAULT 'taslak'"); run("UPDATE reports SET status='gonderildi'"); }
     if (!rc.has('sent_at')) run('ALTER TABLE reports ADD COLUMN sent_at TEXT');
-    if (!rc.has('fetched_at')) run('ALTER TABLE reports ADD COLUMN fetched_at TEXT'); }
+    if (!rc.has('fetched_at')) run('ALTER TABLE reports ADD COLUMN fetched_at TEXT');
+    if (!rc.has('quote_id')) run('ALTER TABLE reports ADD COLUMN quote_id INTEGER'); } // onaylanan tekliften açılan taslak rapor
   const markSent = (u, ws, r, how) => { if (r.status !== 'gonderildi') { run("UPDATE reports SET status='gonderildi', sent_at=?, updated_at=? WHERE id=?", now(), now(), r.id); audit(u, ws, 'markaya gönder', 'rapor', r.id, { how }); } };
 
   // ---------- Ölçüm yardımcıları ----------
@@ -71,7 +72,8 @@ export function registerReports(ctx) {
   // ---------- Geçmiş veri: raporlardaki videolar + kampanya içeriklerinde girilen performans ----------
   function historyPosts(ws) {
     const fromReports = all(`SELECT p.*, r.brand_id, r.campaign_id, r.title report_title, COALESCE(p.posted_at, r.period_end, substr(r.created_at,1,10)) d
-      FROM report_posts p JOIN reports r ON r.id=p.report_id WHERE r.ws=?`, ws).map((p) => ({ ...p, source: 'rapor', date: p.d }));
+      FROM report_posts p JOIN reports r ON r.id=p.report_id WHERE r.ws=?`, ws).map((p) => ({ ...p, source: 'rapor', date: p.d }))
+      .filter((p) => RMETRICS.some((k) => p[k] != null)); // veri girilmemiş satır (ör. onaylı tekliften açılan taslak rapor) geçmişe sayılmaz
     const seen = new Set(fromReports.map((p) => p.shortcode).filter(Boolean));
     const fromDeliv = [];
     for (const d of all(`SELECT d.id, d.influencer_id, d.link, d.metrics, d.publish_date, d.type, c.brand_id, c.id campaign_id, c.name campaign FROM deliverables d JOIN campaigns c ON c.id=d.campaign_id WHERE c.ws=? AND d.metrics IS NOT NULL AND d.metrics<>'' AND d.metrics<>'{}'`, ws)) {
@@ -559,5 +561,20 @@ ${v.notes_method.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></
     return { __pdf: pdf, filename: `${v.brand?.name || 'marka'}-${v.title}.pdf`.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ._-]+/g, '_') };
   });
 
-  return { igStatus, historyPosts, overview };
+  // Onaylanan tekliften taslak rapor: teklifteki her influencer için boş (veri girilmemiş) bir satır; video bağlantıları ve sonuçlar sonra girilir. Teklif başına bir kez.
+  function draftFromQuote(u, ws, { quote_id, brand_id, campaign_id, influencer_ids, title }) {
+    const ex = one('SELECT id FROM reports WHERE ws=? AND quote_id=?', ws, quote_id);
+    if (ex) return { id: ex.id, created: false, n: one('SELECT COUNT(*) n FROM report_posts WHERE report_id=?', ex.id).n, skipped: [] };
+    if (!brand_id || !influencer_ids?.length) return null;
+    const rows = []; const skipped = [];
+    for (const iid of influencer_ids) { try { rows.push(cleanPost({ influencer_id: iid }, ws)); } catch { skipped.push(one('SELECT name FROM influencers WHERE id=?', iid)?.name || '#' + iid); } }
+    if (!rows.length) return { id: null, created: false, n: 0, skipped };
+    const id = run("INSERT INTO reports(ws,brand_id,campaign_id,title,notes,created_by,created_at,updated_at,status,quote_id) VALUES(?,?,?,?,?,?,?,?,'taslak',?)",
+      ws, brand_id, campaign_id || null, String(title || '').slice(0, 200) || `${one('SELECT name FROM brands WHERE id=?', brand_id)?.name || 'Marka'} sonuç raporu`, '', u.id, now(), now(), quote_id).lastInsertRowid;
+    rows.forEach((c, i) => run('INSERT INTO report_posts(report_id,sort,url,shortcode,platform,influencer_id,handle,sources,created_at) VALUES(?,?,?,?,?,?,?,?,?)', id, i, c.url, null, c.platform, c.influencer_id, c.handle, '{}', now()));
+    audit(u, ws, 'taslak oluştur (onaylı tekliften)', 'rapor', id, { quote_id, influencers: rows.length, skipped: skipped.length });
+    return { id, created: true, n: rows.length, skipped };
+  }
+
+  return { igStatus, historyPosts, overview, draftFromQuote };
 }
