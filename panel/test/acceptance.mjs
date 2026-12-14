@@ -150,7 +150,7 @@ const metaMock = http.createServer((req, res) => {
     IGCALLS.push({ handle: h, after: after || null });
     const acc = IGDATA[h]; if (!acc) return j(400, { error: { message: 'Invalid user id', code: 110 } });
     const start = after ? +after : 0; const page = acc.media.slice(start, start + 2); const more = start + 2 < acc.media.length;
-    return j(200, { business_discovery: { username: h, followers_count: acc.followers, media: { data: page, paging: more ? { cursors: { after: String(start + 2) }, next: 'http://next' } : { cursors: { after: String(start + 2) } } } }, id: '17841400000000000' });
+    return j(200, { business_discovery: { username: h, name: acc.name || null, followers_count: acc.followers, media: { data: page, paging: more ? { cursors: { after: String(start + 2) }, next: 'http://next' } : { cursors: { after: String(start + 2) } } } }, id: '17841400000000000' });
   }
   const m = /^\/v\d+\.\d+\/(\d+)\/insights/.exec(req.url);
   if (m?.[1] === '1234567890') return j(200, { data: [{ campaign_name: 'Anadolu Sofrası Reklam', spend: '1500.50', impressions: '200000', reach: '90000', clicks: '2500', account_currency: 'TRY', date_start: '2026-11-01', date_stop: '2026-11-20' }] });
@@ -1229,6 +1229,15 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const rn = await call('own', `/influencers/${nobody}/instagram-refresh`, {}); assert.equal(rn.s, 422); assert.match(rn.d.error, /işletme\/içerik üreticisi/);
     assert.equal((await call('own', '/instagram/status')).d.configured, true);
     await call('own', '/bulk-delete', { items: [{ kind: 'influencer', id: nobody }] });
+    // Adı kullanıcı adıyla aynı olan kayıt Instagram'daki görünen adı alır; elle girilmiş ad ezilmez
+    IGDATA.adsizhesap = { followers: 41000, name: 'Sude Ilgın Şak', media: [] };
+    const ad = (await call('own', '/influencers', { name: 'adsizhesap', handle: 'adsizhesap', platform: 'instagram', categories: 'Lifestyle' })).d.id;
+    const ra = await call('own', `/influencers/${ad}/instagram-refresh`, { what: 'followers' }); assert.equal(ra.s, 200, JSON.stringify(ra.d)); assert.equal(ra.d.name, 'Sude Ilgın Şak');
+    assert.equal((await call('own', '/influencers/' + ad)).d.name, 'Sude Ilgın Şak');
+    IGDATA.adsizhesap.name = 'Başka Ad'; await call('own', `/influencers/${ad}/instagram-refresh`, { what: 'followers' }); assert.equal((await call('own', '/influencers/' + ad)).d.name, 'Sude Ilgın Şak');
+    const cats = (await call('own', '/influencer-categories')).d; assert.ok(cats.some((c) => c.name === 'Lifestyle' && c.n >= 1));
+    await call('own', '/bulk-delete', { items: [{ kind: 'influencer', id: ad }] });
+    ok('Instagram güncelle: kullanıcı adıyla kayıtlı influencer görünen adını alır (elle girilen ad korunur); kategori listesi');
   }
   // Doğrulama
   assert.equal((await call('pm', '/reports', { posts: [{ url: 'https://www.instagram.com/reel/AAA111aa/' }] })).s, 400); // marka yok

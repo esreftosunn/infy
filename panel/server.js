@@ -897,6 +897,13 @@ R('GET', '/api/influencers', ({ u, ws, query }) => {
   for (const i of rows) for (const a of i.accounts) if (a.meta_data) { a.meta = 1; delete a.meta_data; } // ayrıntı yalnızca profilde
   return rows;
 });
+// Havuzdaki kategoriler (seçim listeleri için): virgül/; ile ayrılmış değerler tekilleştirilir, en çok kullanılan önce
+R('GET', '/api/influencer-categories', ({ ws }) => {
+  const m = new Map();
+  for (const r of all("SELECT categories FROM influencers WHERE ws=? AND COALESCE(categories,'')<>''", ws))
+    for (const c of String(r.categories).split(/[,;|/]+/).map((x) => x.trim()).filter(Boolean)) { const k = trNorm(c); const e = m.get(k); if (e) e.n++; else m.set(k, { name: c, n: 1 }); }
+  return [...m.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'tr'));
+});
 R('GET', '/api/influencers/:id', ({ u, ws, p }) => infFull(u, owned('influencers', p.id, ws)));
 R('POST', '/api/influencers', async ({ u, ws, body }) => {
   need(u, 'inf.w');
@@ -1113,7 +1120,8 @@ R('DELETE', '/api/shortlists/:id/items/:iid', ({ u, ws, p }) => { need(u, 'short
 
 // Teklifler
 function quoteFull(u, q) {
-  const lines = all('SELECT l.*, i.name influencer FROM quote_lines l LEFT JOIN influencers i ON i.id=l.influencer_id WHERE quote_id=? ORDER BY l.id', q.id);
+  const lines = all(`SELECT l.*, i.name influencer, i.photo_url influencer_photo, (SELECT a.handle FROM accounts a WHERE a.influencer_id=l.influencer_id ORDER BY CASE a.platform WHEN 'instagram' THEN 0 ELSE 1 END, a.id LIMIT 1) influencer_handle,
+    (SELECT a.url FROM accounts a WHERE a.influencer_id=l.influencer_id ORDER BY CASE a.platform WHEN 'instagram' THEN 0 ELSE 1 END, a.id LIMIT 1) influencer_url FROM quote_lines l LEFT JOIN influencers i ON i.id=l.influencer_id WHERE quote_id=? ORDER BY l.id`, q.id);
   const t = quoteTotals(q, lines);
   if (!can(u, 'inf.cost')) delete t.cost; else { t.withholding = withholdingCost(lines); t.margin = r2(t.net - t.cost - t.withholding); }
   return { ...q, lines: stripCost(u, lines), totals: t, brand: one('SELECT id,name FROM brands WHERE id=?', q.brand_id), campaign: one('SELECT id FROM campaigns WHERE quote_id=?', q.id), proposals: all('SELECT id, version, created_at FROM proposals WHERE quote_id=? ORDER BY version DESC', q.id), versions: all('SELECT id,version,status,approved_at FROM quotes WHERE opportunity_id=? AND package_name=? ORDER BY version', q.opportunity_id, q.package_name), packages: all('SELECT id,package_name,version,status FROM quotes WHERE opportunity_id=? ORDER BY package_name,version', q.opportunity_id) };
@@ -3729,7 +3737,10 @@ R('POST', '/api/influencers/:id/instagram-refresh', async ({ u, ws, p, body }) =
   const out = { accounts: [], photo_url: inf.photo_url, errors: [] }; let pic = null;
   for (const a of accs) {
     try {
-      const d = await igDiscover(a.handle, undefined, ws);
+      const d = await igDiscover(a.handle, 'username,name,followers_count,profile_picture_url', ws);
+      // Ad yalnızca boşsa ya da kullanıcı adıyla aynıysa Instagram’daki görünen adla doldurulur (elle girilen ad ezilmez)
+      const nm = String(d.name || '').trim().slice(0, 120); const curN = String(inf.name || '').trim().replace(/^@/, '').toLowerCase();
+      if (nm && !out.name && (!curN || curN === String(a.handle || '').replace(/^@/, '').toLowerCase())) { run('UPDATE influencers SET name=? WHERE id=?', nm, inf.id); out.name = nm; }
       if (what !== 'photo' && Number.isFinite(d.followers_count)) {
         run('UPDATE accounts SET followers=?, metric_source=?, metric_updated=? WHERE id=?', d.followers_count, 'Instagram (Meta)', today(), a.id);
         out.accounts.push({ id: a.id, handle: a.handle, followers: d.followers_count, before: a.followers });

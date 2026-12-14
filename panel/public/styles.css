@@ -588,3 +588,12 @@ h1 .qst{font-size:14px;margin-left:6px}
 .finsync{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-left:auto}
 .finsync .fsl{font-size:13px}
 @media (max-width:900px){.finsync{width:100%;justify-content:space-between;margin-left:0}}
+
+/* Kategori seçici */
+.catpick{border:1px solid var(--line,#e5e1e8);border-radius:10px;padding:8px;background:#fff}
+.cchips{display:flex;flex-wrap:wrap;gap:6px;max-height:160px;overflow:auto}
+.cchip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border:1px solid var(--line,#e5e1e8);border-radius:999px;font-size:13px;cursor:pointer;margin:0;font-weight:500}
+.cchip:has(input:checked){background:#fde8f3;border-color:#db0175;color:#8a0049}
+.cchip input{margin:0;width:auto;min-height:0;display:inline-block}
+.lbl{display:block;font-size:13px;font-weight:600;margin-bottom:4px}
+@media (max-width:900px){.cchip{min-height:36px}}
