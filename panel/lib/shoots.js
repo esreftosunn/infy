@@ -139,16 +139,16 @@ export function registerShoots(ctx) {
   }
   ctx.resolveShootPlan = resolvePlan;
   // Onaylanan tekliften taslak çekim planı: teklifteki her influencer için tarihsiz bir çekim (tarih/saat sonra girilir). Teklif başına bir kez.
-  ctx.draftPlanFromQuote = (u, ws, { quote_id, brand_id, campaign_id, influencer_ids, location, maps_url }) => {
-    const ex = one('SELECT id FROM shoot_plans WHERE ws=? AND quote_id=?', ws, quote_id);
+  ctx.draftPlanFromQuote = (u, ws, { quote_id, proposal_group, brand_id, campaign_id, influencer_ids, location, maps_url, title }) => {
+    const ex = quote_id ? one('SELECT id FROM shoot_plans WHERE ws=? AND quote_id=?', ws, quote_id) : one('SELECT id FROM shoot_plans WHERE ws=? AND proposal_group=?', ws, proposal_group);
     if (ex) return { id: ex.id, created: false, n: one('SELECT COUNT(*) n FROM shoots WHERE plan_id=?', ex.id).n };
     if (!brand_id || !influencer_ids?.length) return null;
     const maps = /^https:\/\//i.test(String(maps_url || '')) ? String(maps_url).slice(0, 500) : '';
     const d = { brand_id, campaign_id: campaign_id || null, location: String(location || '').slice(0, 200), address: '', maps_url: maps, assignee_id: one('SELECT owner_id FROM campaigns WHERE id=?', campaign_id || 0)?.owner_id || null };
-    const planId = createPlan(u, ws, d);
-    run('UPDATE shoot_plans SET quote_id=? WHERE id=?', quote_id, planId);
+    const planId = createPlan(u, ws, d, title);
+    run('UPDATE shoot_plans SET quote_id=?, proposal_group=? WHERE id=?', quote_id || null, proposal_group || null, planId);
     for (const iid of influencer_ids) insertShoot(u, ws, { date: null, start_time: null, end_time: null, influencer_id: iid, campaign_id: d.campaign_id, brand_id, assignee_id: d.assignee_id, status: 'planlandi', title: '', location: d.location, address: '', maps_url: maps, contact: '', notes: '', plan_id: planId });
-    audit(u, ws, 'taslak oluştur (onaylı tekliften)', 'çekim planı', planId, { quote_id, influencers: influencer_ids.length });
+    audit(u, ws, 'taslak oluştur (onaylı tekliften)', 'çekim planı', planId, { quote_id, proposal_group, influencers: influencer_ids.length });
     return { id: planId, created: true, n: influencer_ids.length };
   };
   // Son çekimi silinen/taşınan, içine bilgi girilmemiş plan kendiliğinden kalkar (boş “Marka Çekim Planı” birikmesin)

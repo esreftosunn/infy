@@ -40,7 +40,8 @@ export function registerReports(ctx) {
     if (!rc.has('status')) { run("ALTER TABLE reports ADD COLUMN status TEXT DEFAULT 'taslak'"); run("UPDATE reports SET status='gonderildi'"); }
     if (!rc.has('sent_at')) run('ALTER TABLE reports ADD COLUMN sent_at TEXT');
     if (!rc.has('fetched_at')) run('ALTER TABLE reports ADD COLUMN fetched_at TEXT');
-    if (!rc.has('quote_id')) run('ALTER TABLE reports ADD COLUMN quote_id INTEGER'); } // onaylanan tekliften açılan taslak rapor
+    if (!rc.has('quote_id')) run('ALTER TABLE reports ADD COLUMN quote_id INTEGER');
+    if (!rc.has('proposal_group')) run('ALTER TABLE reports ADD COLUMN proposal_group TEXT'); } // onaylanan tekliften açılan taslak rapor
   const markSent = (u, ws, r, how) => { if (r.status !== 'gonderildi') { run("UPDATE reports SET status='gonderildi', sent_at=?, updated_at=? WHERE id=?", now(), now(), r.id); audit(u, ws, 'markaya gönder', 'rapor', r.id, { how }); } };
 
   // ---------- Ölçüm yardımcıları ----------
@@ -562,17 +563,17 @@ ${v.notes_method.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></
   });
 
   // Onaylanan tekliften taslak rapor: teklifteki her influencer için boş (veri girilmemiş) bir satır; video bağlantıları ve sonuçlar sonra girilir. Teklif başına bir kez.
-  function draftFromQuote(u, ws, { quote_id, brand_id, campaign_id, influencer_ids, title }) {
-    const ex = one('SELECT id FROM reports WHERE ws=? AND quote_id=?', ws, quote_id);
+  function draftFromQuote(u, ws, { quote_id, proposal_group, brand_id, campaign_id, influencer_ids, title }) {
+    const ex = quote_id ? one('SELECT id FROM reports WHERE ws=? AND quote_id=?', ws, quote_id) : one('SELECT id FROM reports WHERE ws=? AND proposal_group=?', ws, proposal_group);
     if (ex) return { id: ex.id, created: false, n: one('SELECT COUNT(*) n FROM report_posts WHERE report_id=?', ex.id).n, skipped: [] };
     if (!brand_id || !influencer_ids?.length) return null;
     const rows = []; const skipped = [];
     for (const iid of influencer_ids) { try { rows.push(cleanPost({ influencer_id: iid }, ws)); } catch { skipped.push(one('SELECT name FROM influencers WHERE id=?', iid)?.name || '#' + iid); } }
     if (!rows.length) return { id: null, created: false, n: 0, skipped };
-    const id = run("INSERT INTO reports(ws,brand_id,campaign_id,title,notes,created_by,created_at,updated_at,status,quote_id) VALUES(?,?,?,?,?,?,?,?,'taslak',?)",
-      ws, brand_id, campaign_id || null, String(title || '').slice(0, 200) || `${one('SELECT name FROM brands WHERE id=?', brand_id)?.name || 'Marka'} sonuç raporu`, '', u.id, now(), now(), quote_id).lastInsertRowid;
+    const id = run("INSERT INTO reports(ws,brand_id,campaign_id,title,notes,created_by,created_at,updated_at,status,quote_id,proposal_group) VALUES(?,?,?,?,?,?,?,?,'taslak',?,?)",
+      ws, brand_id, campaign_id || null, String(title || '').slice(0, 200) || `${one('SELECT name FROM brands WHERE id=?', brand_id)?.name || 'Marka'} sonuç raporu`, '', u.id, now(), now(), quote_id || null, proposal_group || null).lastInsertRowid;
     rows.forEach((c, i) => run('INSERT INTO report_posts(report_id,sort,url,shortcode,platform,influencer_id,handle,sources,created_at) VALUES(?,?,?,?,?,?,?,?,?)', id, i, c.url, null, c.platform, c.influencer_id, c.handle, '{}', now()));
-    audit(u, ws, 'taslak oluştur (onaylı tekliften)', 'rapor', id, { quote_id, influencers: rows.length, skipped: skipped.length });
+    audit(u, ws, 'taslak oluştur (onaylı tekliften)', 'rapor', id, { quote_id, proposal_group, influencers: rows.length, skipped: skipped.length });
     return { id, created: true, n: rows.length, skipped };
   }
 

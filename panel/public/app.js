@@ -1866,6 +1866,7 @@ async function proposalPage(id) {
     valid_until: existing?.valid_until || new Date(Date.now() + 15 * 864e5).toISOString().slice(0, 10),
     items: existing?.items || [],
     target_budget: existing?.target_budget ?? '',
+    status: existing?.status || 'bekliyor', shoot_plan: existing?.shoot_plan || null, report: existing?.report || null,
     brandsL,
     infsL,
   };
@@ -1891,6 +1892,7 @@ function renderProposalEditor() {
     ${S.id ? `<a class="btn" target="_blank" rel="noopener" href="/api/proposals/${S.id}/preview">Tam ekran önizle</a><a class="btn p" href="/api/proposals/${S.id}/pdf">PDF İndir</a>` : ''}
     ${S.quote_id ? `<a class="btn" href="#/quote/${S.quote_id}">Bağlı teklif</a>` : ''}<a class="btn" href="#/quotes">Tüm teklifler</a>
   </div>
+  ${S.id && !S.quote_id ? `<div class="row" style="margin:6px 0">${pStatusSel(S.id, S.status === 'onaylandi' ? 'onaylandı' : S.status)}${S.shoot_plan ? `<a class="btn s" href="#/shoot-plan/${S.shoot_plan.id}">Çekim planı${S.shoot_plan.undated ? ` <span class="pill w">${S.shoot_plan.undated} tarihsiz</span>` : ''}</a>` : ''}${S.report ? `<a class="btn s" href="#/report/${S.report.id}">Rapor${S.report.status === 'gonderildi' ? '' : ' <span class="pill w">taslak</span>'}</a>` : ''}${S.status === 'onaylandi' && (!S.shoot_plan || !S.report) ? `<button class="btn s p" onclick="A.propDrafts(${S.id},this)">Çekim planı ve rapor taslağını oluştur</button>` : ''}</div>` : ''}
   ${S.versions.length ? `<div class="row muted">Sürümler: ${S.versions.map((v) => `<a class="pill ${v.id === S.id ? 'g' : ''}" href="#/proposal/${v.id}">v${v.version} · ${new Date(v.created_at).toLocaleDateString('tr-TR')}</a>`).join('')}</div>` : ''}
 
   <div class="card">
@@ -1999,6 +2001,7 @@ A.propAddInf = (id) => {
   PROP_STATE.items.push({ influencer_id: id, reels: 1, story: 0, tiktok: 0, youtube: 0, sell_price: prR?.sell_price || 0, buy_price: prR?.buy_price || 0 });
   renderProposalEditor();
 };
+A.propDrafts = async (id, btn) => { btn.disabled = true; try { const r = await api(`/proposals/${id}/drafts`, { body: {} }); approvedToast({ ...r, campaign_created: false }); route(); } finally { if (btn.isConnected) btn.disabled = false; } };
 A.propFit = () => {
   const S = PROP_STATE; const tb = +S.target_budget || 0; if (!tb) return toast('Önce toplu satış bütçesini yaz'); if (!S.items.length) return toast('Önce influencer ekle');
   const rows = S.items.map((x) => ({ x, qty: 1, unit_price: +x.sell_price || 0, unit_cost: +x.buy_price || 0 }));
@@ -2099,7 +2102,8 @@ function pStatusSel(id, s) {
 }
 A.pStatus = async (id, sel) => {
   const v = sel.value, old = sel.dataset.old; sel.disabled = true;
-  try { await api(`/proposals/${id}/status`, { body: { status: v } }); toast(QST_TR[v]); route(); } catch (e) { sel.value = old; sel.disabled = false; throw e; }
+  if (v === 'onaylandi' && !confirm('Sunum onaylansın mı?\n\nSunumdaki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluşur. Bağımsız sunum kampanya açmaz.')) { sel.value = old; sel.disabled = false; return; }
+  try { const r = await api(`/proposals/${id}/status`, { body: { status: v } }); if (v === 'onaylandi') approvedToast(r); else toast(QST_TR[v]); route(); } catch (e) { sel.value = old; sel.disabled = false; throw e; }
 };
 const QL_MODES = { satir_toplam: 'Influencer başına fiyat + toplam', satir: 'Yalnızca influencer başına fiyat', toplam: 'Yalnızca toplam bütçe' };
 async function quote(id) {

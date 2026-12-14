@@ -104,6 +104,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   { const cd = cols('canva_designs'); for (const [c, t] of [['ref_kind', 'TEXT'], ['ref_id', 'INTEGER'], ['content_hash', 'TEXT']]) if (!cd.has(c)) db.exec(`ALTER TABLE canva_designs ADD COLUMN ${c} ${t}`); } // belgelerin otomatik Canva kopyaları
   if (!cols('shoots').has('plan_id')) db.exec('ALTER TABLE shoots ADD COLUMN plan_id INTEGER REFERENCES shoot_plans(id) ON DELETE SET NULL'); // çekim planı (marka bazlı liste)
   if (!cols('shoot_plans').has('quote_id')) db.exec('ALTER TABLE shoot_plans ADD COLUMN quote_id INTEGER'); // onaylanan tekliften açılan taslak plan
+  if (!cols('shoot_plans').has('proposal_group')) db.exec('ALTER TABLE shoot_plans ADD COLUMN proposal_group TEXT'); // onaylanan PDF sunumdan açılan taslak plan
   { const qc = cols('quotes'); for (const c of ['pres_campaign', 'pres_location', 'pres_maps_url', 'pres_price_mode']) if (!qc.has(c)) db.exec(`ALTER TABLE quotes ADD COLUMN ${c} TEXT`); }
   { const qc = cols('quotes'); if (!qc.has('rejected_at')) db.exec('ALTER TABLE quotes ADD COLUMN rejected_at TEXT'); if (!qc.has('target_budget')) db.exec('ALTER TABLE quotes ADD COLUMN target_budget REAL'); } // teklif sunum listesi
   const ucols = cols('users');
@@ -3890,14 +3891,39 @@ R('POST', '/api/proposals/:id/status', ({ u, ws, p, body }) => {
   if (row.quote_id && one('SELECT 1 FROM quotes WHERE id=?', row.quote_id)) throw new HttpErr(409, 'Bu sunum bir tekliften üretildi; durumu teklif üzerinden değişir');
   run('UPDATE proposals SET status=?, status_at=? WHERE ws=? AND group_id=?', st, now(), ws, row.group_id); // tüm sürümler aynı durumda
   audit(u, ws, 'durum', 'pdf sunum', row.id, { from: row.status || 'bekliyor', to: st });
-  return { ok: true, status: st };
+  return { ok: true, status: st, ...(st === 'onaylandi' ? proposalDrafts(u, ws, row) : {}) };
+});
+// Onaylanan bağımsız PDF sunum: sunumdaki influencerlarla taslak çekim planı (tarihsiz) ve taslak rapor (verisiz); sunum grubu başına bir kez, kampanya açılmaz
+function proposalDrafts(u, ws, row) {
+  const last = one('SELECT * FROM proposals WHERE ws=? AND group_id=? ORDER BY version DESC LIMIT 1', ws, row.group_id) || row;
+  const ids = [...new Set(J(last.items_json, []).map((x) => Number(x.influencer_id)).filter((id) => id && one('SELECT 1 FROM influencers WHERE id=? AND ws=?', id, ws)))];
+  const out = { shoot_plan: null, report: null, draft_warnings: [] };
+  if (!ids.length) return out;
+  if (!last.brand_id) { out.draft_warnings.push('Sunum kayıtlı bir markaya bağlı değil; çekim planı ve rapor için sunumda marka seçip yeniden onaylayın'); return out; }
+  const bname = one('SELECT name FROM brands WHERE id=?', last.brand_id)?.name || last.brand_name;
+  const name = String(last.title || '').trim() && last.title !== bname ? last.title : bname;
+  try { out.shoot_plan = SHOOTS.draftPlanFromQuote?.(u, ws, { proposal_group: row.group_id, brand_id: last.brand_id, influencer_ids: ids, title: `${name} Çekim Planı` }) || null; }
+  catch (e) { out.draft_warnings.push('Çekim planı açılamadı: ' + e.message); }
+  try { out.report = REPORTS.draftFromQuote?.(u, ws, { proposal_group: row.group_id, brand_id: last.brand_id, influencer_ids: ids, title: `${name} sonuç raporu` }) || null;
+    if (out.report?.skipped?.length) out.draft_warnings.push(`Instagram hesabı kayıtlı olmayan influencer rapora eklenmedi: ${out.report.skipped.join(', ')}`); }
+  catch (e) { out.draft_warnings.push('Rapor açılamadı: ' + e.message); }
+  return out;
+}
+// Daha önce onaylanmış sunum için taslakları sonradan aç (tekrar etmez)
+R('POST', '/api/proposals/:id/drafts', ({ u, ws, p }) => {
+  need(u, 'quote.w'); const row = owned('proposals', p.id, ws);
+  if (row.quote_id && one('SELECT 1 FROM quotes WHERE id=?', row.quote_id)) throw new HttpErr(409, 'Bu sunum bir tekliften üretildi; taslaklar teklif onaylanınca açılır');
+  if (row.status !== 'onaylandi') throw new HttpErr(409, 'Önce sunumu onaylayın');
+  return { ok: true, ...proposalDrafts(u, ws, row) };
 });
 R('GET', '/api/proposals/:id', ({ u, ws, p }) => {
   const row = owned('proposals', p.id, ws);
   const prop = proposalObjFromRow(row);
   const sum = computeProposalSummary(prop, loadProfilesMap(ws, prop.items));
   const versions = all('SELECT id, version, created_at FROM proposals WHERE ws=? AND group_id=? ORDER BY version DESC', ws, prop.group_id);
-  return { ...sanitizeProposalForRole(u, prop, sum), versions, default_terms: DEFAULT_TERMS };
+  const shoot_plan = one("SELECT p.id, (SELECT COUNT(*) FROM shoots s WHERE s.plan_id=p.id AND s.date IS NULL AND s.status<>'iptal') undated FROM shoot_plans p WHERE p.ws=? AND p.proposal_group=?", ws, prop.group_id) || null;
+  const report = one('SELECT id, status FROM reports WHERE ws=? AND proposal_group=?', ws, prop.group_id) || null;
+  return { ...sanitizeProposalForRole(u, prop, sum), versions, default_terms: DEFAULT_TERMS, shoot_plan, report };
 });
 
 R('POST', '/api/proposals/preview', ({ u, ws, body }) => {

@@ -730,8 +730,15 @@ ok('Canva: şablonlar, kampanya dosyası bağlantısı ve slayt sırasıyla sunu
   { // Bağımsız PDF sunum durumu: Bekliyor başlar, Onaylandı/Reddedildi; tüm sürümler aynı durumda, yeni sürüm durumu taşır
     const L = async () => (await call('own', '/proposals')).d.filter((x) => x.group_id === pr1.group_id);
     assert.ok((await L()).every((x) => x.status === 'bekliyor'));
-    assert.equal((await call('own', `/proposals/${pr2.id}/status`, { status: 'onaylandı' })).d.status, 'onaylandi');
+    const pa = (await call('own', `/proposals/${pr2.id}/status`, { status: 'onaylandı' })).d; assert.equal(pa.status, 'onaylandi');
     assert.ok((await L()).every((x) => x.status === 'onaylandi'));
+    // Onaylanan bağımsız sunum: sunumdaki influencerlarla taslak çekim planı (tarihsiz) ve taslak rapor (verisiz); kampanya açılmaz, tekrar etmez
+    assert.ok(pa.shoot_plan?.created && pa.shoot_plan.n === 3, 'sunum onayında taslak çekim planı açılmalı'); assert.ok(pa.report?.created && pa.report.n >= 1);
+    { const sp = (await call('own', '/shoot-plans/' + pa.shoot_plan.id)).d; assert.equal(sp.plan.brand_id, pBrand); assert.equal(sp.plan.campaign_id, null); assert.ok(sp.rows.every((r) => !r.date)); assert.match(sp.plan.title, /Mavi Dalga Yaz Kampanyası Çekim Planı/);
+      const rp = (await call('own', '/reports/' + pa.report.id)).d; assert.equal(rp.status, 'taslak'); assert.ok(rp.posts.every((x) => x.views == null));
+      const g = (await call('own', '/proposals/' + pr1.id)).d; assert.equal(g.shoot_plan.id, pa.shoot_plan.id); assert.equal(g.report.id, pa.report.id);
+      const again = (await call('own', `/proposals/${pr1.id}/drafts`, {})).d; assert.equal(again.shoot_plan.created, false); assert.equal(again.shoot_plan.id, pa.shoot_plan.id); assert.equal(again.report.created, false); }
+    ok('Onaylanan PDF sunumdan taslak çekim planı ve taslak rapor açıldı (tekrar etmez)');
     assert.equal((await call('own', `/proposals/${pr2.id}/status`, { status: 'x' })).s, 400);
     assert.equal((await call('fin', `/proposals/${pr2.id}/status`, { status: 'reddedildi' })).s, 403);
     assert.equal((await call('own', `/proposals/${pr2.id}/status`, { status: 'bekliyor' })).d.status, 'bekliyor');
