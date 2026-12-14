@@ -1833,6 +1833,15 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       assert.equal((await c6('/cash/transactions?status=acik')).d.rows.length, 0); assert.equal((await c6('/cash/transactions?status=eslesti')).d.rows.length, 2);
       assert.equal((await c6('/cash/sync', {})).s, 200); tx = (await c6('/cash/transactions')).d.rows; assert.equal(tx.length, 4); assert.equal(tx.filter((x) => x.match_status === 'eslesti').length, 2, 'yeniden eşitleme eşleşmeleri korur');
       assert.equal(POSTED.length, posts0, 'eşitleme ve eşleştirme Paraşüt’e yazmaz');
+      { // Finans sekmelerindeki ortak “Paraşüt’ten güncelle”: tek basışta faturalar + kasa/banka; bulunulan sekme önce; Paraşüt’e yazmaz
+        const st0 = (await c6('/finance/refresh')).d; assert.equal(st0.connected, true); assert.equal(st0.can_run, true);
+        const fr = await c6('/finance/refresh', { focus: 'cash' }); assert.equal(fr.s, 200, JSON.stringify(fr.d));
+        assert.deepEqual(fr.d.steps.map((x) => x.key), ['cash', 'invoices']); assert.ok(fr.d.steps.every((x) => x.ok), JSON.stringify(fr.d.steps)); assert.equal(fr.d.steps[0].transactions, 4);
+        const fr2 = (await c6('/finance/refresh', { focus: 'receivables' })).d; assert.deepEqual(fr2.steps.map((x) => x.key), ['invoices', 'cash']);
+        const st1 = (await c6('/finance/refresh')).d; assert.ok(st1.last_at && st1.steps.length === 2 && !st1.busy);
+        assert.equal(POSTED.length, posts0, 'finansı güncelle Paraşüt’e yazmaz');
+        ok('Finans: tüm sekmelerde “Paraşüt’ten güncelle” tek basışta faturaları ve kasa/bankaları günceller, bulunulan sekmenin verisi önce çekilir, Paraşüt’e yazmaz');
+      }
       // Otomatik ödeme eşleştirmesi: açıklamada kullanıcı adı birebir ya da ad soyad tam + tutar ±1 TL + tek aday; belge eksikse de ödendi (uyarıyla)
       { const ta = new DatabaseSync(PD + '/infy.db'); const nowI = new Date().toISOString(); const d0 = nowI.slice(0, 10);
         const mkInf = (name, handle, pm) => { const id = ta.prepare("INSERT INTO influencers(ws,name,payment_method) VALUES(1,?,?)").run(name, pm).lastInsertRowid; ta.prepare("INSERT INTO accounts(influencer_id,platform,handle,followers) VALUES(?,'instagram',?,1000)").run(id, handle); return id; };

@@ -3970,7 +3970,43 @@ R('POST', '/api/client/:token/deliverables/:id/decision', ({ p, body }) => {
 const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
 registerFeatures(FEAT);
 registerShares({ ...FEAT, CSP_SHARE, shareTo: FEAT }); // FEAT.shareKind: markaya özel bağlantılar (/s/<token>)
-{ const CASH = registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll }); FEAT.parasutCashOut = CASH.cashOut; }
+{ const CASH = registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll }); FEAT.parasutCashOut = CASH.cashOut; FEAT.cashSync = CASH.cashSync; }
+// ---- Finans › “Paraşüt’ten güncelle” (tüm finans sekmelerinde aynı düğme) ----
+// Tek basışta tüm finans alanı güncellenir: cari + satış faturaları (Finans, Tahsilat takibi, Kârlılık, Gelir/Gider gelirleri) ve
+// kasa/banka hareketleri + otomatik ödeme eşleştirmesi (Kasa ve Bankalar, Influencer ödemeleri, Gelir/Gider giderleri). Bulunulan sekmenin
+// verisi önce çekilir (focus), sekme hemen yenilenir; kalan adım aynı istekte tamamlanır. Paraşüt’e hiçbir şey yazılmaz.
+run('CREATE TABLE IF NOT EXISTS finance_refresh(ws INTEGER PRIMARY KEY, last_at TEXT, last_by INTEGER, result TEXT)');
+const FIN_REFRESH_BUSY = new Set();
+const FIN_FOCUS_CASH = new Set(['cash', 'payables', 'ledger']);
+R('GET', '/api/finance/refresh', ({ u, ws }) => {
+  if (!can(u, 'finance.r') && !can(u, 'inf.cost')) throw new HttpErr(403, 'Bu işlem için yetkiniz yok');
+  const r = one('SELECT f.last_at, f.result, us.name by_name FROM finance_refresh f LEFT JOIN users us ON us.id=f.last_by WHERE f.ws=?', ws);
+  let steps = []; try { steps = JSON.parse(r?.result || '[]').map(({ key, label, ok }) => ({ key, label, ok })); } catch {}
+  return { connected: !!one('SELECT 1 FROM parasut_connections WHERE ws=?', ws), last_at: r?.last_at || null, by: r?.by_name || null, steps, busy: FIN_REFRESH_BUSY.has(ws), can_run: can(u, 'finance.w') };
+});
+R('POST', '/api/finance/refresh', async ({ u, ws, body }) => {
+  need(u, 'finance.w');
+  if (!one('SELECT 1 FROM parasut_connections WHERE ws=?', ws)) throw new HttpErr(400, 'Paraşüt bağlı değil: Ayarlar › Entegrasyonlar’dan bağlayın');
+  if (FIN_REFRESH_BUSY.has(ws)) throw new HttpErr(409, 'Finans zaten güncelleniyor, birkaç saniye sonra tekrar deneyin');
+  FIN_REFRESH_BUSY.add(ws);
+  const STEPS = {
+    invoices: { label: 'Cariler ve faturalar', run: async () => { const r = await parasutSync(u, ws, false); return { contacts: r.contacts, invoices: r.invoices, cancelled: r.cancelled || 0 }; } },
+    cash: { label: 'Kasa, banka ve influencer ödemeleri', run: async () => { const r = await FEAT.cashSync(u, ws, false); return { accounts: r.accounts, transactions: r.transactions, auto_paid: r.auto?.done || 0, errors: r.errors || [] }; } },
+  };
+  const order = FIN_FOCUS_CASH.has(String(body?.focus || '')) ? ['cash', 'invoices'] : ['invoices', 'cash'];
+  const steps = [];
+  try {
+    for (const key of order) {
+      try { steps.push({ key, label: STEPS[key].label, ok: true, ...(await STEPS[key].run()) }); }
+      catch (e) { steps.push({ key, label: STEPS[key].label, ok: false, error: e instanceof HttpErr ? e.message : 'Paraşüt isteği başarısız' }); }
+    }
+  } finally { FIN_REFRESH_BUSY.delete(ws); }
+  const at = now();
+  run('INSERT INTO finance_refresh(ws,last_at,last_by,result) VALUES(?,?,?,?) ON CONFLICT(ws) DO UPDATE SET last_at=excluded.last_at, last_by=excluded.last_by, result=excluded.result', ws, at, u.id, JSON.stringify(steps));
+  audit(u, ws, 'finansı güncelle', 'paraşüt', null, { focus: body?.focus || null, steps: steps.map((x) => `${x.key}:${x.ok ? 'ok' : 'hata'}`) });
+  if (!steps.some((x) => x.ok)) throw new HttpErr(502, steps.map((x) => `${x.label}: ${x.error}`).join(' · '));
+  return { ok: true, at, focus: body?.focus || null, steps };
+});
 { const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); const MAIL = registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, UPLOADS_DIR, getGmailAccessToken }); registerReceivables({ ...FEAT, MAIL }); }
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);

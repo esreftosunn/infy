@@ -83,6 +83,7 @@ function shell(active, html) {
   wrapTables($('main'));
   paintBell();
   if (document.querySelector('.cvst')) setTimeout(() => A.cvRefresh(), 0);
+  if (FIN_LABEL[active] && (can('finance.r') || can('inf.cost'))) setTimeout(() => finSyncMount(active), 0); // tüm finans sekmelerinde Paraşüt’ten güncelle
   const tabOn = $('.tabs a.on'); if (tabOn) tabOn.parentElement.scrollLeft = tabOn.offsetLeft - 16;
   if (!ROUTING) window.scrollTo(0, 0); // gezinmede kaydırma konumunu route() ayarlar (geri gelince kalınan yer)
 }
@@ -2310,7 +2311,7 @@ async function finance() {
              <div class="muted">Son başarılı eşitleme: ${pc.last_sync_at ? new Date(pc.last_sync_at).toLocaleString('tr-TR') : 'Henüz eşitlenmedi'}</div>`
           : `<span class="pill r">Bağlı değil</span> <span class="muted">Cari ve satış faturalarını okumak için Ayarlar › Entegrasyonlar’dan Paraşüt’ü bağla.</span>`}
       </div>
-      ${pc && can('finance.w') ? `<button class="btn p" onclick="A.parasutSync()">Paraşüt’ten eşitle</button> <button class="btn" onclick="A.parasutSyncAll(this)">Tüm geçmişi çek</button>` : `<a class="btn" href="#/integrations">Entegrasyon ayarları</a>`}
+      ${pc && can('finance.w') ? `<button class="btn" onclick="A.parasutSyncAll(this)">Tüm fatura geçmişini çek</button>` : `<a class="btn" href="#/integrations">Entegrasyon ayarları</a>`}
     </div>
     ${pc?.last_error ? `<div class="warn"><b>Bağlantı / eşitleme hatası:</b> ${esc(pc.last_error)}</div>` : ''}
     ${pInv.length ? `<div class="scroll" style="margin-top:8px"><table>
@@ -2353,6 +2354,31 @@ async function finance() {
   $('#as').onsubmit = (e) => { e.preventDefault(); A.ask(formData(e.target).q); };
   ioAppend('finance', { label: `Finans kayıtları (fatura, tahsilat, maliyet, ödeme, iade, genel gider)${can('inf.cost') ? '' : ' · influencer ödemeleri yetkin olmadığı için hariç'}`, upload: can('finance.w'), note: 'Sütunlar: Tarih, Tür (Fatura, Tahsilat, Maliyet, Ödeme, İade, Genel gider), Kategori, Kampanya, Tutar, Para birimi, Kur, Vade, Not.' });
 }
+// ---- Finans sekmelerinin hepsinde “↻ Paraşüt’ten güncelle”: tüm finans alanını günceller, bulunulan sekmenin verisini önce çeker ----
+const FIN_LABEL = { finance: 'Finans', cash: 'Kasa ve Bankalar', receivables: 'Tahsilat takibi', profit: 'Kârlılık', ledger: 'Gelir / Gider', payables: 'Influencer ödemeleri' };
+const agoTr = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'az önce' : m < 60 ? `${m} dk önce` : m < 1440 ? `${Math.round(m / 60)} sa önce` : new Date(iso).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+async function finSyncMount(focus) {
+  const m = $('main'); if (!m || m.querySelector('.finsync')) return;
+  const h = m.querySelector('h1'); if (!h) return;
+  const box = document.createElement('div'); box.className = 'finsync'; box.dataset.focus = focus;
+  let host = h.parentElement; if (!host.classList.contains('row')) { const row = document.createElement('div'); row.className = 'row'; row.style.alignItems = 'center'; h.replaceWith(row); row.appendChild(h); h.classList.add('grow'); host = row; }
+  host.appendChild(box);
+  let st; try { st = await api('/finance/refresh', { keep: true }); } catch { box.remove(); return; }
+  if (!box.isConnected) return;
+  if (!st.connected) { box.innerHTML = can('integration.w') ? '<a class="btn s" href="#/integrations">Paraşüt’ü bağla</a>' : ''; return; }
+  box.innerHTML = `<span class="muted fsl" title="${st.last_at ? esc(new Date(st.last_at).toLocaleString('tr-TR') + (st.by ? ' · ' + st.by : '')) : ''}">${st.last_at ? 'Son güncelleme ' + agoTr(st.last_at) : 'Henüz güncellenmedi'}</span>${st.can_run ? `<button class="btn p" onclick="A.finRefresh('${focus}',this)" ${st.busy ? 'disabled' : ''}>${st.busy ? 'Güncelleniyor…' : '↻ Paraşüt’ten güncelle'}</button>` : ''}`;
+}
+A.finRefresh = async (focus, btn) => {
+  btn.disabled = true; btn.textContent = 'Güncelleniyor…'; const lab = btn.parentElement.querySelector('.fsl'); if (lab) lab.textContent = `${FIN_LABEL[focus] || 'Finans'} önce, sonra tüm finans alanı güncelleniyor…`;
+  try {
+    const r = await api('/finance/refresh', { body: { focus } });
+    const inv = r.steps.find((x) => x.key === 'invoices'), cash = r.steps.find((x) => x.key === 'cash');
+    const parts = [inv?.ok ? `${inv.invoices} fatura, ${inv.contacts} cari${inv.cancelled ? `, ${inv.cancelled} iptal` : ''}` : null, cash?.ok ? `${cash.transactions} banka hareketi${cash.auto_paid ? `, ${cash.auto_paid} influencer ödemesi “Ödendi”` : ''}` : null].filter(Boolean);
+    const errs = r.steps.filter((x) => !x.ok).map((x) => `${x.label}: ${x.error}`);
+    toast(`Tüm finans güncellendi · ${parts.join(' · ')}${errs.length ? ' · Sorun: ' + errs.join('; ') : ''}`, errs.length ? 10000 : 6000);
+    route();
+  } catch (e) { if (btn.isConnected) { btn.disabled = false; btn.textContent = '↻ Paraşüt’ten güncelle'; if (lab) lab.textContent = 'Güncellenemedi'; } throw e; }
+};
 A.parasutSync = async () => { const r = await api('/parasut/sync', { body: {} }); toast(`Eşitlendi: ${r.contacts} cari, ${r.invoices} fatura${r.cancelled ? ` · ${r.cancelled} iptal edilmiş fatura ayrıldı` : ''}`, r.cancelled ? 8000 : undefined); route(); };
 A.parasutSyncAll = async (btn) => {
   if (!confirm('Paraşüt’teki tüm cari ve satış faturası geçmişi çekilecek. Kayıt sayısına göre birkaç dakika sürebilir. Başlatılsın mı?')) return;
@@ -3148,7 +3174,7 @@ async function cashPage(_a, _b, qs = {}) {
   const rows = all.filter((t) => st === 'oneri' ? !t.match_status && t.suggestions?.length : st === 'acik' ? !t.match_status && t.needs_match : st === 'oto' ? t.match_status === 'eslesti' && t.match_auto === 1 : st ? t.match_status === st : true);
   const ar = CASH_AUTO; CASH_AUTO = null; const wc = can('finance.w') && can('inf.cost');
   const w = can('finance.w'); const link = (o) => '#/cash?' + new URLSearchParams(Object.entries({ durum: st, hesap: qs.hesap || '', yon: qs.yon || '', donem: qs.donem || '', q: qs.q || '', ...o }).filter(([, v]) => v !== '' && v != null)).toString();
-  shell('cash', `<div class="row"><h1 class="grow">Kasa ve Bankalar</h1>${c.connected && w ? `<button class="btn p" onclick="A.cashSync(false,this)">↻ Paraşüt’ten güncelle</button> <button class="btn" onclick="A.cashSync(true,this)">Tüm geçmişi çek</button>` : ''}</div>
+  shell('cash', `<div class="row"><h1 class="grow">Kasa ve Bankalar</h1>${c.connected && w ? `<button class="btn" onclick="A.cashSync(true,this)">Tüm geçmişi çek</button>` : ''}</div>
   <p class="muted" style="max-width:85ch">Paraşüt › Nakit › Kasa ve Bankalar’daki hesaplar ve hareketler. Panel Paraşüt’e hiçbir şey yazmaz. Girişler açık satış faturalarıyla, çıkışlar bekleyen influencer ödemeleriyle tutar ve açıklamadaki ada göre eşleştirilir; onayladığında tahsilat kampanyaya işlenir ya da influencer ödemesi “Ödendi” olur.${c.last_sync ? ` Son güncelleme: ${new Date(c.last_sync).toLocaleString('tr-TR')}.` : ''}</p>
   ${c.connected && wc ? `<div class="card row cashauto" style="align-items:center;gap:10px"><label class="row grow" style="margin:0;gap:8px;align-items:center"><input type="checkbox" ${c.auto_pay ? 'checked' : ''} onchange="A.cashAuto(this.checked)"> <span><b>Influencer ödemelerini otomatik “Ödendi” yap</b><br><span class="muted">Her güncellemede: çıkışın açıklamasında kullanıcı adı birebir geçiyor, tutar ödenecek tutarla ±1 TL tutuyor, tek bekleyen ödeme var ve belgesi tamamsa işlenir. Şüpheliler öneri olarak kalır; işlenenler “Geri al” ile geri alınır.</span></span></label>${c.auto_pay ? '<button class="btn s" onclick="A.cashAutoRun(this)">Şimdi işle</button>' : ''}</div>` : ''}
   ${ar ? cashAutoCard(ar) : ''}

@@ -583,3 +583,8 @@ select.qst{width:auto;min-height:30px;padding:3px 26px 3px 10px;font-size:13px;c
 h1 .qst{font-size:14px;margin-left:6px}
 .iocard{border-style:dashed}
 @media (max-width:900px){select.qst{min-height:42px;font-size:16px}}
+
+/* Finans sekmeleri: Paraşüt’ten güncelle */
+.finsync{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-left:auto}
+.finsync .fsl{font-size:13px}
+@media (max-width:900px){.finsync{width:100%;justify-content:space-between;margin-left:0}}
