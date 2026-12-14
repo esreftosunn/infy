@@ -22,7 +22,7 @@ async function api(path, opts = {}) {
 let RSEQ = 0;
 const formData = (el) => Object.fromEntries(new FormData(el).entries());
 const STAT = { taslak: 'Taslak', ic_kontrol: 'İç kontrol', marka_onayi: 'Marka onayı', revize: 'Revize', yayina_hazir: 'Yayına hazır', yayinda: 'Yayında' };
-const ITEMS = { reels: 'Reels', story: 'Story', tiktok: 'TikTok', youtube: 'YouTube', etkinlik: 'Etkinlik katılımı', collab: 'Collab paylaşım', reklam_hakki: 'Reklam kullanım hakkı', munhasirlik: 'Sektörel münhasırlık' };
+const ITEMS = { reels: 'Reels', story: 'Story', post: 'Post', tiktok: 'TikTok', youtube: 'YouTube', etkinlik: 'Etkinlik katılımı', collab: 'Collab paylaşım', reklam_hakki: 'Reklam kullanım hakkı', munhasirlik: 'Sektörel münhasırlık' };
 const FIELD_TR = { name: 'Ad', platform: 'Platform', handle: 'Kullanıcı adı', url: 'Profil linki', followers: 'Takipçi', avg_views: 'Ortalama izlenme', er: 'Etkileşim oranı', nationality: 'Uyruk', gender: 'Cinsiyet', agency: 'Ajansı', list_budget: 'Bütçesi (alış / Barter)', list_budget_sell: 'Bütçesi (satış)', tax_status: 'Resmiyet durumu', city: 'Şehir', language: 'Dil', categories: 'Kategoriler', manager: 'Menajer', contact_email: 'E-posta', contact_phone: 'Telefon', reels_buy: 'Reels alış', reels_sell: 'Reels satış', story_buy: 'Story alış', story_sell: 'Story satış', tiktok_buy: 'TikTok alış', tiktok_sell: 'TikTok satış', youtube_buy: 'YouTube alış', youtube_sell: 'YouTube satış', currency: 'Para birimi', metric_source: 'Metrik kaynağı' };
 // Kullanıcı adları her yerde profil bağlantısıdır (yeni sekmede açılır)
 // Listelerde küçük profil fotoğrafı (yoksa baş harf); görseller tembel yüklenir
@@ -3548,7 +3548,7 @@ const qcInfBudget = (inf) => {
 };
 async function quoteComposer() {
   const [brands, infs, integ, perfR, lastQ] = await Promise.all([api('/brands'), api('/influencers'), api('/integrations'), api('/influencer-performance').catch(() => ({ rows: {} })), api('/influencer-quote-prices').catch(() => ({}))]);
-  QC = { lastQ, perf: perfR.rows, sort: 'puan', brands, infs, canva: integ.canva, step: 1, brand_id: '', selected: new Set(), types: { reels: 1, story: 0, tiktok: 0, youtube: 0 }, q: '', lines: [], service_fee_pct: 15, discount: 0, vat_pct: 20, currency: 'TRY', package_name: 'Paket A', payment_term: '30 gün', ad_usage_months: 3, target: '', client_notes: '', showCost: can('inf.cost'), makePdf: true, makeCanva: !!(integ.canva?.connected && (integ.canva?.template || integ.canva?.template_tekli)), canvaTpl: integ.canva?.template ? 'toplu' : 'tekli' };
+  QC = { lastQ, perf: perfR.rows, sort: 'puan', brands, infs, canva: integ.canva, step: 1, brand_id: '', selected: new Set(), types: { reels: 1, story: 0, post: 0, tiktok: 0, youtube: 0 }, q: '', lines: [], service_fee_pct: 15, discount: 0, vat_pct: 20, currency: 'TRY', package_name: 'Paket A', payment_term: '30 gün', ad_usage_months: 3, target: '', client_notes: '', showCost: can('inf.cost'), makePdf: true, makeCanva: !!(integ.canva?.connected && (integ.canva?.template || integ.canva?.template_tekli)), canvaTpl: integ.canva?.template ? 'toplu' : 'tekli' };
   renderComposer();
 }
 function renderComposer() {
@@ -3572,7 +3572,7 @@ function renderComposer() {
   <div id="qclist" class="scroll" style="max-height:300px">${qcListHtml(list)}</div>
 
   <h3 style="margin-top:16px">İçerikler (üretici başına adet)</h3>
-  <div class="row">${['reels', 'story', 'tiktok', 'youtube'].map((k) => `<label style="display:flex;align-items:center;gap:6px">${ITEMS[k]} <input type="number" min="0" max="20" value="${QC.types[k]}" style="width:64px" oninput="A.qcType('${k}',this.value)"></label>`).join('')}
+  <div class="row">${['reels', 'story', 'post', 'tiktok', 'youtube'].map((k) => `<label style="display:flex;align-items:center;gap:6px">${ITEMS[k]} <input type="number" min="0" max="20" value="${QC.types[k]}" style="width:64px" oninput="A.qcType('${k}',this.value)"></label>`).join('')}
     <button class="btn p" onclick="A.qcBuild()" ${!QC.brand_id || !QC.selected.size ? 'disabled' : ''}>${QC.lines.length ? 'Bütçeyi seçimlere göre yeniden hazırla' : 'Bütçeyi hazırla'}</button></div>
 
   ${QC.lines.length ? `

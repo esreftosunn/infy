@@ -54,7 +54,7 @@ export function computeProposalSummary(proposal, profilesById) {
     if (id && !seen.has(id)) { seen.add(id); uniqueIds.push(id); }
   }
 
-  const counts = { reels: 0, story: 0, tiktok: 0, youtube: 0, collab: 0, etkinlik: 0 };
+  const counts = { reels: 0, story: 0, post: 0, tiktok: 0, youtube: 0, collab: 0, etkinlik: 0 };
   let linesSellSubtotal = 0;
   let linesBuyTotal = 0;
   for (const it of items) {
@@ -230,6 +230,7 @@ export function renderProposalHtml(proposal, summary, { rootDir, uploadsDir }) {
   const delivParts = [];
   if (summary.counts.reels) delivParts.push(`${summary.counts.reels} Reels`);
   if (summary.counts.story) delivParts.push(`${summary.counts.story} Story`);
+  if (summary.counts.post) delivParts.push(`${summary.counts.post} Post`);
   if (summary.counts.tiktok) delivParts.push(`${summary.counts.tiktok} TikTok`);
   if (summary.counts.youtube) delivParts.push(`${summary.counts.youtube} YouTube`);
   if (summary.counts.collab) delivParts.push(`${summary.counts.collab} Collab`);

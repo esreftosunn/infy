@@ -1358,9 +1358,9 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const plan = (await call('own', '/shoot-plans?brand_id=' + rb.id)).d.find((x) => x.title === 'IO Planı'); assert.ok(plan && plan.n === 2, JSON.stringify(plan));
     const sx = (await raw('own', `/io/shoots/export?format=csv&plan_id=${plan.id}`)).buf.toString(); assert.ok(sx.includes('IO Planı') && sx.includes('2026-12-24') && sx.includes('12:00'));
     // Teklif: aynı marka + paket tek teklif, "Bekliyor" (taslak); durum Reddedildi / Bekliyor
-    const qCsv = `Marka;Paket;Kullanıcı adı;İçerik;Adet;Birim satış;KDV %\n${rb.name};IO Paket;@${h0};Reels;2;10.000;20\n${rb.name};IO Paket;@${h1};Story;1;5000;20\n`;
+    const qCsv = `Marka;Paket;Kullanıcı adı;İçerik;Adet;Birim satış;KDV %\n${rb.name};IO Paket;@${h0};Reels;2;10.000;20\n${rb.name};IO Paket;@${h1};Post;1;5000;20\n`;
     const qi = await call('pm', '/io/quotes/import', { filename: 'teklif.csv', data: b64(qCsv) }); assert.equal(qi.s, 200, JSON.stringify(qi.d)); assert.equal(qi.d.done, 1);
-    const qn = (await call('own', '/quotes/' + qi.d.created[0])).d; assert.equal(qn.status, 'taslak'); assert.equal(qn.lines.length, 2); assert.equal(qn.totals.subtotal, 25000);
+    const qn = (await call('own', '/quotes/' + qi.d.created[0])).d; assert.equal(qn.status, 'taslak'); assert.equal(qn.lines.length, 2); assert.equal(qn.totals.subtotal, 25000); assert.ok(qn.lines.some((l) => l.item_type === 'post'), 'Post içerik türü');
     assert.equal((await call('fin', `/quotes/${qn.id}/status`, { status: 'reddedildi' })).s, 403);
     assert.equal((await call('pm', `/quotes/${qn.id}/status`, { status: 'reddedildi' })).d.status, 'reddedildi');
     assert.equal((await call('pm', '/quotes')).d.find((x) => x.id === qn.id).status, 'reddedildi');

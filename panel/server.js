@@ -1198,7 +1198,7 @@ R('POST', '/api/quotes/:id/proposal', ({ u, ws, p, body }) => {
   need(u, 'quote.w'); const q = owned('quotes', p.id, ws);
   const lines = all('SELECT * FROM quote_lines WHERE quote_id=? ORDER BY id', q.id);
   const brand = one('SELECT * FROM brands WHERE id=?', q.brand_id);
-  const KEYS = ['reels', 'story', 'tiktok', 'youtube', 'collab', 'etkinlik'];
+  const KEYS = ['reels', 'story', 'post', 'tiktok', 'youtube', 'collab', 'etkinlik'];
   const byInf = new Map(); const general = []; const warnings = [];
   for (const l of lines) {
     if (!l.influencer_id) { general.push(l); continue; }
@@ -1286,7 +1286,7 @@ function convertQuote(u, ws, q) {
   } catch { throw new HttpErr(409, 'Bu onaydan zaten kampanya oluşturuldu'); } // UNIQUE(quote_id) veritabanı korumasi
   for (const l of all('SELECT * FROM quote_lines WHERE quote_id=?', q.id))
     for (let k = 0; k < l.qty; k++)
-      if (['reels', 'story', 'tiktok', 'youtube', 'collab', 'etkinlik'].includes(l.item_type))
+      if (['reels', 'story', 'post', 'tiktok', 'youtube', 'collab', 'etkinlik'].includes(l.item_type))
         run('INSERT INTO deliverables(campaign_id,influencer_id,type,status,version,paid_ad_permission,usage_months,created_at) VALUES(?,?,?,?,?,?,?,?)', id, l.influencer_id, l.item_type, 'taslak', 1, q.ad_usage_months ? 1 : 0, q.ad_usage_months, now());
   audit(u, ws, 'kampanyaya dönüştür', 'teklif', q.id, { campaign: Number(id) });
   return Number(id);
@@ -2465,7 +2465,7 @@ R('GET', '/api/filters', ({ u }) => all('SELECT * FROM saved_filters WHERE user_
 R('POST', '/api/filters', ({ u, body }) => ({ id: run('INSERT INTO saved_filters(user_id,page,name,query) VALUES(?,?,?,?)', u.id, body.page, body.name, body.query).lastInsertRowid }));
 
 // ---------- Infy Asistan (OpenAI Responses API — Mailden teklif hazırla) ----------
-const ITEM_TR = { reels: 'Reels', story: 'Story', tiktok: 'TikTok', youtube: 'YouTube', etkinlik: 'Etkinlik katılımı', collab: 'Collab paylaşım', reklam_hakki: 'Reklam kullanım hakkı', munhasirlik: 'Sektörel münhasırlık' };
+const ITEM_TR = { reels: 'Reels', story: 'Story', post: 'Post', tiktok: 'TikTok', youtube: 'YouTube', etkinlik: 'Etkinlik katılımı', collab: 'Collab paylaşım', reklam_hakki: 'Reklam kullanım hakkı', munhasirlik: 'Sektörel münhasırlık' };
 
 function decodeGmailBody(payload) {
   if (!payload) return '';
