@@ -872,8 +872,20 @@ function infFull(u, i) {
 }
 R('GET', '/api/influencers', ({ u, ws, query }) => {
   let rows = all('SELECT * FROM influencers WHERE ws=? ORDER BY name', ws).map((i) => infFull(u, i));
-  const q = trNorm(query.q);
-  if (q) rows = rows.filter((i) => trNorm([i.name, i.categories, i.city, ...i.accounts.map((a) => a.handle)].join(' ')).includes(q));
+  // Arama: “@kullanıcı”, profil bağlantısı, kullanıcı adı, ad soyad (boşluk/nokta/alt çizgi önemsiz: “Sude Ilgın Şak” → sudeilginsak),
+  // şehir, kategori, menajer, ajans, e-posta; birden çok kelime hepsi geçmeli. Türkçe karakter ve büyük/küçük harf önemsiz.
+  let q = String(query.q || '').trim();
+  if (q) { const lp = /instagram\.com|tiktok\.com|youtube\.com|youtu\.be/i.test(q) ? parseProfileLink(q) : null; if (lp?.handle) q = lp.handle; }
+  q = trNorm(q).replace(/(^|\s)@+/g, '$1');
+  if (q) {
+    const compact = (x) => trNorm(x).replace(/[^a-z0-9]/g, '');
+    const words = q.split(/\s+/).filter(Boolean), cq = compact(q);
+    rows = rows.filter((i) => {
+      const hay = trNorm([i.name, i.categories, i.city, i.manager, i.agency, i.contact_email, ...i.accounts.flatMap((a) => [a.handle, a.url])].join(' ')).replace(/@/g, '');
+      if (words.every((w) => hay.includes(w))) return true;
+      return cq.length >= 3 && [i.name, ...i.accounts.map((a) => a.handle)].some((x) => compact(x).includes(cq));
+    });
+  }
   if (query.city) rows = rows.filter((i) => trNorm(i.city) === trNorm(query.city));
   if (query.category) rows = rows.filter((i) => trNorm(i.categories).includes(trNorm(query.category)));
   if (query.platform) rows = rows.filter((i) => i.accounts.some((a) => a.platform === query.platform));

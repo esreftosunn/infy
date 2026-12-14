@@ -1316,6 +1316,15 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const weak = (await call('own', `/influencers/${five[2]}/report-results`)).d.rows.find((x) => x.report_id === m1.d.id); assert.equal(weak.verdict, 'zayif');
     assert.equal((await call('pm', `/influencers/${five[0]}/report-results`)).d.rows[0].cost, undefined, 'maliyet yalnızca inf.cost');
     assert.equal((await call('pm', '/reports/' + m1.d.id, null, 'DELETE')).s, 200); }
+  { // Havuz araması: @kullanıcı, profil bağlantısı, ad soyad (boşluk/Türkçe karakter önemsiz), birden çok kelime
+    const ci = await call('own', '/influencers', { name: 'sudeilginsak', handle: 'sudeilginsak', platform: 'instagram', city: 'İstanbul', categories: 'Lifestyle' }); assert.equal(ci.s, 200, JSON.stringify(ci.d));
+    const S = async (q) => (await call('own', '/influencers?q=' + encodeURIComponent(q))).d.map((x) => x.id);
+    for (const q of ['sudeilginsak', '@sudeilginsak', 'https://www.instagram.com/sudeilginsak/', 'instagram.com/sudeilginsak?igsh=abc', 'Sude Ilgın Şak', 'SUDE', 'sude istanbul', 'lifestyle sude'])
+      assert.ok((await S(q)).includes(ci.d.id), 'bulunamadı: ' + q);
+    assert.ok(!(await S('sude ankara')).includes(ci.d.id));
+    await call('own', '/influencers/' + ci.d.id, null, 'DELETE');
+    ok('Havuz araması: @kullanıcı adı, profil bağlantısı, boşluklu ad soyad ve birden çok kelimeyle bulur');
+  }
   // Yalnızca video bağlantısı (kullanıcı adı yok): hesap markanın çalıştığı üreticilerin son paylaşımlarında bulunur; taslak → güncel veri → markaya gönder
   {
     IGDATA[h1].media.unshift(pm('LNK777ll', 41000, 900, 30, '2026-12-01T10:00:00+0000'));
