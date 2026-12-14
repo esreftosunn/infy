@@ -549,7 +549,7 @@ A.shootForm = (s) => {
   $('#sform').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 };
 // Çekim formlarında influencer listesi: hep görünür, ad / @kullanıcı adı / şehir ile süzülür (ada göre sıralı)
-const infPick = (infs, q) => (q ? infs.filter((i) => trNorm([i.name, i.city, ...(i.accounts || []).map((a) => a.handle)].join(' ')).includes(q)) : infs.slice()).sort((a, b) => String(a.name).localeCompare(String(b.name), 'tr'));
+const infPick = (infs, q) => { const qq = infQ(q); return (qq ? infs.filter((i) => infHit(i, qq)) : infs.slice()).sort((a, b) => String(a.name).localeCompare(String(b.name), 'tr')); };
 const infPickRow = (i, on, addTxt, onTxt) => { const a = i.accounts?.[0]; return `<button type="button" class="spi ${on ? 'on' : ''}" role="option" aria-selected="${on}" data-i="${i.id}">${avatar(i)}<span class="grow"><b>${esc(i.name)}</b> ${a?.handle ? `<span class="muted">@${esc(a.handle)}</span>` : ''}${a?.followers != null ? ` <span class="muted">· ${numf(a.followers)}</span>` : ''}${i.city ? ` <span class="muted">· ${esc(i.city)}</span>` : ''}</span><span class="spadd">${on ? onTxt : addTxt}</span></button>`; };
 // Toplu çekim planı (teklif ekranındaki gibi satır satır): influencer ara → ekle → tarih → saat. İsteğe bağlı paylaşım takvimine de düşer.
 A.shootPlan = (o = {}) => {
@@ -609,7 +609,7 @@ A.shootPlan = (o = {}) => {
     res(); draw(k);
   };
   const res = () => {
-    const q = trNorm($('#spQ').value.replace(/^@/, '')); const box = $('#spRes');
+    const q = $('#spQ').value; const box = $('#spRes');
     const taken = new Set(SP.rows.map((r) => r.influencer_id));
     const hits = infPick(SH_CTX.infs, q);
     $('#spCnt').textContent = `(${hits.length}${q ? ' / ' + SH_CTX.infs.length : ''} · ${taken.size} eklendi)`;
@@ -1069,7 +1069,7 @@ A.postPlan = async () => {
       });
     } else {
       $('#ppPick').innerHTML = `<b>Influencer havuzu</b> <input type="search" id="ppQ" placeholder="Ad ile ara" style="margin-left:8px"><div class="pplist" id="ppInf"></div>`;
-      const draw = () => { const q = trNorm($('#ppQ').value || ''); $('#ppInf').innerHTML = infs.filter((i) => !q || trNorm(i.name).includes(q)).slice(0, 200).map((i) => `<label class="ppi"><input type="checkbox" data-i="${i.id}" ${PP.sel.has('i' + i.id) ? 'checked' : ''}> ${esc(i.name)}</label>`).join('') || '<span class="muted">Bulunamadı</span>';
+      const draw = () => { const qq = infQ($('#ppQ').value); $('#ppInf').innerHTML = infs.filter((i) => infHit(i, qq)).slice(0, 200).map((i) => `<label class="ppi"><input type="checkbox" data-i="${i.id}" ${PP.sel.has('i' + i.id) ? 'checked' : ''}> ${esc(i.name)}</label>`).join('') || '<span class="muted">Bulunamadı</span>';
         $('#ppInf').querySelectorAll('input[data-i]').forEach((el) => el.onchange = () => { const i = infs.find((x) => String(x.id) === el.dataset.i); const key = 'i' + i.id; if (el.checked) PP.sel.set(key, { key, influencer_id: i.id, influencer: i.name, content_type: $('#ppType').value, date: '', time: $('#ppTime').value }); else PP.sel.delete(key); rowsHtml(); }); };
       $('#ppQ').oninput = draw; draw();
     }
@@ -1497,6 +1497,11 @@ async function influencers(sub, _x, aqs = {}) {
   ${rows.map((i) => `<tr><td><input type="checkbox" ${sel.has(i.id) ? 'checked' : ''} onchange="A.sel(${i.id},this.checked)"></td><td>${avatar(i)}<a href="#/influencer/${i.id}">${esc(i.name)}</a>${i.accounts[0] ? ` <a class="iglink" href="${esc(safeUrl(profileUrl(i.accounts[0])))}" target="_blank" rel="noopener" title="${esc(i.accounts[0].platform)} profilini aç" aria-label="${esc(i.accounts[0].platform)} profilini aç">↗</a>` : ''} ${blPill(i)}${[i.gender, i.agency === 'var' ? 'Ajanslı' : i.agency && i.agency !== 'yok' ? 'Ajans: ' + i.agency : '', can('inf.cost') ? (i.barter ? 'Barter' : i.list_budget ? 'Bütçe alış ' + money(i.list_budget, 'TRY') : '') : '', i.list_budget_sell ? 'Bütçe satış ' + money(i.list_budget_sell, 'TRY') : ''].filter(Boolean).length ? `<div class="muted">${esc([i.gender, i.agency === 'var' ? 'Ajanslı' : i.agency && i.agency !== 'yok' ? 'Ajans: ' + i.agency : '', can('inf.cost') ? (i.barter ? 'Barter' : i.list_budget ? 'Bütçe alış ' + money(i.list_budget, 'TRY') : '') : '', i.list_budget_sell ? 'Bütçe satış ' + money(i.list_budget_sell, 'TRY') : ''].filter(Boolean).join(' · '))}</div>` : ''}</td><td class="n">${fol(i)}</td><td class="n">${perfPill(PF[i.id])}</td><td>${esc(i.city)}</td><td class="hide-m">${esc(i.categories)}</td><td class="n">${pr(i, 'reels')}</td><td class="n">${pr(i, 'story')}</td><td class="n hide-m">${pr(i, 'tiktok')}</td></tr>`).join('')}</table></div>`);
   window.sel = sel; window.saveSel = saveSel;
   $('#ff').onsubmit = (e) => { e.preventDefault(); const d = formData(e.target); if (BLV) d.bl = f0.bl === 'sadece' ? '' : (f0.bl || ''); sessionStorage.if = JSON.stringify(d); route(); };
+  { // yazdıkça ara (Filtrele’ye basmadan); yeniden çizimde arama kutusu odakta ve imleç sonda kalır
+    const qi = $('#ff input[name=q]'); let tmo;
+    qi.addEventListener('input', () => { clearTimeout(tmo); tmo = setTimeout(() => { sessionStorage.ifFocus = '1'; $('#ff').requestSubmit(); }, 350); });
+    if (sessionStorage.ifFocus) { delete sessionStorage.ifFocus; qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); }
+  }
   ioAppend('influencers', { label: BLV ? 'Kara liste' : 'Influencer havuzu (filtredeki liste)', query: BLV ? 'bl=sadece' : (f.bl ? 'bl=' + f.bl : ''), upload: can('inf.w'), uploadHref: '#/import', note: 'Yeni influencerları ve güncel takipçi/fiyat bilgilerini Excel ya da CSV ile ekle; mükerrer hesaplar önizlemede gösterilir.' });
 }
 // Influencer profilinde Instagram'dan takipçi / profil fotoğrafı güncelle (Meta Business Discovery)
@@ -1900,8 +1905,8 @@ function bindInfSearch(key, infs, taken, onPick) {
   const st = (PICK[key] ||= { q: '', scroll: 0 }); inp.value = st.q;
   const sorted = [...infs].sort((a, b) => a.name.localeCompare(b.name, 'tr'));
   const draw = (keepScroll) => {
-    const q = trNorm(inp.value.replace(/^@/, '')); const tk = taken();
-    const hits = q ? sorted.filter((i) => trNorm([i.name, i.city, i.categories, ...(i.accounts || []).map((a) => a.handle)].join(' ')).includes(q)) : sorted;
+    const qq = infQ(inp.value), q = qq ? 1 : 0; const tk = taken();
+    const hits = qq ? sorted.filter((i) => infHit(i, qq)) : sorted;
     const shown = hits.slice(0, 300);
     cnt.textContent = `${q ? `${hits.length} eşleşme` : `${infs.length} influencer`} · ${tk.size} eklendi`;
     res.innerHTML = shown.length ? shown.map((i) => { const f = Math.max(0, ...(i.accounts || []).map((a) => a.followers || 0)); const on = tk.has(i.id);
@@ -2964,6 +2969,18 @@ async function ledgerPage(_a, _b, qs = {}) {
 // Gider tablosu süzgeci (resmiyet / tür / arama) ve seçim; süzgeç toplamı alt satırda
 let LEDF = (() => { try { return JSON.parse(sessionStorage.ledf || '{}'); } catch { return {}; } })(); LEDF = { form: LEDF.form || '', kind: LEDF.kind || '', q: LEDF.q || '' };
 const trNorm = (v) => String(v || '').toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
+// Influencer araması (sunucudaki havuz aramasıyla aynı kural): @kullanıcı, profil bağlantısı, birden çok kelime (hepsi geçmeli),
+// boşluk/nokta/alt çizgi önemsiz ad karşılaştırması (“Sude Ilgın Şak” → sudeilginsak), Türkçe karakter ve harf büyüklüğü önemsiz.
+function infQ(raw) {
+  let q = String(raw || '').trim(); const m = q.match(/(?:instagram\.com|tiktok\.com|youtube\.com)\/@?([A-Za-z0-9._-]+)/i); if (m) q = m[1];
+  q = trNorm(q).replace(/(^|\s)@+/g, '$1').trim(); return q ? { words: q.split(/\s+/), cq: q.replace(/[^a-z0-9]/g, '') } : null;
+}
+function infHit(i, qq) {
+  if (!qq) return true;
+  const hay = trNorm([i.name, i.city, i.categories, i.manager, i.agency, ...(i.accounts || []).flatMap((a) => [a.handle, a.url])].join(' ')).replace(/@/g, '');
+  if (qq.words.every((w) => hay.includes(w))) return true;
+  return qq.cq.length >= 3 && [i.name, ...(i.accounts || []).map((a) => a.handle)].some((x) => trNorm(x).replace(/[^a-z0-9]/g, '').includes(qq.cq));
+}
 const LEDSEL = new Set(); let LEDSEL_M = '';
 const ledVisible = (r) => r.side === 'gider' && (!LEDF.form || (LEDF.form === '(boş)' ? !r.formality : r.formality === LEDF.form)) && (!LEDF.kind || r.kind === LEDF.kind) && (!LEDF.q || trNorm(r.item || '').includes(trNorm(LEDF.q)));
 function ledApply() {
@@ -3537,8 +3554,8 @@ async function quoteComposer() {
 function renderComposer() {
   const el = $('#qcomp'); if (!el || !QC) return;
   const b = QC.brands.find((x) => x.id === +QC.brand_id);
-  const qn = trLower(QC.q);
-  const list = QC.infs.filter((i) => !qn || trLower([i.name, i.city, i.categories, ...i.accounts.map((a) => a.handle)].join(' ')).includes(qn));
+  const qq = infQ(QC.q);
+  const list = QC.infs.filter((i) => infHit(i, qq));
   const T = qcTotals(); const cur = QC.currency;
   el.innerHTML = `
   <div class="row" style="margin-top:0"><h2 class="grow" style="margin:0">Yeni teklif</h2><button class="btn s" onclick="A.qcClose()">Kapat</button></div>
@@ -3663,7 +3680,7 @@ A.quoteToProposal = async (id, btn) => {
 A.qcOpen = () => { $('#qcomp').style.display = ''; quoteComposer(); };
 A.qcClose = () => { QC = null; $('#qcomp').style.display = 'none'; $('#qcomp').innerHTML = ''; };
 A.qcBrand = (v) => { QC.brand_id = v; const b = QC.brands.find((x) => x.id === +QC.brand_id); if (b?.currency) QC.currency = b.currency; if (b?.est_budget && !QC.target) QC.target = b.est_budget; renderComposer(); };
-A.qcList = () => { const qn = trLower(QC.q); $('#qclist').innerHTML = qcListHtml(QC.infs.filter((i) => !qn || trLower([i.name, i.city, i.categories, ...i.accounts.map((a) => a.handle)].join(' ')).includes(qn))); };
+A.qcList = () => { const qq = infQ(QC.q); $('#qclist').innerHTML = qcListHtml(QC.infs.filter((i) => infHit(i, qq))); };
 A.qcSel = (id, on) => { const bi = on && QC.infs.find((x) => x.id === id && x.blacklisted); if (bi && !confirm(`${bi.name} kara listede (${bi.blacklist_reason || 'sebep yok'}). Yine de eklensin mi?`)) { renderComposer(); return; } on ? QC.selected.add(id) : QC.selected.delete(id); const keep = $('#qcq')?.value; const y = window.scrollY; renderComposer(); const q = $('#qcq'); if (q) { q.value = keep; } window.scrollTo(0, y); };
 A.qcBuild = () => {
   const old = new Map(QC.lines.filter((l) => l.influencer_id).map((l) => [l.influencer_id + ':' + l.item_type, l]));
