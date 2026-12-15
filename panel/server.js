@@ -1761,9 +1761,11 @@ async function parasutSync(u, ws, fullFlag) {
     const base = `${cfg.apiBase}/${encodeURIComponent(conn.company_id)}`;
     const cd = await parasutFetchAll(`${base}/contacts`, headers, maxPages);
     // Tahsilatlar (payments → transaction) da alınır: Gelir / Gider’de her tahsilat kendi faturasının KDV/tevkifat oranıyla ayrılır. Paraşüt include’u reddederse eski hâline döner.
-    let incl = 'contact,payments', idata;
-    try { idata = await parasutFetchAll(`${base}/sales_invoices?include=${incl}&sort=-issue_date`, headers, maxPages); }
-    catch (e) { if (!/: 400[,)]/.test(e.message)) throw e; incl = 'contact'; idata = await parasutFetchAll(`${base}/sales_invoices?include=contact&sort=-issue_date`, headers, maxPages); }
+    let incl, idata;
+    for (const inc of ['contact,payments.transaction', 'contact,payments', 'contact']) {
+      try { idata = await parasutFetchAll(`${base}/sales_invoices?include=${inc}&sort=-issue_date`, headers, maxPages); incl = inc; break; }
+      catch (e) { if (!/: 400[,)]/.test(e.message) || inc === 'contact') throw e; }
+    }
     // Paraşüt'ün fatura listesi iptal edilen/silinen faturayı artık döndürmez: listenin kapsadığı dönemde olup gelmeyen kayıtlar tek tek sorulur.
     // 200 → güncel hâli yazılır (iptalse cancelled=1), 404 → Paraşüt'te silinmiş (iptal sayılır). Tüm geçmiş çekilince (kesilmediyse) tüm kayıtlar kapsanır.
     const gotIds = new Set((idata.data || []).map((x) => String(x.id)));

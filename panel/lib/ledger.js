@@ -137,6 +137,9 @@ export function registerLedger(ctx) {
     const inv = (id) => one('SELECT * FROM parasut_invoices WHERE ws=? AND external_id=? AND COALESCE(cancelled,0)=0', ws, id);
     const p = one('SELECT invoice_ext FROM parasut_invoice_payments WHERE ws=? AND tx_ext=?', ws, t.external_id);
     if (p) { const v = inv(p.invoice_ext); if (v) return { ...v, how: 'odeme' }; }
+    { // hareket kimliği gelmediyse: aynı gün, aynı tutarda tek fatura ödemesi
+      const q = all('SELECT invoice_ext FROM parasut_invoice_payments WHERE ws=? AND tx_ext IS NULL AND date=? AND ABS(amount-?)<=1', ws, t.date, Math.abs(t.amount));
+      if (q.length === 1) { const v = inv(q[0].invoice_ext); if (v) return { ...v, how: 'odeme' }; } }
     try { for (const d of JSON.parse(t.raw || '{}').relationships?.payments?.data || []) { const q = one('SELECT invoice_ext FROM parasut_invoice_payments WHERE ws=? AND payment_ext=?', ws, String(d.id)); const v = q && inv(q.invoice_ext); if (v) return { ...v, how: 'odeme' }; } } catch { /* */ }
     if (t.match_kind === 'invoice') { const v = inv(t.match_id); if (v) return { ...v, how: 'eslesme' }; }
     if (t.tx_type !== 'contact_credit') return null; // tutarla arama yalnız cari tahsilatında (diğer girişler tesadüfen faturaya bağlanmasın)
