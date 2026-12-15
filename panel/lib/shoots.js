@@ -217,8 +217,20 @@ export function registerShoots(ctx) {
     if (planId) run('UPDATE shoot_plans SET updated_at=? WHERE id=?', now(), planId);
     return { ok: true, created: ids.length, ids, posts: postIds.length, undated, plan_id: planId };
   });
-  R('PUT', '/api/shoots/:id', ({ u, ws, p, body }) => {
-    needW(u); const cur = owned('shoots', p.id, ws); const d = clean(ws, body, cur);
+  // Toplu kaydet (çekim planı / tarihi belirlenecekler tablosu): önce tüm satırlar doğrulanır (“n. satır (ad): …” 400, hiçbiri kaydedilmez), sonra tek tek güncellenir
+  R('POST', '/api/shoots/batch', ({ u, ws, body }) => {
+    needW(u); const items = Array.isArray(body?.items) ? body.items : [];
+    if (!items.length) throw new HttpErr(400, 'Kaydedilecek çekim yok'); if (items.length > 300) throw new HttpErr(400, 'Tek seferde en çok 300 çekim kaydedilir');
+    const errs = [];
+    items.forEach((it, i) => { try { const cur = owned('shoots', it?.id, ws); clean(ws, it, cur); } catch (e) { const nm = one('SELECT i.name FROM shoots s LEFT JOIN influencers i ON i.id=s.influencer_id WHERE s.id=?', +it?.id || 0)?.name; errs.push(`${i + 1}. satır${nm ? ' (' + nm + ')' : ''}: ${e.message}`); } });
+    if (errs.length) throw new HttpErr(400, errs.join(' · '));
+    const out = { ok: true, saved: 0, posts_moved: 0, posts_cancelled: 0, posts_created: 0 };
+    for (const it of items) { const r = updateShoot(u, ws, it.id, it); out.saved++; out.posts_moved += r.posts_moved; out.posts_cancelled += r.posts_cancelled; if (r.post_id) out.posts_created++; }
+    return out;
+  });
+  R('PUT', '/api/shoots/:id', ({ u, ws, p, body }) => { needW(u); return updateShoot(u, ws, p.id, body); });
+  function updateShoot(u, ws, id, body) {
+    const cur = owned('shoots', id, ws); const d = clean(ws, body, cur);
     // plan: açıkça verilen plana taşınır; marka değiştiyse yeni markanın planına geçer; yoksa olduğu planda kalır
     if (body?.plan_id) d.plan_id = resolvePlan(u, ws, d, body.plan_id === 'new' ? null : body.plan_id, body.plan_id === 'new' ? 'new' : 'latest');
     else if (d.brand_id !== cur.brand_id || !cur.plan_id) d.plan_id = resolvePlan(u, ws, d, null, 'latest');
@@ -236,7 +248,7 @@ export function registerShoots(ctx) {
     if (d.status === 'iptal' && cur.status !== 'iptal') posts_cancelled = Number(run(`UPDATE posts SET status='iptal', updated_at=? WHERE ws=? AND shoot_id=? AND status NOT IN ('paylasildi','iptal')`, now(), ws, cur.id).changes);
     if (d.date !== cur.date || d.start_time !== cur.start_time || d.status !== cur.status) audit(u, ws, 'güncelle', 'çekim', cur.id, { date: d.date !== cur.date ? { from: cur.date, to: d.date } : undefined, status: d.status !== cur.status ? { from: cur.status, to: d.status } : undefined, posts_moved, posts_cancelled });
     return { ok: true, posts_moved, posts_cancelled, post_id };
-  });
+  }
   R('DELETE', '/api/shoots/:id', ({ u, ws, p }) => {
     needW(u); const cur = owned('shoots', p.id, ws);
     const posts_removed = ctx.dropShootPosts(ws, cur.id);

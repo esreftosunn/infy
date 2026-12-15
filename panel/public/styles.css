@@ -603,3 +603,7 @@ h1 .qst{font-size:14px;margin-left:6px}
 .pickmodal .pmlist{max-height:min(52vh,520px);overflow:auto;border:1px solid var(--b);border-radius:10px}
 @media (max-width:900px){.modal.pickmodal{max-height:94vh}.pickmodal .pmlist{max-height:56vh}}
 .card.drafts .planlist{grid-template-columns:1fr}
+/* Çekim tabloları: alttaki “Tümünü kaydet” ve değişen satır işareti */
+.savebar{margin-top:10px;gap:10px;align-items:center}
+tr.dirty td:first-child{box-shadow:inset 3px 0 0 #db0175}
+tr.dirty{background:#fde8f3}

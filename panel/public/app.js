@@ -457,15 +457,48 @@ async function shootsPage(_id, _sub, qs = {}) {
 // Tarihi henüz belirlenmemiş çekimler: plan kaydedilir, tarih/saat sonradan satırda girilir
 function undatedCard(rows, W) {
   if (!rows.length) return '';
-  return `<div class="card" id="undated"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Tarihi belirlenecek çekimler <span class="pill w">${rows.length}</span></h3>
+  return `<div class="card" id="undated" oninput="A.spDirty('undated')" onchange="A.spDirty('undated')"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Tarihi belirlenecek çekimler <span class="pill w">${rows.length}</span></h3>
     ${W ? `<label class="row" style="margin:0;gap:6px"><input type="checkbox" id="udPost" checked> Tarih girilince paylaşım takvimine de ekle (çekimden 3 gün sonra, Reels)</label>` : ''}</div>
     <p class="muted" style="margin:4px 0 8px">Bu çekimler takvimde görünmez. Tarihi ve saati girip “Kaydet”e basınca ilgili güne yerleşir.</p>
     <table class="sptab"><tr><th>Influencer</th><th>Marka · kampanya</th><th>Mekan</th>${W ? '<th>Tarih</th><th>Başlangıç</th><th>Bitiş</th><th></th>' : ''}</tr>
     ${rows.map((s) => `<tr data-id="${s.id}"><td><div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar({ name: s.influencer || s.title, photo_url: s.influencer_photo })}<div><b>${esc(s.influencer || s.title || '')}</b><div>${hlink(s)}</div></div></div></td>
       <td class="muted">${esc([s.brand, s.campaign].filter(Boolean).join(' · ') || '—')}</td><td class="muted">${esc(s.location || s.address || '—')}</td>
-      ${W ? `<td><input type="date" data-f="date" aria-label="${esc(s.influencer || s.title || '')} çekim tarihi"></td><td><input type="time" data-f="start_time" value="${esc(s.start_time || '')}" aria-label="Başlangıç saati"></td><td><input type="time" data-f="end_time" value="${esc(s.end_time || '')}" aria-label="Bitiş saati"></td>
-      <td class="nw"><button class="btn s p" onclick="A.udSave(${s.id},this)">Kaydet</button> <button class="btn s" onclick="A.shootEdit(${s.id})">Düzenle</button></td>` : ''}</tr>`).join('')}</table></div>`;
+      ${W ? `<td><input type="date" data-f="date" data-o="" aria-label="${esc(s.influencer || s.title || '')} çekim tarihi"></td><td><input type="time" data-f="start_time" value="${esc(s.start_time || '')}" data-o="${esc(s.start_time || '')}" aria-label="Başlangıç saati"></td><td><input type="time" data-f="end_time" value="${esc(s.end_time || '')}" data-o="${esc(s.end_time || '')}" aria-label="Bitiş saati"></td>
+      <td class="nw"><button class="btn s" onclick="A.udSave(${s.id},this)">Kaydet</button> <button class="btn s" onclick="A.shootEdit(${s.id})">Düzenle</button></td>` : ''}</tr>`).join('')}</table>
+    ${W ? saveBar('undated') : ''}</div>`;
 }
+// Tablonun altında “Tümünü kaydet”: değişen tüm satırlar (tarih, saat, durum) tek seferde kaydedilir (/shoots/batch: önce hepsi doğrulanır)
+const saveBar = (scope) => `<div class="row savebar" data-scope="${scope}"><button type="button" class="btn p" data-save disabled onclick="A.spSaveAll('${scope}',this)">Tümünü kaydet</button><span class="muted" data-dirty>Değişiklik yok. Tarih ve saatleri satırlarda gir, sonra buradan hepsini birden kaydet.</span></div>`;
+const spRowDirty = (tr) => [...tr.querySelectorAll('[data-f]')].some((i) => i.value !== (i.dataset.o ?? ''));
+A.spDirty = (scope) => {
+  const box = document.getElementById(scope); if (!box) return;
+  const rows = [...box.querySelectorAll('tr[data-id]')]; let n = 0;
+  rows.forEach((tr) => { const d = spRowDirty(tr); tr.classList.toggle('dirty', d); if (d) n++; });
+  const b = box.querySelector('[data-save]'), t = box.querySelector('[data-dirty]'); if (!b) return;
+  b.disabled = !n; b.textContent = n ? `Tümünü kaydet (${n})` : 'Tümünü kaydet';
+  t.textContent = n ? `${n} çekimde kaydedilmemiş değişiklik var.` : 'Değişiklik yok. Tarih ve saatleri satırlarda gir, sonra buradan hepsini birden kaydet.';
+};
+A.spSaveAll = async (scope, btn) => {
+  const box = document.getElementById(scope); const rows = [...box.querySelectorAll('tr[data-id]')].filter(spRowDirty);
+  if (!rows.length) return toast('Kaydedilecek değişiklik yok');
+  const withPost = scope === 'undated' && $('#udPost')?.checked;
+  const items = rows.map((tr) => { const id = +tr.dataset.id; const it = { id }; tr.querySelectorAll('[data-f]').forEach((i) => { it[i.dataset.f] = i.value; });
+    if (withPost && it.date && !(SH_CTX.undated.find((x) => x.id === id)?.post_count)) it.post = { offset_days: 3, content_type: 'reels', platform: poPlatFor('reels') };
+    return it; });
+  btn.disabled = true; const t = btn.textContent; btn.textContent = 'Kaydediliyor…';
+  try {
+    const r = await api('/shoots/batch', { body: { items } });
+    toast(`${r.saved} çekim kaydedildi${r.posts_created ? ` · ${r.posts_created} paylaşım takvime düştü` : ''}${r.posts_moved ? ` · ${r.posts_moved} bağlı paylaşım kaydırıldı` : ''}${r.posts_cancelled ? ` · ${r.posts_cancelled} paylaşım iptal edildi` : ''}`, 5000); route();
+  } catch (e) { if (btn.isConnected) { btn.disabled = false; btn.textContent = t; } throw e; }
+};
+// Tek satır kaydedilince sayfa yeniden çizilir: diğer satırlardaki kaydedilmemiş değişiklikler korunur
+async function routeKeepDirty(skipId) {
+  const snap = {}; document.querySelectorAll('tr.dirty[data-id]').forEach((tr) => { if (+tr.dataset.id !== skipId) snap[tr.dataset.id] = Object.fromEntries([...tr.querySelectorAll('[data-f]')].map((i) => [i.dataset.f, i.value])); });
+  await route();
+  for (const [id, f] of Object.entries(snap)) { const tr = document.querySelector(`tr[data-id="${id}"]`); if (!tr) continue; for (const [k, v] of Object.entries(f)) { const i = tr.querySelector(`[data-f=${k}]`); if (i) i.value = v; } }
+  ['planrows', 'undated'].forEach((sc) => A.spDirty(sc));
+}
+addEventListener('beforeunload', (e) => { if (document.querySelector('tr.dirty')) { e.preventDefault(); e.returnValue = ''; } });
 A.udSave = async (id, btn) => {
   const tr = btn.closest('tr'); const g = (k) => tr.querySelector(`[data-f=${k}]`).value;
   if (!g('date')) { toast('Önce çekim tarihini seçin'); tr.querySelector('[data-f=date]').focus(); return; }
@@ -473,7 +506,7 @@ A.udSave = async (id, btn) => {
   const body = { date: g('date'), start_time: g('start_time'), end_time: g('end_time') };
   if ($('#udPost')?.checked && !cur.post_count) body.post = { offset_days: 3, content_type: 'reels', platform: poPlatFor('reels') };
   btn.disabled = true;
-  try { const r = await api('/shoots/' + id, { method: 'PUT', body }); toast(`Çekim ${shootDay(body.date)} gününe yerleşti${r.post_id ? ' · paylaşım takvime düştü' : ''}`); route(); } finally { if (btn.isConnected) btn.disabled = false; }
+  try { const r = await api('/shoots/' + id, { method: 'PUT', body }); toast(`Çekim ${shootDay(body.date)} gününe yerleşti${r.post_id ? ' · paylaşım takvime düştü' : ''}`); await routeKeepDirty(id); } finally { if (btn.isConnected) btn.disabled = false; }
 };
 // Çekim planı · Canva marka şablonuyla (Autofill): şablon seç, alanları eşle, seçili marka/kampanyanın çekimleriyle doldur
 function shootCanvaTplCard(ct, designs, planReady) {
@@ -754,14 +787,14 @@ async function shootPlanPage(id) {
   <div class="cvst" data-kind="shoot_plan" data-ref="${P.id}"></div>
   <div id="sform"></div>
   <div class="card"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Çekimler</h3>${P.quote_id && active.some((r) => !r.date) ? '<span class="pill" title="Onaylanan tekliften açıldı; tarih ve saatleri girip düzenleyin">Taslak · tekliften</span>' : ''}</div>
-    ${rows.length ? `<table class="sptab plantab"><tr><th>Influencer</th><th>Tarih</th><th>Başlangıç</th><th>Bitiş</th><th>Durum</th><th>Mekan</th>${W ? '<th></th>' : ''}</tr>
+    ${rows.length ? `<div id="planrows" oninput="A.spDirty('planrows')" onchange="A.spDirty('planrows')"><table class="sptab plantab"><tr><th>Influencer</th><th>Tarih</th><th>Başlangıç</th><th>Bitiş</th><th>Durum</th><th>Mekan</th>${W ? '<th></th>' : ''}</tr>
     ${rows.map((s) => `<tr data-id="${s.id}" class="${s.status === 'iptal' ? 'off' : ''}"><td><div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar({ name: s.influencer || s.title, photo_url: s.influencer_photo })}<div><b>${s.influencer_id ? `<a href="#/influencer/${s.influencer_id}/cekimler">${esc(s.influencer)}</a>` : esc(s.title || '')}</b><div>${hlink(s)}${s.followers != null ? ` <span class="muted">· ${numf(s.followers)}</span>` : ''}</div></div></div></td>
-      ${W ? `<td><input type="date" data-f="date" value="${esc(s.date || '')}" aria-label="Çekim tarihi"></td><td><input type="time" data-f="start_time" value="${esc(s.start_time || '')}" aria-label="Başlangıç saati"></td><td><input type="time" data-f="end_time" value="${esc(s.end_time || '')}" aria-label="Bitiş saati"></td>
-      <td><select data-f="status" aria-label="Durum">${Object.entries(SH_ST).map(([k, [t]]) => `<option value="${k}" ${s.status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td>`
+      ${W ? `<td><input type="date" data-f="date" value="${esc(s.date || '')}" data-o="${esc(s.date || '')}" aria-label="Çekim tarihi"></td><td><input type="time" data-f="start_time" value="${esc(s.start_time || '')}" data-o="${esc(s.start_time || '')}" aria-label="Başlangıç saati"></td><td><input type="time" data-f="end_time" value="${esc(s.end_time || '')}" data-o="${esc(s.end_time || '')}" aria-label="Bitiş saati"></td>
+      <td><select data-f="status" data-o="${esc(s.status)}" aria-label="Durum">${Object.entries(SH_ST).map(([k, [t]]) => `<option value="${k}" ${s.status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td>`
       : `<td>${s.date ? esc(shootDay(s.date, true)) : '<span class="pill w">Belirlenecek</span>'}</td><td>${esc(s.start_time || '—')}</td><td>${esc(s.end_time || '—')}</td><td><span class="pill ${SH_ST[s.status]?.[1] || ''}">${esc(SH_ST[s.status]?.[0] || s.status)}</span></td>`}
-      <td class="muted">${esc(s.location || '—')}</td>${W ? `<td class="nw"><button class="btn s p" onclick="A.planRowSave(${s.id},this)">Kaydet</button> <button class="btn s" onclick="A.shootEdit(${s.id})">Düzenle</button> <button class="btn s" onclick="A.shootDel(${s.id})" aria-label="Çekimi sil">Sil</button></td>` : ''}</tr>`).join('')}</table>`
+      <td class="muted">${esc(s.location || '—')}</td>${W ? `<td class="nw"><button class="btn s" onclick="A.planRowSave(${s.id},this)">Kaydet</button> <button class="btn s" onclick="A.shootEdit(${s.id})">Düzenle</button> <button class="btn s" onclick="A.shootDel(${s.id})" aria-label="Çekimi sil">Sil</button></td>` : ''}</tr>`).join('')}</table>${W ? saveBar('planrows') : ''}</div>`
     : `<p class="muted">Bu planda henüz çekim yok.${W ? ' Aşağıdaki “+ Influencer ekle” ile havuzdan seçip tarih ve saatleri girin.' : ''}</p>`}
-    ${W ? `<div class="row planadd"><button class="btn p" onclick="A.planAddInf()">+ Influencer ekle</button><button class="btn" onclick="A.shootNew('')">+ Tek çekim</button><span class="muted">Eklenen influencerlar tarihsiz gelir; tarih ve saati satırda girip “Kaydet”e bas.</span></div>` : ''}</div>
+    ${W ? `<div class="row planadd"><button class="btn p" onclick="A.planAddInf()">+ Influencer ekle</button><button class="btn" onclick="A.shootNew('')">+ Tek çekim</button><span class="muted">Eklenen influencerlar tarihsiz gelir; tarih ve saatleri satırlarda girip “Tümünü kaydet”e bas.</span></div>` : ''}</div>
   ${W ? `<form class="card form" id="plf"><h3 style="grid-column:1/-1;margin:0">Plan bilgileri</h3>
     <label>Plan adı<input name="title" value="${esc(P.title)}" required></label>
     <label>Kampanya<select name="campaign_id"><option value="">—</option>${opt(camps.filter((c) => c.brand_id === P.brand_id), P.campaign_id)}</select></label>
@@ -809,7 +842,7 @@ async function shootPlanPage(id) {
 A.planRowSave = async (id, btn) => {
   const tr = btn.closest('tr'); const g = (k) => tr.querySelector(`[data-f=${k}]`).value;
   btn.disabled = true;
-  try { const r = await api('/shoots/' + id, { method: 'PUT', body: { date: g('date'), start_time: g('start_time'), end_time: g('end_time'), status: g('status') } }); toast(`Çekim kaydedildi${r.posts_moved ? ` · ${r.posts_moved} bağlı paylaşım kaydırıldı` : ''}${r.posts_cancelled ? ` · ${r.posts_cancelled} paylaşım iptal edildi` : ''}`); route(); }
+  try { const r = await api('/shoots/' + id, { method: 'PUT', body: { date: g('date'), start_time: g('start_time'), end_time: g('end_time'), status: g('status') } }); toast(`Çekim kaydedildi${r.posts_moved ? ` · ${r.posts_moved} bağlı paylaşım kaydırıldı` : ''}${r.posts_cancelled ? ` · ${r.posts_cancelled} paylaşım iptal edildi` : ''}`); await routeKeepDirty(id); }
   finally { if (btn.isConnected) btn.disabled = false; }
 };
 A.planDel = async (id, n) => {

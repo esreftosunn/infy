@@ -257,7 +257,15 @@ ok('Onaylanan teklif kampanyayı açtı ve influencer maliyetleri Influencer öd
   // Tarih sonradan girilir (düzenlenebilir taslak)
   assert.equal((await call('own', '/shoots/' + sp.rows[0].id, { date: '2027-01-12', start_time: '11:00' }, 'PUT')).s, 200);
   assert.equal((await call('own', '/shoot-plans/' + sp.plan.id)).d.rows.filter((r) => r.date).length, 1);
-  assert.equal((await call('own', '/shoots/' + sp.rows[0].id, { date: '', start_time: '' }, 'PUT')).s, 200); }
+  assert.equal((await call('own', '/shoots/' + sp.rows[0].id, { date: '', start_time: '' }, 'PUT')).s, 200);
+  // “Tümünü kaydet”: değişen satırlar tek istekte; bir satır hatalıysa hiçbiri kaydedilmez
+  const bad = await call('own', '/shoots/batch', { items: [{ id: sp.rows[1].id, date: '2027-01-13', start_time: '10:00', end_time: '12:00' }, { id: sp.rows[2].id, date: '13.01.2027' }] });
+  assert.equal(bad.s, 400); assert.match(bad.d.error, /2\. satır/); assert.equal((await call('own', '/shoot-plans/' + sp.plan.id)).d.rows.filter((r) => r.date).length, 0, 'hatalı toplu kayıtta hiçbiri kaydedilmez');
+  const okb = await call('own', '/shoots/batch', { items: [{ id: sp.rows[1].id, date: '2027-01-13', start_time: '10:00', end_time: '12:00', status: 'onaylandi' }, { id: sp.rows[2].id, date: '2027-01-14', start_time: '14:00' }] });
+  assert.equal(okb.s, 200, JSON.stringify(okb.d)); assert.equal(okb.d.saved, 2);
+  { const R = (await call('own', '/shoot-plans/' + sp.plan.id)).d.rows; const r1 = R.find((r) => r.id === sp.rows[1].id); assert.equal(r1.date, '2027-01-13'); assert.equal(r1.end_time, '12:00'); assert.equal(r1.status, 'onaylandi'); assert.equal(R.find((r) => r.id === sp.rows[2].id).start_time, '14:00'); }
+  assert.equal((await call('fin', '/shoots/batch', { items: [{ id: sp.rows[1].id, date: '' }] })).s, 403);
+  assert.equal((await call('own', '/shoots/batch', { items: [{ id: sp.rows[1].id, date: '', start_time: '', end_time: '', status: 'planlandi' }, { id: sp.rows[2].id, date: '', start_time: '' }] })).s, 200); }
 ok('Onaylanan teklifteki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluştu; sonradan düzenlenebiliyor');
 // 6. Teslimatlar: 1 Reels + 2 Story ayrı kayıt
 let c = (await call('own', '/campaigns/' + camp)).d;
