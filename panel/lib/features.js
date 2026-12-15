@@ -336,7 +336,7 @@ ${rep.notes.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></html>
     const cands = all('SELECT * FROM influencers WHERE ws=?', ws).filter((i) => (!query.city || tn(i.city).includes(tn(query.city))) && (!query.category || tn(i.categories).includes(tn(query.category))));
     const scored = [];
     for (const i of cands) {
-      const price = one('SELECT sell_price, currency FROM prices WHERE influencer_id=? AND item_type=? ORDER BY id DESC LIMIT 1', i.id, type);
+      const price = one('SELECT sell_price, currency FROM prices WHERE influencer_id=? AND item_type=? AND sell_price IS NOT NULL ORDER BY id DESC LIMIT 1', i.id, type);
       if (!price?.sell_price) continue;
       if (query.currency && price.currency !== query.currency) continue;
       const acc = one('SELECT MAX(followers) f, MAX(er) er, MAX(avg_views) v FROM accounts WHERE influencer_id=?', i.id);

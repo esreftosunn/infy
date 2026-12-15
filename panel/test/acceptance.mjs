@@ -219,6 +219,14 @@ ok('Proje yöneticisi alış fiyatını göremiyor (sunucu tarafında çıkarıl
 // Yeni fiyat eski teklifi değiştirmez
 await call('own', `/influencers/${five[1]}/prices`, { item_type: 'reels', buy_price: 99999, sell_price: 199999 });
 assert.equal((await call('own', '/quotes/' + qid)).d.totals.net, 200000); ok('Yeni fiyat eski teklifi değiştirmedi');
+{ // Profilde satış fiyatı zorunlu değil (toplu bütçede satış teklifte dağıtılır): yalnız alışla fiyat eklenebilir; ikisi de boşsa 400; alış göremeyen rol satışsız ekleyemez
+  assert.equal((await call('own', `/influencers/${five[1]}/prices`, { item_type: 'story', buy_price: 4000, sell_price: '' })).s, 200);
+  assert.equal((await call('own', `/influencers/${five[1]}/prices`, { item_type: 'story', buy_price: '', sell_price: '' })).s, 400);
+  assert.equal((await call('pm', `/influencers/${five[1]}/prices`, { item_type: 'story', buy_price: 4000 })).s, 400);
+  assert.equal((await call('own', `/influencers/${five[1]}/prices`, { item_type: 'story', sell_price: -5 })).s, 400);
+  const pr = (await call('own', '/influencers/' + five[1])).d.prices.filter((x) => x.item_type === 'story');
+  assert.equal(pr[0].buy_price, 4000); assert.equal(pr[0].sell_price, null); }
+ok('Profilde fiyat eklerken satış fiyatı isteğe bağlı (yalnız alış girilebilir)');
 // Müşteri çıktısı
 const html = (await call('own', `/quotes/${qid}/export`)).d;
 assert.ok(!html.includes('24.000') && !html.includes('120.000') && !/alış|marj|iç not/i.test(html)); assert.ok(html.includes('200.000'));

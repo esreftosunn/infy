@@ -52,7 +52,7 @@ export function registerDataIO(ctx) {
         ...(cost ? ['Bütçe alış', 'Barter'] : []), ...types.map((t) => `${ITEM_TR[t] || t} satış`), ...(cost ? types.map((t) => `${ITEM_TR[t] || t} alış`) : []), 'Ödeme yöntemi', 'Kara liste', 'Kara liste sebebi'];
       const rows = [];
       for (const i of infs) {
-        const pr = Object.fromEntries(types.map((t) => [t, one('SELECT buy_price, sell_price FROM prices WHERE influencer_id=? AND item_type=? ORDER BY created_at DESC LIMIT 1', i.id, t) || {}]));
+        const pr = Object.fromEntries(types.map((t) => [t, { buy_price: one('SELECT buy_price v FROM prices WHERE influencer_id=? AND item_type=? AND buy_price IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1', i.id, t)?.v ?? null, sell_price: one('SELECT sell_price v FROM prices WHERE influencer_id=? AND item_type=? AND sell_price IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1', i.id, t)?.v ?? null }]));
         const accs = all('SELECT * FROM accounts WHERE influencer_id=? ORDER BY followers DESC', i.id); const list = accs.length ? accs : [{}];
         for (const a of list) rows.push([i.name, a.platform || '', a.handle ? '@' + String(a.handle).replace(/^@/, '') : '', a.url || '', a.followers ?? null, a.avg_views ?? null, a.er ?? null, i.city || '', i.categories || '', i.gender || '', i.agency || '', i.contact_email || '', i.contact_phone || '', i.list_budget_sell ?? null,
           ...(cost ? [i.list_budget ?? null, i.barter ? 'Evet' : ''] : []), ...types.map((t) => pr[t].sell_price ?? null), ...(cost ? types.map((t) => pr[t].buy_price ?? null) : []), PM_TR[i.payment_method] || '', i.blacklisted ? 'Evet' : '', i.blacklist_reason || '']);

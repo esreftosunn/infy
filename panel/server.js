@@ -385,6 +385,12 @@ function parseCsv(text) {
   if (cur || row.length) { row.push(cur); rows.push(row); }
   return rows.filter((r) => r.some((c) => String(c).trim()));
 }
+// Fiyat listesinde en güncel alış ve satış ayrı ayrı (satır yalnız alışla ya da yalnız satışla eklenebilir); para birimi en yeni satırdan
+function latestPrice(iid, type) {
+  const top = one('SELECT * FROM prices WHERE influencer_id=? AND item_type=? ORDER BY created_at DESC, id DESC LIMIT 1', iid, type); if (!top) return null;
+  const f = (c) => one(`SELECT ${c} v FROM prices WHERE influencer_id=? AND item_type=? AND ${c} IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1`, iid, type)?.v ?? null;
+  return { ...top, buy_price: f('buy_price'), sell_price: f('sell_price') };
+}
 const IMPORT_FIELDS = ['name', 'platform', 'handle', 'url', 'followers', 'avg_views', 'er', 'city', 'language', 'nationality', 'gender', 'categories', 'manager', 'agency', 'contact_email', 'contact_phone', 'list_budget', 'list_budget_sell', 'tax_status', 'reels_buy', 'reels_sell', 'story_buy', 'story_sell', 'tiktok_buy', 'tiktok_sell', 'youtube_buy', 'youtube_sell', 'currency', 'metric_source'];
 // "400K", "1,5M", "12.000", 45000 → sayı
 const numK = (v) => {
@@ -1032,6 +1038,10 @@ R('PUT', '/api/accounts/:id', ({ u, ws, p, body }) => {
 });
 R('POST', '/api/influencers/:id/prices', ({ u, ws, p, body }) => {
   need(u, 'inf.w'); owned('influencers', p.id, ws);
+  // Satış isteğe bağlı (markaya toplu bütçe verildiğinde satış teklifte dağıtılır); alış ya da satıştan biri gerekir
+  { const buy = can(u, 'inf.cost') ? num(body.buy_price) : null, sell = num(body.sell_price);
+    if (!(buy > 0) && !(sell > 0)) throw new HttpErr(400, can(u, 'inf.cost') ? 'Alış ya da satış fiyatından en az birini girin' : 'Satış fiyatını girin');
+    if ((buy != null && buy < 0) || (sell != null && sell < 0)) throw new HttpErr(400, 'Fiyat negatif olamaz'); }
   // yeni fiyat her zaman yeni satırdır; eski teklifler kendi kopyalarını tutar
   run('INSERT INTO prices(influencer_id,item_type,buy_price,sell_price,currency,valid_until,created_at) VALUES(?,?,?,?,?,?,?)', p.id, body.item_type, can(u, 'inf.cost') ? num(body.buy_price) : null, num(body.sell_price), body.currency || 'TRY', body.valid_until || null, now());
   audit(u, ws, 'fiyat ekle', 'influencer', +p.id, { item_type: body.item_type }); return { ok: true };
@@ -1140,7 +1150,7 @@ R('POST', '/api/quotes', ({ u, ws, body }) => {
   const types = body.item_types || ['reels'];
   for (const it of all('SELECT * FROM shortlist_items WHERE shortlist_id=?', s.id))
     for (const t of types) {
-      const pr = one('SELECT * FROM prices WHERE influencer_id=? AND item_type=? ORDER BY created_at DESC LIMIT 1', it.influencer_id, t);
+      const pr = latestPrice(it.influencer_id, t);
       run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) VALUES(?,?,?,?,?,?,?)', id, it.influencer_id, t, 1, pr?.sell_price || 0, pr?.buy_price || 0, '');
     }
   run("UPDATE opportunities SET stage='teklif' WHERE id=?", s.opportunity_id);
@@ -1178,7 +1188,7 @@ R('POST', '/api/quotes/compose', ({ u, ws, body }) => {
     const qty = Math.round(num(l.qty) ?? 1); const price = num(l.unit_price) ?? 0;
     if (!(qty >= 1)) throw new HttpErr(400, `${i + 1}. satırda adet en az 1 olmalı`);
     if (price < 0) throw new HttpErr(400, `${i + 1}. satırda fiyat negatif olamaz`);
-    const listCost = inf ? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? ORDER BY created_at DESC LIMIT 1', inf, l.item_type)?.buy_price : null;
+    const listCost = inf ? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? AND buy_price IS NOT NULL ORDER BY created_at DESC LIMIT 1', inf, l.item_type)?.buy_price : null;
     const cost = can(u, 'inf.cost') && l.unit_cost !== undefined && l.unit_cost !== '' ? num(l.unit_cost) : listCost;
     return { inf, item_type: l.item_type, qty, price, cost: cost || 0, note: String(l.client_note || '').slice(0, 500) };
   });
@@ -1245,7 +1255,7 @@ R('PUT', '/api/quotes/:id', ({ u, ws, p, body }) => {
     const old = Object.fromEntries(all('SELECT * FROM quote_lines WHERE quote_id=?', q.id).map((l) => [l.id, l]));
     run('DELETE FROM quote_lines WHERE quote_id=?', q.id);
     for (const l of body.lines) {
-      const cost = can(u, 'inf.cost') ? num(l.unit_cost) : old[l.id]?.unit_cost ?? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? ORDER BY created_at DESC', l.influencer_id, l.item_type)?.buy_price;
+      const cost = can(u, 'inf.cost') ? num(l.unit_cost) : old[l.id]?.unit_cost ?? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? AND buy_price IS NOT NULL ORDER BY created_at DESC', l.influencer_id, l.item_type)?.buy_price;
       run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) VALUES(?,?,?,?,?,?,?)', q.id, l.influencer_id || null, l.item_type, num(l.qty) || 1, num(l.unit_price) || 0, cost || 0, l.client_note || '');
     }
   }
@@ -2774,7 +2784,8 @@ function buildMailToQuoteProposal(u, ws, brand, brief, selectedIds, aiReasons = 
   const showCost = can(u, 'inf.cost');
   const pool = all('SELECT * FROM influencers WHERE ws=? ORDER BY name', ws).map((i) => infFull(u, i));
   const rawPricesByInf = Object.fromEntries(pool.map((i) => [i.id, all('SELECT * FROM prices WHERE influencer_id=? ORDER BY created_at DESC', i.id)]));
-  const latestPrice = (infId, itemType) => (rawPricesByInf[infId] || []).find((p) => p.item_type === itemType) || null;
+  const latestPrice = (infId, itemType) => { const rows = (rawPricesByInf[infId] || []).filter((p) => p.item_type === itemType); if (!rows.length) return null; // alış/satış ayrı ayrı en güncel dolu değer
+    return { ...rows[0], sell_price: rows.find((p) => p.sell_price != null)?.sell_price ?? null, buy_price: rows.find((p) => p.buy_price != null)?.buy_price ?? null }; };
 
   const delivs = (brief.deliverables || []).filter((d) => d.qty > 0);
   const effectiveDelivs = delivs.length ? delivs : [{ item_type: 'reels', qty: 1 }];
@@ -3303,7 +3314,7 @@ function buildQuoteFixProposal(latestQ, lines, patches) {
   const summary = [];
   const notesToAppend = [];
   const infs = snap.influencers;
-  const latestPr = (iid, type) => one('SELECT * FROM prices WHERE influencer_id=? AND item_type=? ORDER BY created_at DESC LIMIT 1', iid, type);
+  const latestPr = latestPrice;
 
   let newAdMonths = latestQ.ad_usage_months;
   if (patches?.ad_usage_months != null && patches.ad_usage_months !== latestQ.ad_usage_months) {
@@ -3476,7 +3487,7 @@ R('POST', '/api/quotes/:id/apply-check-fix', ({ u, ws, p, body }) => {
     run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) SELECT ?,influencer_id,item_type,qty,unit_price,unit_cost,client_note FROM quote_lines WHERE quote_id=?', newId, latestQ.id);
     // Önerilen ek satırları ekle (alış maliyeti sunucudan okunur)
     for (const l of ch.add_lines || []) {
-      const pr = l.influencer_id ? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? ORDER BY created_at DESC LIMIT 1', l.influencer_id, l.item_type) : null;
+      const pr = l.influencer_id ? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? AND buy_price IS NOT NULL ORDER BY created_at DESC LIMIT 1', l.influencer_id, l.item_type) : null;
       run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) VALUES(?,?,?,?,?,?,?)',
         newId, l.influencer_id || null, l.item_type, num(l.qty) || 1, num(l.unit_price) || 0, pr?.buy_price || 0, l.client_note || '');
     }

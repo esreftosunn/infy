@@ -1769,7 +1769,7 @@ async function influencer(id, sub) {
   <h2>Fiyat geçmişi</h2><p class="muted">Yeni fiyat eklemek eski teklifleri değiştirmez; teklifler satır bazında fiyat kopyası tutar.</p>
   ${pmBox(i)}
   <div id="ptbl">${priceTable(i, showCost)}</div>
-  ${can('inf.w') ? `<form class="row" id="pf"><select name="item_type">${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}">${v}</option>`)}</select>${showCost ? '<input name="buy_price" type="number" placeholder="Alış">' : ''}<input name="sell_price" type="number" placeholder="Satış" required><select name="currency"><option>TRY</option><option>EUR</option><option>USD</option></select><input type="date" name="valid_until"><button class="btn">Fiyat ekle</button></form>` : ''}`);
+  ${can('inf.w') ? `<form class="row" id="pf"><select name="item_type">${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}">${v}</option>`)}</select>${showCost ? '<input name="buy_price" type="number" placeholder="Alış">' : ''}<input name="sell_price" type="number" placeholder="Satış (isteğe bağlı)" title="Boş bırakılabilir: markaya toplu bütçe verildiğinde satış fiyatı teklifte “Satırlara dağıt” ile belirlenir"><select name="currency"><option>TRY</option><option>EUR</option><option>USD</option></select><input type="date" name="valid_until"><button class="btn">Fiyat ekle</button></form>` : ''}`);
   { const upd = () => { const c = $('#ipmCalc'); if (c) c.innerHTML = payCalcHtml($('#ipm').value, +$('#ipmNet').value || 0); }; $('#ipm') && ($('#ipm').onchange = upd); $('#ipmNet') && ($('#ipmNet').oninput = upd); upd(); }
   bindInfDocs(i.id);
   const showPh = (u) => { $('#iphotoPrev').innerHTML = u ? `<img src="${esc(safeUrl(u))}" alt="" class="avprev">` : ''; };
@@ -1789,7 +1789,7 @@ async function influencer(id, sub) {
     await api('/influencers/' + id, { method: 'PUT', body: f }); toast('Kaydedildi'); route();
   };
   $('#ac') && ($('#ac').onsubmit = async (e) => { e.preventDefault(); await api(`/influencers/${id}/accounts`, { body: formData(e.target) }); route(); });
-  $('#pf') && ($('#pf').onsubmit = async (e) => { e.preventDefault(); await api(`/influencers/${id}/prices`, { body: formData(e.target) }); route(); });
+  $('#pf') && ($('#pf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); if (!(+f.sell_price > 0) && !(+f.buy_price > 0)) return toast(showCost ? 'Alış ya da satış fiyatından en az birini gir' : 'Satış fiyatını gir'); await api(`/influencers/${id}/prices`, { body: f }); route(); });
 }
 A.folSet = async (accId, el) => {
   const raw = el.value.trim(); const m = /^([\d.,]+)\s*([kKmM])?$/.exec(raw.replace(/\s/g, ''));
@@ -3632,16 +3632,16 @@ const qcTotals = () => {
   let wh = 0; if (QC.showCost) { const per = {}; for (const l of QC.lines) if (l.influencer_id) per[l.influencer_id] = (per[l.influencer_id] || 0) + (+l.qty || 0) * (+l.unit_cost || 0); for (const [id, a] of Object.entries(per)) wh += payExtra(QC.infs.find((x) => x.id === +id)?.payment_method, a); cost += wh; }
   return { sub, fee, net, vat, total: net + vat, cost, wh };
 };
-const qcPrice = (inf, type) => inf?.prices?.find((p) => p.item_type === type) || null;
+const qcPrice = (inf, type, field) => inf?.prices?.find((p) => p.item_type === type && (!field || +p[field] > 0)) || null; // field: o alanı dolu en yeni satır (satışsız/alışsız fiyat satırı olabilir)
 // Üreticinin seçili içerikler için maliyeti (alış): fiyat listesi → son teklifteki alış → (Reels için) liste bütçesi (alış)
 const qcCostOf = (inf, type) => {
-  const p = qcPrice(inf, type); if (p?.buy_price) return { v: +p.buy_price, src: 'fiyat listesi' };
+  const p = qcPrice(inf, type, 'buy_price'); if (p?.buy_price) return { v: +p.buy_price, src: 'fiyat listesi' };
   const q = QC.lastQ?.[inf.id]?.[type]; if (q?.cost) return { v: +q.cost, src: `son teklif · ${q.brand}` };
   if (type === 'reels' && inf.list_budget) return { v: +inf.list_budget, src: 'liste bütçesi' };
   return null;
 };
 const qcSaleOf = (inf, type) => {
-  const p = qcPrice(inf, type); if (p?.sell_price) return { v: +p.sell_price, src: 'fiyat listesi' };
+  const p = qcPrice(inf, type, 'sell_price'); if (p?.sell_price) return { v: +p.sell_price, src: 'fiyat listesi' };
   const q = QC.lastQ?.[inf.id]?.[type]; if (q?.sale) return { v: +q.sale, src: `son teklif · ${q.sale_brand || q.brand}` };
   if (type === 'reels' && inf.list_budget_sell) return { v: +inf.list_budget_sell, src: 'satış bütçesi' };
   return null;
@@ -3796,9 +3796,9 @@ A.qcBuild = () => {
     const inf = QC.infs.find((x) => x.id === id);
     for (const [k, n] of Object.entries(QC.types)) {
       if (!n) continue;
-      const prev = old.get(id + ':' + k); const pr = qcPrice(inf, k);
+      const prev = old.get(id + ':' + k);
       const c = QC.showCost ? qcCostOf(inf, k) : null; const s = qcSaleOf(inf, k);
-      lines.push(prev ? { ...prev, qty: n } : { influencer_id: id, item_type: k, qty: n, unit_price: pr?.sell_price || s?.v || 0, unit_cost: QC.showCost ? (pr?.buy_price ?? c?.v ?? '') : undefined, cost_src: c?.src, sale_src: pr?.sell_price ? null : s?.src });
+      lines.push(prev ? { ...prev, qty: n } : { influencer_id: id, item_type: k, qty: n, unit_price: s?.v || 0, unit_cost: QC.showCost ? (c?.v ?? '') : undefined, cost_src: c?.src === 'fiyat listesi' ? null : c?.src, sale_src: s?.src === 'fiyat listesi' ? null : s?.src });
     }
   }
   if (!lines.length) return toast('En az bir içerik türüne adet gir');
