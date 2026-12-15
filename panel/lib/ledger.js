@@ -131,6 +131,33 @@ export function registerLedger(ctx) {
     return { side, date, amount: r2(amount), kind: s('kind', 40), item: s('item'), kdv: nn('kdv'), stopaj: side === 'gelir' ? null : nn('stopaj'), formality: canonForm(s('formality', 40)), note: s('note', 300) };
   };
 
+  // Tahsilatın faturası: 1) Paraşüt’te faturaya bağlı ödeme (payments → transaction), 2) Kasa ve Bankalar’da elle/otomatik eşleşme,
+  // 3) tutar: tahsil edilecek toplamı (KDV dahil, tevkifat düşülmüş) ±1 TL olan tek fatura (düzenleme tarihi tahsilattan önce, en çok 1 yıl).
+  function invoiceOf(ws, t, usedTx) {
+    const inv = (id) => one('SELECT * FROM parasut_invoices WHERE ws=? AND external_id=? AND COALESCE(cancelled,0)=0', ws, id);
+    const p = one('SELECT invoice_ext FROM parasut_invoice_payments WHERE ws=? AND tx_ext=?', ws, t.external_id);
+    if (p) { const v = inv(p.invoice_ext); if (v) return { ...v, how: 'odeme' }; }
+    try { for (const d of JSON.parse(t.raw || '{}').relationships?.payments?.data || []) { const q = one('SELECT invoice_ext FROM parasut_invoice_payments WHERE ws=? AND payment_ext=?', ws, String(d.id)); const v = q && inv(q.invoice_ext); if (v) return { ...v, how: 'odeme' }; } } catch { /* */ }
+    if (t.match_kind === 'invoice') { const v = inv(t.match_id); if (v) return { ...v, how: 'eslesme' }; }
+    if (t.tx_type !== 'contact_credit') return null; // tutarla arama yalnız cari tahsilatında (diğer girişler tesadüfen faturaya bağlanmasın)
+    const c = all(`SELECT * FROM parasut_invoices WHERE ws=? AND COALESCE(cancelled,0)=0 AND ABS(gross_total-?)<=1 AND (issue_date IS NULL OR (issue_date<=? AND issue_date>=date(?,'-365 day')))
+                   AND external_id NOT IN (SELECT invoice_ext FROM parasut_invoice_payments WHERE ws=? AND tx_ext IS NOT NULL) AND COALESCE(currency,'TRY') IN ('TRY','TRL')`, ws, Math.abs(t.amount), t.date, t.date, ws)
+      .filter((v) => !usedTx.has(v.external_id) || usedTx.get(v.external_id) === t.id);
+    if (c.length === 1) { usedTx.set(c[0].external_id, t.id); return { ...c[0], how: 'tutar' }; }
+    return null;
+  }
+  // Tahsil edilen tutarı faturanın oranıyla böl: oran = tahsilat ÷ tahsil edilecek toplam (KDV dahil − tevkifat).
+  // Gelir = KDV hariç × oran; KDV = tahsil edilen KDV (tevkifatlıda KDV − tevkifat); tevkifat kısmını alıcı vergi dairesine öder (nota yazılır).
+  function splitCollection(abs, v) {
+    let a = {}; try { a = JSON.parse(v.raw || '{}').attributes || {}; } catch { /* */ }
+    const n = (x) => { const k = Number(x); return Number.isFinite(k) ? k : null; };
+    const B = n(a.before_taxes_total) ?? n(v.net_total), P = n(a.net_total) ?? n(v.gross_total), W = n(a.total_vat_withholding) || 0;
+    const how = { odeme: 'faturaya bağlı tahsilat', eslesme: 'eşleştirilmiş', tutar: 'tutardan bulundu' }[v.how] || '';
+    if (!(B > 0) || !(P > 0)) return { item: v.contact_name || 'Cari tahsilatı', formality: 'Fatura', note: `${v.invoice_no || 'Fatura'} · KDV ayrılamadı (fatura tutarı yok)` };
+    const ratio = abs / P; const amount = r2(B * ratio); const tev = r2(W * ratio);
+    return { item: v.contact_name || 'Cari tahsilatı', amount, kdv: r2(abs - amount), formality: W > 0.005 ? 'Tevkifatlı' : 'Fatura',
+      note: [v.invoice_no || 'Fatura', how, Math.abs(ratio - 1) > 0.001 ? `kısmi tahsilat %${Math.round(ratio * 100)}` : '', W > 0.005 ? `tevkifat ${tev.toLocaleString('tr-TR')} TL (alıcı vergi dairesine öder)` : ''].filter(Boolean).join(' · ') };
+  }
   // Paraşüt hareketlerinden defter satırları (cutoff sonrası)
   function fromParasut(ws) {
     const st = settings(ws);
@@ -138,7 +165,8 @@ export function registerLedger(ctx) {
     const byHandle = new Map(); for (const i of infs) { for (const k of [normKey(i.handle), normKey(i.name)]) if (k && k.length >= 4 && !byHandle.has(k)) byHandle.set(k, i); }
     const txs = all(`SELECT t.*, a.name account FROM parasut_transactions t LEFT JOIN parasut_accounts a ON a.ws=t.ws AND a.external_id=t.account_ext_id WHERE t.ws=? ${st.cutoff ? 'AND t.date>?' : ''}`, ...[ws, ...(st.cutoff ? [st.cutoff] : [])]);
     const ts = now(); let n = 0; const idxI = infIndex(ws);
-    for (const t of txs) {
+    const usedTx = new Map(); // tutarla bulunan fatura → ilk hareket (aynı faturaya iki tahsilat tutarla bağlanmaz)
+    for (const t of txs.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.id - b.id)) {
       if (NO_MATCH.has(t.tx_type) || !(Math.abs(t.amount || 0) >= 0.01) || !t.date) continue;
       const key = `ptx:${t.account_ext_id}:${t.external_id}`;
       const ex = one('SELECT id, edited, hidden FROM ledger_entries WHERE ws=? AND source_key=?', ws, key);
@@ -161,13 +189,15 @@ export function registerLedger(ctx) {
         const bd = payBreakdown(method, net);
         o.amount = bd.net; if (method === 'istisna') o.stopaj = bd.bank_withholding; if (bd.kdv) o.kdv = r2(bd.kdv - bd.tevkifat);
       }
-      if (side === 'gelir' && t.match_kind === 'invoice') {
-        const v = one('SELECT * FROM parasut_invoices WHERE ws=? AND external_id=?', ws, t.match_id);
-        if (v) { o.item = v.contact_name || o.item; o.formality = 'Fatura'; if (v.gross_total > 0 && v.net_total > 0) { o.amount = r2(abs * v.net_total / v.gross_total); o.kdv = r2(abs - o.amount); } }
+      o.note = null;
+      if (side === 'gelir') { // cari tahsilatı: faturası bulunup KDV (tevkifatlıysa yalnız tahsil edilen KDV) ayrılır; gelir = KDV hariç
+        const v = invoiceOf(ws, t, usedTx);
+        if (v) Object.assign(o, splitCollection(abs, v));
+        else if (t.tx_type === 'contact_credit') { o.amount = r2(abs / 1.2); o.kdv = r2(abs - o.amount); o.formality = 'Fatura'; o.note = '⚠ Faturası bulunamadı: %20 KDV varsayıldı; tevkifatlıysa ✎ ile düzeltin (Paraşüt’te tahsilatı faturaya bağlayıp “Paraşüt’ten güncelle” de çözer).'; }
       }
       const infId = pay?.influencer_id || (side === 'gider' ? infOfItem(idxI, o.item) : null);
-      if (ex) run('UPDATE ledger_entries SET date=?, side=?, kind=?, item=?, amount=?, kdv=?, stopaj=?, formality=?, account=?, parasut_tx_id=?, influencer_id=COALESCE(?, influencer_id), payable_id=?, updated_at=? WHERE id=?', t.date, side, o.kind, o.item, o.amount, o.kdv, o.stopaj, o.formality, t.account, t.id, infId, pay?.id || null, ts, ex.id);
-      else { run(`INSERT INTO ledger_entries(ws,date,side,kind,item,amount,kdv,stopaj,formality,account,source,source_key,parasut_tx_id,influencer_id,payable_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?, 'parasut',?,?,?,?,?,?)`, ws, t.date, side, o.kind, o.item, o.amount, o.kdv, o.stopaj, o.formality, t.account, key, t.id, infId, pay?.id || null, ts, ts); n++; }
+      if (ex) run('UPDATE ledger_entries SET date=?, side=?, kind=?, item=?, amount=?, kdv=?, stopaj=?, formality=?, note=?, account=?, parasut_tx_id=?, influencer_id=COALESCE(?, influencer_id), payable_id=?, updated_at=? WHERE id=?', t.date, side, o.kind, o.item, o.amount, o.kdv, o.stopaj, o.formality, o.note, t.account, t.id, infId, pay?.id || null, ts, ex.id);
+      else { run(`INSERT INTO ledger_entries(ws,date,side,kind,item,amount,kdv,stopaj,formality,note,account,source,source_key,parasut_tx_id,influencer_id,payable_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?, 'parasut',?,?,?,?,?,?)`, ws, t.date, side, o.kind, o.item, o.amount, o.kdv, o.stopaj, o.formality, o.note, t.account, key, t.id, infId, pay?.id || null, ts, ts); n++; }
     }
     return n;
   }

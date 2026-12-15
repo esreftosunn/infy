@@ -1631,6 +1631,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
 {
   const PCALLS = [], POSTED = [];
   let first429 = true;
+  let LEDX = false; // Gelir / Gider tahsilat testi: ek cari tahsilatı hareketleri
   const PCANCEL = new Set(), PDELETED = new Set(), PCREATED = {}, PRECHECK = []; // Paraşüt'te iptal edilen / silinen / panelden açılan faturalar, tek tek sorgulananlar
   const pmock = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x'); PCALLS.push(u.pathname + u.search);
@@ -1664,14 +1665,19 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       { id: 't1', type: 'transactions', attributes: { date: '2026-12-03', transaction_type: 'account_debit', description: 'EFT CARI 7 GIDA LTD STI FATURA', debit_amount: '11880.0', credit_amount: '0.0', debit_currency: 'TRL' }, relationships: { debit_account: { data: { id: 'a1', type: 'accounts' } } } },
       { id: 't2', type: 'transactions', attributes: { date: '2026-12-04', transaction_type: 'account_credit', description: 'Havale AYSE YEMEK reklam bedeli', debit_amount: '0.0', credit_amount: '12000.0', credit_currency: 'TRL' }, relationships: { credit_account: { data: { id: 'a1', type: 'accounts' } } } },
       { id: 't4', type: 'transactions', attributes: { date: '2026-12-02', transaction_type: 'money_transfer', description: null, auto_description: 'Garanti TL > Merkez Kasa', debit_amount: '500.0', credit_amount: '500.0', debit_currency: 'TRL', credit_currency: 'TRL' }, relationships: { debit_account: {}, credit_account: {} } },
-      { id: 't3', type: 'transactions', attributes: { date: '2026-12-04', transaction_type: 'bank_fee', description: 'EFT masrafı', debit_amount: null, credit_amount: '15.5', credit_currency: 'TRL' }, relationships: {} }], meta: { total_pages: 1 } });
+      { id: 't3', type: 'transactions', attributes: { date: '2026-12-04', transaction_type: 'bank_fee', description: 'EFT masrafı', debit_amount: null, credit_amount: '15.5', credit_currency: 'TRL' }, relationships: {} },
+      ...(LEDX ? [ // açıklamasız cari tahsilatları: t6 faturaya bağlı kısmi ödeme, t7 tevkifatlı fatura tutarında, t8 faturası yok
+        { id: 't6', type: 'transactions', attributes: { date: '2026-12-06', transaction_type: 'contact_credit', description: '', debit_amount: '600.0', credit_amount: '0.0', debit_currency: 'TRL' }, relationships: {} },
+        { id: 't7', type: 'transactions', attributes: { date: '2026-12-11', transaction_type: 'contact_credit', description: '', debit_amount: '13680.0', credit_amount: '0.0', debit_currency: 'TRL' }, relationships: {} },
+        { id: 't8', type: 'transactions', attributes: { date: '2026-12-12', transaction_type: 'contact_credit', description: '', debit_amount: '6000.0', credit_amount: '0.0', debit_currency: 'TRL' }, relationships: {} }] : [])], meta: { total_pages: 1 } });
     if (u.pathname === '/v4/777/accounts/a2/transactions') return send(200, { data: [], meta: { total_pages: 1 } });
     if (u.pathname === '/v4/777/accounts/a1/credit_transactions' && req.method === 'POST') {
       let raw = ''; req.on('data', (c) => (raw += c)); req.on('end', () => { const b = JSON.parse(raw); POSTED.push({ credit: b }); send(201, { data: { id: 'ct' + POSTED.length, type: 'transactions', attributes: { ...b.data.attributes, transaction_type: 'account_credit', credit_amount: String(b.data.attributes.amount) } } }); });
       return;
     }
     // Gerçek Paraşüt gibi: liste iptal/silinmiş faturayı döndürmez; tek fatura sorgusu iptali item_type=cancelled ile, silineni 404 ile bildirir
-    const mkInv = (n) => ({ id: `inv${n}`, type: 'sales_invoices', attributes: { item_type: PCANCEL.has(`inv${n}`) ? 'cancelled' : 'invoice', invoice_series: 'INF', invoice_id: n, issue_date: `2025-${String(1 + (n % 12)).padStart(2, '0')}-10`, currency: 'TRL', gross_total: '1000.0', before_taxes_total: '1000.0', net_total: '1200.0', remaining: n % 2 ? '0.0' : '1200.0' }, relationships: { contact: { data: { id: '1', type: 'contacts' } } } });
+    const mkInv = (n) => ({ id: `inv${n}`, type: 'sales_invoices', attributes: { item_type: PCANCEL.has(`inv${n}`) ? 'cancelled' : 'invoice', invoice_series: 'INF', invoice_id: n, issue_date: `2025-${String(1 + (n % 12)).padStart(2, '0')}-10`, currency: 'TRL', gross_total: '1000.0', before_taxes_total: '1000.0', net_total: '1200.0', remaining: n % 2 ? '0.0' : '1200.0' }, relationships: { contact: { data: { id: '1', type: 'contacts' } }, ...(n === 2 ? { payments: { data: [{ id: 'pay1', type: 'payments' }] } } : {}) } });
+    const PAYINC = { id: 'pay1', type: 'payments', attributes: { date: '2026-12-06', amount: '600.0', currency: 'TRL' }, relationships: { transaction: { data: { id: 't6', type: 'transactions' } } } };
     const one1 = /^\/v4\/777\/sales_invoices\/([\w-]+)$/.exec(u.pathname);
     if (one1 && req.method === 'GET') {
       PRECHECK.push(one1[1]); const id = one1[1];
@@ -1684,7 +1690,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
       if (first429 && page === 2) { first429 = false; return send(429, { errors: [{ title: 'Too many' }] }, { 'Retry-After': '1' }); }
       const pages = 2;
       const data = Array.from({ length: page === 1 ? 25 : 5 }, (_, i) => mkInv((page - 1) * 25 + i + 1)).filter((x) => !PCANCEL.has(x.id) && !PDELETED.has(x.id));
-      return send(200, { data, included: [{ id: '1', type: 'contacts', attributes: { name: 'Cari 1' } }], meta: { total_pages: pages, current_page: page } });
+      return send(200, { data, included: [{ id: '1', type: 'contacts', attributes: { name: 'Cari 1' } }, ...(page === 1 && u.searchParams.get('include')?.includes('payments') ? [PAYINC] : [])], meta: { total_pages: pages, current_page: page } });
     }
     send(404, {});
   });
@@ -1995,6 +2001,20 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
         assert.ok(gh.includes('gmail_signature') && gh.includes('Eşref Tosun') && !/<script|onerror/i.test(gh), 'Gmail imzası eklenir, betik temizlenir'); assert.ok(gt.includes('Eşref Tosun') && !gm.includes('imza@infy-panel'), 'Gmail imzası varken imza görseli eklenmez');
         assert.ok((await c6('/ledger?month=2026-12')).d.rows.find((r) => r.id === is.id).mailed_at, 'gönderilen satır işaretlenir');
         assert.equal((await c6('/ledger/mail/prepare', { ids: [is.id], month: '2026-12' })).d.sent.length, 2); }
+      { // Cari tahsilatları Gelir / Gider’e KDV hariç girer: fatura (Paraşüt ödeme bağı → tutar) bulunur, tevkifatlıda yalnız tahsil edilen KDV ayrılır
+        const tdb = new DatabaseSync(PD + '/infy.db');
+        tdb.prepare("INSERT INTO parasut_invoices(ws,external_id,invoice_no,issue_date,currency,net_total,gross_total,remaining,contact_name,raw) VALUES(1,'tev1','FM0034','2026-12-01','TRL',12000,13680,13680,'Tevkifatlı Cari',?)")
+          .run(JSON.stringify({ attributes: { before_taxes_total: '12000.0', total_vat: '2400.0', total_vat_withholding: '720.0', net_total: '13680.0' } })); tdb.close();
+        LEDX = true; assert.equal((await c6('/parasut/sync', {})).s, 200); assert.equal((await c6('/cash/sync', {})).s, 200);
+        assert.ok(PCALLS.some((c) => c.includes('sales_invoices') && c.includes('include=contact,payments')), 'faturalar tahsilatlarıyla çekilir');
+        const R = (await c6('/ledger?month=2026-12')).d.rows;
+        const r6 = R.find((r) => r.side === 'gelir' && r.date === '2026-12-06'); assert.ok(r6, JSON.stringify(R.filter((r) => r.side === 'gelir')));
+        assert.equal(r6.amount, 500); assert.equal(r6.kdv, 100); assert.equal(r6.formality, 'Fatura'); assert.match(r6.note, /INF2 · faturaya bağlı tahsilat · kısmi tahsilat %50/);
+        const r7 = R.find((r) => r.side === 'gelir' && r.date === '2026-12-11'); assert.equal(r7.amount, 12000); assert.equal(r7.kdv, 1680, 'tevkifatlıda tahsil edilen KDV = 2400 − 720');
+        assert.equal(r7.formality, 'Tevkifatlı'); assert.equal(r7.item, 'Tevkifatlı Cari'); assert.match(r7.note, /tevkifat 720 TL/);
+        const r8 = R.find((r) => r.side === 'gelir' && r.date === '2026-12-12'); assert.equal(r8.amount, 5000); assert.equal(r8.kdv, 1000); assert.match(r8.note, /Faturası bulunamadı/);
+        LEDX = false; }
+      ok('Gelir / Gider: cari tahsilatları faturasına bağlanıp KDV hariç yazılır; tevkifatlı faturada yalnız tahsil edilen KDV ayrılır, tevkifat notta');
       // Tahsilat hatırlatma: vadesi geçmiş fatura cari bazında, düzenlenebilir taslak, gönderim yalnızca istekle; ikinci hatırlatma daha net
       { const rdb = new DatabaseSync(PD + '/infy.db');
         rdb.prepare("INSERT INTO parasut_contacts(ws,external_id,name,email) VALUES(1,'rc1','Gecikme Gıda Ltd','muhasebe@gecikme.com') ON CONFLICT(ws,external_id) DO UPDATE SET email=excluded.email").run();
