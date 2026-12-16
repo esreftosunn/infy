@@ -1338,19 +1338,37 @@ R('POST', '/api/quotes/:id/convert', ({ u, ws, p }) => {
   const pay = FEAT.genQuotePayables ? FEAT.genQuotePayables(u, ws, id, {}) : null;
   return { id, payables: pay, ...quoteDrafts(u, ws, q, id) };
 });
+// Müşteriye giden sade çıktılarda satır tutarı = satış × (KDV hariç net ÷ ara toplam): ajans hizmet bedeli ve indirim tutarlara orantılı dağıtılır,
+// ayrı satır olarak yazılmaz; birim fiyat gösterilmez. Kuruş farkı en büyük satıra yazılır, satırlar toplamı KDV hariç toplama tam eşittir.
+function clientAmounts(lines, t) {
+  const k = t.subtotal > 0 ? t.net / t.subtotal : 0;
+  const out = lines.map((l) => Math.round((+l.qty || 0) * (+l.unit_price || 0) * k * 100) / 100);
+  const diff = Math.round((t.net - out.reduce((a, x) => a + x, 0)) * 100) / 100;
+  if (diff && out.length) { const big = out.indexOf(Math.max(...out)); out[big] = Math.round((out[big] + diff) * 100) / 100; }
+  return out;
+}
+// Instagram (yoksa TikTok/YouTube) profil bağlantısı: müşteri çıktılarında kullanıcı adı profile gider
+function profileHref(platform, handle) {
+  const h = String(handle || '').replace(/^@/, ''); if (!h) return '';
+  return platform === 'tiktok' ? `https://www.tiktok.com/@${encodeURIComponent(h)}` : platform === 'youtube' ? `https://www.youtube.com/@${encodeURIComponent(h)}` : `https://www.instagram.com/${encodeURIComponent(h)}/`;
+}
 R('GET', '/api/quotes/:id/export', ({ u, ws, p }) => {
   const q = owned('quotes', p.id, ws); const b = one('SELECT * FROM brands WHERE id=?', q.brand_id);
   // YALNIZCA müşteriye açık alanlar: alış fiyatı, iç notlar ve marj sorguya bile alınmaz
-  const lines = all('SELECT i.name influencer, l.item_type, l.qty, l.unit_price, l.client_note FROM quote_lines l LEFT JOIN influencers i ON i.id=l.influencer_id WHERE quote_id=?', q.id);
+  const lines = all(`SELECT i.name influencer, l.item_type, l.qty, l.unit_price, l.client_note,
+      (SELECT a.platform FROM accounts a WHERE a.influencer_id=l.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC, a.id LIMIT 1) platform,
+      (SELECT a.handle FROM accounts a WHERE a.influencer_id=l.influencer_id ORDER BY (a.platform='instagram') DESC, a.followers DESC, a.id LIMIT 1) handle
+    FROM quote_lines l LEFT JOIN influencers i ON i.id=l.influencer_id WHERE quote_id=? ORDER BY l.id`, q.id);
   const t = quoteTotals(q, lines.map((l) => ({ ...l, unit_cost: 0 })));
+  const amt = clientAmounts(lines, t);
   audit(u, ws, 'dışa aktar', 'teklif', q.id, { format: 'html/pdf' });
   const f = (n) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: q.currency }).format(n);
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  return { __html: `<!doctype html><html lang="tr"><meta charset="utf-8"><title>Teklif ${esc(b.name)} · ${esc(q.package_name)}</title><style>body{font-family:system-ui;margin:40px;color:#23131d}h1{color:#db0175;margin:0}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #f1d4e4;text-align:left}td.n,th.n{text-align:right}.tot td{font-weight:600}.badge{background:#fde8f3;color:#b40160;padding:4px 8px;border-radius:6px}@media print{button{display:none}}</style>
-<button onclick="print()">PDF olarak kaydet</button><div style="display:flex;align-items:center;gap:14px;margin:14px 0 8px"><img src="/infy-logo.png" alt="Infy" style="height:36px"><h1>Fiyat Teklifi</h1></div><p><b>${esc(b.name)}</b> · ${esc(q.package_name)} · Sürüm ${q.version} · ${q.created_at.slice(0, 10)}</p>
-<table><tr><th>Üretici</th><th>İçerik</th><th class=n>Adet</th><th class=n>Birim</th><th class=n>Tutar</th></tr>${lines.map((l) => `<tr><td>${esc(l.influencer || '-')}</td><td>${esc(l.item_type)}${l.client_note ? ' — ' + esc(l.client_note) : ''}</td><td class=n>${l.qty}</td><td class=n>${f(l.unit_price)}</td><td class=n>${f(l.qty * l.unit_price)}</td></tr>`).join('')}
-<tr class=tot><td colspan=4>Ara toplam</td><td class=n>${f(t.subtotal)}</td></tr>${t.fee ? `<tr><td colspan=4>Ajans hizmet bedeli (%${q.service_fee_pct})</td><td class=n>${f(t.fee)}</td></tr>` : ''}${t.discount ? `<tr><td colspan=4>İndirim</td><td class=n>-${f(t.discount)}</td></tr>` : ''}
-<tr class=tot><td colspan=4>Toplam (KDV hariç)</td><td class=n>${f(t.net)}</td></tr><tr><td colspan=4>KDV (%${q.vat_pct})</td><td class=n>${f(t.vat)}</td></tr><tr class=tot><td colspan=4>Genel toplam</td><td class=n>${f(t.total)}</td></tr></table>
+  const who = (l) => { const href = profileHref(l.platform, l.handle); return `${esc(l.influencer || '-')}${l.handle ? `<div class=h><a href="${esc(href)}" target="_blank" rel="noopener">@${esc(String(l.handle).replace(/^@/, ''))}</a></div>` : ''}`; };
+  return { __html: `<!doctype html><html lang="tr"><meta charset="utf-8"><title>Teklif ${esc(b.name)} · ${esc(q.package_name)}</title><style>body{font-family:system-ui;margin:40px;color:#23131d}h1{color:#db0175;margin:0}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #f1d4e4;text-align:left;vertical-align:top}td.n,th.n{text-align:right}.tot td{font-weight:600}.h{font-size:13px;margin-top:2px}.h a{color:#db0175;text-decoration:none}.h a:hover{text-decoration:underline}.badge{background:#fde8f3;color:#8a0049;border-radius:99px;padding:3px 10px;font-size:13px}@media print{button{display:none}body{margin:12mm}}</style>
+<button onclick="print()">PDF olarak kaydet</button><div style="display:flex;align-items:center;gap:14px;margin:14px 0 8px"><img src="/infy-logo.png" alt="Infy" style="height:36px"><h1>Fiyat Teklifi</h1></div><p><b>${esc(b.name)}</b> · ${esc(q.package_name)} · ${q.created_at.slice(0, 10)}</p>
+<table><tr><th>İçerik üreticisi</th><th>İçerik</th><th class=n>Adet</th><th class=n>Tutar</th></tr>${lines.map((l, i) => `<tr><td>${who(l)}</td><td>${esc(ITEM_TR[l.item_type] || l.item_type)}${l.client_note ? ' — ' + esc(l.client_note) : ''}</td><td class=n>${l.qty}</td><td class=n>${f(amt[i])}</td></tr>`).join('')}
+<tr class=tot><td colspan=3>Toplam (KDV hariç)</td><td class=n>${f(t.net)}</td></tr><tr><td colspan=3>KDV (%${q.vat_pct})</td><td class=n>${f(t.vat)}</td></tr><tr class=tot><td colspan=3>Genel toplam</td><td class=n>${f(t.total)}</td></tr></table>
 <p><span class=badge>Vade: ${esc(q.payment_term)}</span> <span class=badge>Geçerlilik: ${esc(q.valid_until)}</span> <span class=badge>Reklam kullanım süresi: ${q.ad_usage_months ?? '-'} ay</span></p><p>${esc(q.client_notes || '')}</p></html>` };
 });
 

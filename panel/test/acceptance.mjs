@@ -1197,6 +1197,13 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal((await call('own', '/quotes/' + comp.d.id, { ...q1, target_budget: 'abc' }, 'PUT')).s, 400);
     const v2 = (await call('own', `/quotes/${comp.d.id}/version`, {})).d.id; assert.equal((await call('own', '/quotes/' + v2)).d.target_budget, 95000);
     await call('own', '/bulk-delete', { items: [{ kind: 'quote', id: v2 }] }); }
+  { // Sade müşteri çıktısı: tutar = satış (hizmet bedeli + indirim orantılı dahil), birim fiyat / ara toplam / ayrı ajans bedeli satırı yok; kullanıcı adı Instagram profiline bağlı
+    const ex = (await call('own', `/quotes/${comp.d.id}/export`)).d; const t = (await call('own', '/quotes/' + comp.d.id)).d.totals;
+    assert.ok(!/Birim|Ara toplam|hizmet bedeli|Sürüm/i.test(ex), 'birim fiyat, ara toplam, ajans bedeli satırı ve sürüm yazılmaz');
+    assert.match(ex, /href="https:\/\/www\.instagram\.com\/[^"]+\/"[^>]*>@/, 'kullanıcı adı Instagram profil bağlantısı');
+    const amts = [...ex.matchAll(/<td class=n>([^<]+)<\/td><\/tr>/g)].map((m) => m[1]); const parse = (x) => Number(x.replace(/[^\d,]/g, '').replace(',', '.'));
+    const lineSum = amts.slice(0, -3).reduce((a, x) => a + parse(x), 0); assert.equal(Math.round(lineSum * 100) / 100, t.net, 'satır tutarları KDV hariç toplama eşit');
+    assert.equal(parse(amts.at(-3)), t.net); }
   CV.autofills.length = 0;
   const qaf = (await call('own', `/quotes/${comp.d.id}/canva/autofill`, {})).d; assert.equal(qaf.designs.length, 1); assert.equal(qaf.designs[0].status, 'success');
   assert.ok(CV.autofills[0].title.includes('Kış Paketi') && !/\bv\d/.test(CV.autofills[0].title), 'sürüm eki yok'); assert.ok(!/unit_cost|buy_price/.test(JSON.stringify(CV.autofills)) && !JSON.stringify(CV.autofills).includes(listBuy.toLocaleString('tr-TR') + ','));
