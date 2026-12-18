@@ -1893,7 +1893,7 @@ async function proposalPage(id) {
     currency: existing?.currency || 'TRY',
     vat_mode: existing?.vat_mode || 'excluded',
     vat_pct: existing?.vat_pct ?? 20,
-    service_fee_pct: existing?.service_fee_pct ?? 20,
+    service_fee_pct: existing?.service_fee_pct ?? 0, // satış fiyatlarına ajans payı zaten dahil; ek hizmet bedeli yalnız elle girilirse
     service_fee_included: existing ? existing.service_fee_included : true,
     payment_terms: existing?.payment_terms ?? defPay,
     valid_until: existing?.valid_until || new Date(Date.now() + 15 * 864e5).toISOString().slice(0, 10),
@@ -3687,7 +3687,7 @@ const qcInfBudget = (inf) => {
 };
 async function quoteComposer() {
   const [brands, infs, integ, perfR, lastQ] = await Promise.all([api('/brands'), api('/influencers'), api('/integrations'), api('/influencer-performance').catch(() => ({ rows: {} })), api('/influencer-quote-prices').catch(() => ({}))]);
-  QC = { lastQ, perf: perfR.rows, sort: 'puan', brands, infs, canva: integ.canva, step: 1, brand_id: '', selected: new Set(), types: { reels: 1, story: 0, post: 0, tiktok: 0, youtube: 0 }, q: '', lines: [], service_fee_pct: 15, discount: 0, vat_pct: 20, currency: 'TRY', package_name: 'Paket A', payment_term: '30 gün', ad_usage_months: 3, target: '', client_notes: '', showCost: can('inf.cost'), makePdf: true, makeCanva: !!(integ.canva?.connected && (integ.canva?.template || integ.canva?.template_tekli)), canvaTpl: integ.canva?.template ? 'toplu' : 'tekli' };
+  QC = { lastQ, perf: perfR.rows, sort: 'puan', brands, infs, canva: integ.canva, step: 1, brand_id: '', selected: new Set(), types: { reels: 1, story: 0, post: 0, tiktok: 0, youtube: 0 }, q: '', lines: [], service_fee_pct: 0, discount: 0, vat_pct: 20, currency: 'TRY', package_name: 'Paket A', payment_term: '30 gün', ad_usage_months: 3, target: '', client_notes: '', showCost: can('inf.cost'), makePdf: true, makeCanva: !!(integ.canva?.connected && (integ.canva?.template || integ.canva?.template_tekli)), canvaTpl: integ.canva?.template ? 'toplu' : 'tekli' };
   renderComposer();
 }
 function renderComposer() {

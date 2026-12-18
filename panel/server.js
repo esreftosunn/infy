@@ -3979,7 +3979,7 @@ R('POST', '/api/proposals/preview', ({ u, ws, body }) => {
     currency: body.currency || 'TRY',
     vat_mode: body.vat_mode === 'included' ? 'included' : 'excluded',
     vat_pct: num(body.vat_pct) ?? 20,
-    service_fee_pct: num(body.service_fee_pct) ?? 20,
+    service_fee_pct: num(body.service_fee_pct) ?? 0,
     service_fee_included: body.service_fee_included !== false,
     payment_terms: body.payment_terms ?? DEFAULT_TERMS.payment_terms,
     valid_until: body.valid_until || '',
@@ -4027,7 +4027,7 @@ R('POST', '/api/proposals', ({ u, ws, body }) => {
                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ws, groupId, version, brand?.id || null, brandName, logoUrl, title, body.subtitle || 'Sunum Dosyası',
     body.currency || 'TRY', body.vat_mode === 'included' ? 'included' : 'excluded', num(body.vat_pct) ?? 20,
-    num(body.service_fee_pct) ?? 20, body.service_fee_included === false ? 0 : 1,
+    num(body.service_fee_pct) ?? 0, body.service_fee_included === false ? 0 : 1,
     body.payment_terms ?? DEFAULT_TERMS.payment_terms, body.valid_until || null,
     Array.isArray(body.terms_bullets) && body.terms_bullets.length ? JSON.stringify(body.terms_bullets) : null,
     JSON.stringify(normalizedItems), u.id, now(), prevRow?.quote_id || null, targetBudget(body.target_budget)).lastInsertRowid;
