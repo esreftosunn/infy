@@ -1394,11 +1394,12 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   {
     IGDATA[h1].media.unshift(pm('LNK777ll', 41000, 900, 30, '2026-12-01T10:00:00+0000'));
     const lr = await call('pm', '/reports', { brand_id: rb.id, title: 'Sadece link', fetch: false, posts: [{ url: 'https://www.instagram.com/reel/LNK777ll/?igsh=q' }] }); assert.equal(lr.s, 200, JSON.stringify(lr.d));
-    let lv = (await call('pm', '/reports/' + lr.d.id)).d; assert.equal(lv.status, 'taslak'); assert.ok(!lv.fetched_at);
+    assert.equal(lr.d.fetch?.resolved, 1, 'taslak kaydında da hesap bulunur'); assert.equal(lr.d.fetch?.updated, 0);
+    let lv = (await call('pm', '/reports/' + lr.d.id)).d; assert.equal(lv.status, 'taslak'); assert.ok(!lv.fetched_at); assert.equal(lv.posts[0].handle, h1, 'taslakta hesap videodan bulundu'); assert.equal(lv.posts[0].views, null);
     assert.ok((await call('pm', '/reports')).d.find((x) => x.id === lr.d.id).status === 'taslak');
     { const L = (await call('pm', '/reports')).d; const firstSent = L.findIndex((x) => x.status === 'gonderildi'); assert.ok(firstSent === -1 || L.slice(firstSent).every((x) => x.status === 'gonderildi'), 'taslak raporlar listenin başında');
       assert.equal(L[0].id, lr.d.id, 'en yeni taslak en üstte'); assert.ok(L.some((x) => x.quote_id && x.status === 'taslak'), 'tekliften açılan taslak rapor listede'); }
-    const lf = await call('pm', `/reports/${lr.d.id}/fetch`, {}); assert.equal(lf.s, 200, JSON.stringify(lf.d)); assert.equal(lf.d.resolved, 1); assert.equal(lf.d.updated, 1);
+    const lf = await call('pm', `/reports/${lr.d.id}/fetch`, {}); assert.equal(lf.s, 200, JSON.stringify(lf.d)); assert.equal(lf.d.updated, 1);
     lv = (await call('pm', '/reports/' + lr.d.id)).d; const lp = lv.posts[0]; assert.equal(lp.handle, h1); assert.equal(lp.influencer_id, five[1]); assert.equal(lp.views, 41000); assert.ok(lv.fetched_at);
     const sh = await call('pm', '/shares', { kind: 'report', ref_id: lr.d.id }); assert.equal(sh.s, 200, JSON.stringify(sh.d));
     lv = (await call('pm', '/reports/' + lr.d.id)).d; assert.equal(lv.status, 'gonderildi'); assert.ok(lv.sent_at);
@@ -1408,6 +1409,21 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const csvB = Buffer.from(await (await fetch(`${B}/io/reports/export?format=csv&report_id=${lr.d.id}`, { headers: { cookie: jar.pm } })).arrayBuffer()); const csv = csvB.toString('utf8'); assert.ok(csvB[0] === 0xef && csvB[1] === 0xbb && csv.includes('LNK777ll') && csv.includes('41000') && csv.includes(';'));
     assert.equal((await call('pm', '/reports/' + lr.d.id, null, 'DELETE')).s, 200);
     ok('Raporlar: yalnızca video bağlantısıyla taslak rapor, “güncel verileri çek” hesabı markanın üreticileri arasında buldu, markaya web bağlantısı → “gönderildi”, rapor CSV indirildi');
+  }
+  // Tekliften açılan taslak rapor: üreticinin satırına yalnızca video bağlantısı yapıştırılır; satır aynı kalır, veri çekilir; geri boşaltılabilir
+  {
+    const qr = (await call('pm', '/reports')).d.find((x) => x.quote_id && x.status === 'taslak'); assert.ok(qr, 'tekliften açılan taslak rapor var');
+    let v = (await call('pm', '/reports/' + qr.id)).d; const row = v.posts.find((x) => x.influencer_id === five[0]) || v.posts.find((x) => [h0, h1, h2].includes(x.handle)); assert.ok(row && !row.shortcode);
+    const hh = row.handle; IGDATA[hh].media.unshift(pm('DRF888dr', 12345, 600, 15, '2026-12-05T10:00:00+0000'));
+    const body = (code) => ({ posts: v.posts.map((x) => ({ id: x.id, url: x.id === row.id && code ? `https://www.instagram.com/reel/${code}/?igsh=abc` : x.shortcode ? x.url : '', influencer_id: x.influencer_id, handle: x.handle ? '@' + x.handle : '' })) });
+    const pu = await call('pm', '/reports/' + qr.id, body('DRF888dr'), 'PUT'); assert.equal(pu.s, 200, JSON.stringify(pu.d));
+    const nr = pu.d.posts.find((x) => x.id === row.id); assert.equal(nr.shortcode, 'DRF888dr', 'aynı satıra video bağlandı'); assert.equal(nr.handle, hh); assert.equal(nr.influencer_id, row.influencer_id);
+    assert.equal(pu.d.posts.length, v.posts.length, 'satır sayısı değişmedi'); assert.ok(pu.d.posts.filter((x) => x.id !== row.id).every((x) => !x.shortcode), 'diğer üreticiler bağlantı bekliyor');
+    const fx = await call('pm', `/reports/${qr.id}/fetch`, { post_ids: [row.id] }); assert.equal(fx.d.updated, 1, JSON.stringify(fx.d)); assert.equal(fx.d.report.posts.find((x) => x.id === row.id).views, 12345);
+    v = fx.d.report; const back = await call('pm', '/reports/' + qr.id, { posts: v.posts.map((x) => ({ id: x.id, url: x.id === row.id ? '' : x.shortcode ? x.url : '', influencer_id: x.influencer_id, handle: x.handle ? '@' + x.handle : '' })) }, 'PUT');
+    assert.equal(back.s, 200, JSON.stringify(back.d)); const br = back.d.posts.find((x) => x.id === row.id); assert.ok(!br.shortcode && br.views == null && br.handle === hh, 'bağlantı kaldırılınca satır üreticiyle boş kalır');
+    IGDATA[hh].media.shift();
+    ok('Tekliften açılan taslak raporda üreticinin satırına yalnızca video bağlantısı yapıştırıldı; aynı satır videoya bağlandı, veri çekildi');
   }
   // Bölüm altı Excel/CSV: dışa aktarma (alış yalnızca inf.cost) ve içe aktarma (kuru çalıştırma, hatalı satır atlama, mevcut uçların kuralları)
   {

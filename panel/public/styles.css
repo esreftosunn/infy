@@ -607,3 +607,10 @@ h1 .qst{font-size:14px;margin-left:6px}
 .savebar{margin-top:10px;gap:10px;align-items:center}
 tr.dirty td:first-child{box-shadow:inset 3px 0 0 #db0175}
 tr.dirty{background:#fde8f3}
+
+/* Rapor videoları: üretici sabit, yanına video bağlantısı */
+.rpt .rpwho{line-height:1.35;min-width:150px}
+.rpt .rpwho > div{font-size:12.5px}
+.rpt input.needlink{border-color:#db0175;background:#fff7fb}
+.rnt .rnwho{font-size:13px}
+.rpt input[name=url]{min-width:250px}

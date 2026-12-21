@@ -3951,14 +3951,15 @@ function renderRN() {
   </div></div>
   <div class="card" style="margin-top:14px">
   <div class="row" style="margin-top:0"><h2 class="grow" style="margin:0">Video bağlantıları</h2>${RN.campaign_id ? '<button class="btn s" onclick="A.rnFromCampaign()">Kampanyadaki yayın linklerini ekle</button>' : ''}</div>
-  <p class="muted" style="max-width:80ch">Yalnızca videoların Instagram bağlantısını yapıştırman yeter (her satıra bir bağlantı). Videoyu paylaşan hesabı panel bulur: bağlantıda kullanıcı adı yoksa markanın ve çalışmanın influencerlarının son paylaşımları arasında arar. Üretici ve @kullanıcı adı sütunları isteğe bağlıdır.</p>
+  <p class="muted" style="max-width:80ch">Videoların Instagram bağlantısını yapıştırman yeter (her satıra bir bağlantı). Videoyu paylaşan hesabı panel bulur: bağlantıda kullanıcı adı varsa oradan, yoksa kaydederken markanın ve çalışmanın influencerlarının son paylaşımları arasında arar.</p>
   <textarea id="rnBulk" rows="3" placeholder="Bağlantıları buraya yapıştır…&#10;https://www.instagram.com/reel/…&#10;https://www.instagram.com/reel/…" aria-label="Video bağlantılarını toplu yapıştır" style="width:100%;margin-bottom:8px"></textarea>
   <div class="row" style="margin:0 0 10px"><button class="btn s" onclick="A.rnBulk()">Bağlantıları listeye ekle</button></div>
-  <table class="rnt"><colgroup><col style="width:34px"><col><col style="width:230px"><col style="width:170px"><col style="width:64px"></colgroup><tr><th>#</th><th>Video bağlantısı</th><th>Üretici</th><th>@kullanıcı adı</th><th></th></tr>
+  <table class="rnt"><colgroup><col style="width:34px"><col><col style="width:240px"><col style="width:64px"></colgroup><tr><th>#</th><th>Video bağlantısı</th><th>Hesap</th><th></th></tr>
   ${RN.rows.map((r, i) => { const pr = r.url ? igParse(r.url) : undefined; const bad = r.url && (!pr || !pr.code);
-    return `<tr><td class="muted">${i + 1}</td><td><input type="url" value="${esc(r.url)}" placeholder="https://www.instagram.com/reel/…" oninput="A.rnUrl(${i},this.value)" onpaste="A.rnPaste(event,${i})" aria-label="${i + 1}. video bağlantısı" ${bad ? 'aria-invalid="true" style="border-color:#e0a1ac"' : ''}>${bad ? `<div class="muted" style="color:#b0162f">${pr ? 'Bağlantıda video kodu yok' : 'Instagram video bağlantısı değil'}</div>` : ''}</td>
-    <td><select onchange="A.rnRow(${i},'influencer_id',this.value)" aria-label="${i + 1}. video üreticisi"><option value="">${r.url ? '— seç —' : ''}</option>${RN.infs.map((x) => `<option value="${x.id}" ${+r.influencer_id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></td>
-    <td><input value="${esc(r.handle)}" placeholder="@hesap" oninput="A.rnRow(${i},'handle',this.value)" aria-label="${i + 1}. video kullanıcı adı"></td>
+    const inf = r.influencer_id ? RN.infs.find((x) => x.id === +r.influencer_id) : null; const h = String(r.handle || '').replace(/^@/, '');
+    const who = !r.url || bad ? '' : h ? `${inf ? esc(inf.name) + ' ' : ''}${hlink({ platform: 'instagram', handle: h })}` : inf ? esc(inf.name) : '<span class="muted">Kaydedince bulunur</span>';
+    return `<tr><td class="muted">${i + 1}</td><td><input type="url" value="${esc(r.url)}" placeholder="https://www.instagram.com/reel/…" oninput="A.rnUrl(${i},this.value)" onpaste="A.rnPaste(event,${i})" aria-label="${i + 1}. video bağlantısı" ${bad ? 'aria-invalid="true" style="border-color:#e0a1ac"' : ''}>${bad ? `<div class="muted" style="color:#b0162f">${pr ? 'Bağlantıda video kodu yok: profil değil, videonun bağlantısını yapıştır' : 'Instagram video bağlantısı değil'}</div>` : ''}</td>
+    <td class="rnwho">${who}</td>
     <td>${RN.rows.length > 1 ? `<button class="btn s" onclick="A.rnDel(${i})" title="Satırı sil">Sil</button>` : ''}</td></tr>`; }).join('')}
   </table>
   <div class="row"><button class="btn" onclick="A.rnAdd()">+ Video linki ekle</button><span class="grow"></span><span class="muted">${RN.rows.filter((r) => r.url).length} video</span></div>
@@ -3970,7 +3971,7 @@ A.rnRow = (i, k, v) => { RN.rows[i][k] = v; };
 A.rnAdd = () => { RN.rows.push({ url: '', influencer_id: '', handle: '' }); renderRN(); const ins = document.querySelectorAll('.rnt input[type=url]'); ins[ins.length - 1]?.focus(); };
 A.rnDel = (i) => { RN.rows.splice(i, 1); renderRN(); };
 const rnFill = (row) => { const p = igParse(row.url); if (p?.handle && !row.handle) row.handle = '@' + p.handle; if (!row.influencer_id) { const f = infByHandle(RN.infs, p?.handle); if (f) row.influencer_id = f.id; } };
-A.rnUrl = (i, v) => { const row = RN.rows[i]; row.url = v.trim(); const before = row.influencer_id + row.handle; rnFill(row); clearTimeout(window._rnT); window._rnT = setTimeout(() => { if (row.influencer_id + row.handle !== before || !igParse(row.url)?.code) { const pos = document.activeElement; renderRN(); const el = document.querySelectorAll('.rnt input[type=url]')[i]; if (el && pos?.type === 'url') { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } }, 450); };
+A.rnUrl = (i, v) => { const row = RN.rows[i]; const before = row.influencer_id + row.handle; if (row.url !== v.trim() && !row.fromCampaign) { row.influencer_id = ''; row.handle = ''; } row.url = v.trim(); rnFill(row); clearTimeout(window._rnT); window._rnT = setTimeout(() => { if (row.influencer_id + row.handle !== before || !igParse(row.url)?.code) { const pos = document.activeElement; renderRN(); const el = document.querySelectorAll('.rnt input[type=url]')[i]; if (el && pos?.type === 'url') { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } }, 450); };
 A.rnPaste = (e, i) => {
   const t = (e.clipboardData || window.clipboardData)?.getData('text') || ''; const urls = t.match(/https?:\/\/\S+/g) || [];
   if (urls.length < 2) return; e.preventDefault();
@@ -3979,7 +3980,7 @@ A.rnPaste = (e, i) => {
 };
 A.rnFromCampaign = async () => {
   const c = await api('/campaigns/' + RN.campaign_id); const have = new Set(RN.rows.map((r) => r.url));
-  const add = c.deliverables.filter((d) => d.link && igParse(d.link)?.code && !have.has(d.link)).map((d) => { const r = { url: d.link, influencer_id: d.influencer_id || '', handle: '' }; rnFill(r); return r; });
+  const add = c.deliverables.filter((d) => d.link && igParse(d.link)?.code && !have.has(d.link)).map((d) => { const r = { url: d.link, influencer_id: d.influencer_id || '', handle: '', fromCampaign: true }; rnFill(r); return r; });
   if (!add.length) return toast('Kampanyada eklenmemiş Instagram yayın linki yok');
   RN.rows = [...RN.rows.filter((r) => r.url), ...add]; renderRN(); toast(`${add.length} yayın linki eklendi`);
 };
@@ -3991,14 +3992,16 @@ A.rnBulk = () => {
   renderRN(); toast(`${rows.length} bağlantı eklendi${urls.length > rows.length ? ` · ${urls.length - rows.length} zaten listede` : ''}`);
 };
 A.rnSave = async (btn, fetch) => {
+  const bad = RN.rows.findIndex((r) => { const pr = r.url ? igParse(r.url) : undefined; return pr && !pr.code; });
+  if (bad >= 0) return toast(`${bad + 1}. satır: profil bağlantısı değil, videonun bağlantısını yapıştır`);
   const posts = RN.rows.filter((r) => r.url).map((r) => ({ url: r.url, influencer_id: r.influencer_id ? +r.influencer_id : null, handle: r.handle }));
   if (!posts.length) return toast('En az bir video bağlantısı ekle');
   const label = btn.textContent; btn.disabled = true; btn.textContent = fetch ? 'Kaydediliyor, veriler çekiliyor…' : 'Kaydediliyor…';
   try {
     const r = await api('/reports', { body: { brand_id: +RN.brand_id, campaign_id: RN.campaign_id ? +RN.campaign_id : null, title: RN.title, period_start: RN.period_start || null, period_end: RN.period_end || null, posts, fetch } });
     const f = r.fetch;
-    toast(!fetch ? 'Taslak rapor kaydedildi' : !f?.configured ? 'Taslak kaydedildi. Instagram bağlantısı yok: değerleri Videolar sekmesinde gir.' : `Taslak kaydedildi · ${f.updated} videonun verisi çekildi${f.resolved ? ` · ${f.resolved} videonun hesabı bulundu` : ''}${f.errors.length ? ` · ${f.errors.length} sorun` : ''}`);
-    RN = null; location.hash = `#/report/${r.id}/${f?.configured && f.updated ? 'siralama' : 'videolar'}`;
+    toast(!fetch ? `Taslak rapor kaydedildi${f?.resolved ? ` · ${f.resolved} videonun hesabı bulundu` : ''}${f?.unresolved ? ` · ${f.unresolved} videonun hesabı bulunamadı` : ''}` : !f?.configured ? 'Taslak kaydedildi. Instagram bağlantısı yok: değerleri Videolar sekmesinde gir.' : `Taslak kaydedildi · ${f.updated} videonun verisi çekildi${f.resolved ? ` · ${f.resolved} videonun hesabı bulundu` : ''}${f.errors.length ? ` · ${f.errors.length} sorun` : ''}`);
+    RN = null; location.hash = `#/report/${r.id}/${f?.configured && f.updated && !f.errors.length ? 'siralama' : 'videolar'}`;
   } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = label; } }
 };
 
@@ -4064,29 +4067,54 @@ function aiHtml(v, ai, canW) {
   <div class="cards" style="margin-top:12px">${a.riskler?.length ? `<div><h3>Dikkat edilecekler</h3><ul>${a.riskler.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${a.sonraki_adimlar?.length ? `<div><h3>Sonraki adımlar</h3><ul>${a.sonraki_adimlar.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>
   <p class="muted">${engineLabel(v.ai_engine, v.ai_model, 'Yapay zekâ')} · ${new Date(v.ai_at).toLocaleString('tr-TR')} · İç kullanım içindir; müşteri raporuna eklenmez.</p></div>`;
 }
+// Üretici hücresi: hesap bağlantıdan / tekliften gelir, elle seçilmez. Bulunamayan videoda yalnızca @kullanıcı adı kutusu açılır.
+function rpWho(p, canW) {
+  const h = p.handle ? String(p.handle).replace(/^@/, '') : '';
+  const hid = `<input type="hidden" name="influencer_id" value="${p.influencer_id || ''}">`;
+  if (h) return `${hid}<input type="hidden" name="handle" value="@${esc(h)}"><div class="rpwho">${p.influencer_id ? `<a href="#/influencer/${p.influencer_id}">${esc(p.influencer || h)}</a>` : ''}<div>${hlink({ platform: 'instagram', handle: h })}</div></div>`;
+  if (p.influencer_id) return `${hid}<input type="hidden" name="handle" value=""><div class="rpwho"><a href="#/influencer/${p.influencer_id}">${esc(p.influencer || '')}</a></div>`;
+  const lost = p.shortcode && !p.fresh; return `${hid}<div class="muted" style="font-size:12px">${lost ? 'Hesap bulunamadı' : 'Hesap videodan bulunur'}</div>${lost ? `<input name="handle" value="" placeholder="@hesap" style="margin-top:4px" ${canW ? '' : 'disabled'} aria-label="Videoyu paylaşan hesap">` : '<input type="hidden" name="handle" value="">'}`;
+}
+function rpRow(p, i, canW) {
+  const dis = canW ? '' : 'disabled'; const manual = !p.shortcode && p.platform !== 'diger';
+  const src = (k) => p.sources?.[k] ? `<span class="src ${p.sources[k]}">${SRC_TR[p.sources[k]] || esc(p.sources[k])}</span>` : '';
+  return `<tr data-id="${p.id || ''}"${p.fresh ? ' data-new="1"' : ''}><td class="muted">${i + 1}</td><td>${rpWho(p, canW)}</td>
+    <td><input name="url" type="url" value="${manual ? '' : esc(p.url || '')}" placeholder="Video bağlantısını yapıştır" ${dis} oninput="A.rUrlChk(this)" data-manual="${manual || p.fresh ? 1 : 0}" aria-label="${i + 1}. video bağlantısı"${manual && canW ? ' class="needlink"' : ''}><div class="muted rphint">${manual ? 'Video bağlantısı bekleniyor' : ''}${p.posted_at ? 'Yayın ' + esc(p.posted_at) : ''}${p.fetched_at ? ` · çekildi ${new Date(p.fetched_at).toLocaleString('tr-TR')}` : ''}</div>${p.fetch_error ? `<div class="muted" style="color:#b0162f">${esc(p.fetch_error)}</div>` : ''}</td>
+    ${RM.map((k) => `<td class="n"><input name="${k}" type="number" min="0" step="1" value="${p[k] ?? ''}" style="width:96px" ${dis} aria-label="${RM_TR[k]}">${src(k)}</td>`).join('')}
+    <td>${canW ? `<div class="rbtns">${p.id ? `<label class="btn s" title="Üreticinin gönderdiği istatistik ekran görüntüsünden kaydetme, gönderme ve diğer değerleri oku">Görselden oku<input type="file" accept="image/png,image/jpeg,image/webp" hidden onchange="A.rShot(${p.id},this)"></label>` : ''}${p.influencer_id || p.handle ? `<button class="btn s" onclick="A.rAddFor(this)" title="Bu üreticinin bir videosunu daha ekle">+ Video</button>` : ''}<button class="btn s" onclick="A.rDelRow(this)">Sil</button></div>` : ''}</td></tr>`;
+}
 function postsHtml(v, canW) {
-  const dis = canW ? '' : 'disabled';
-  const src = (p, k) => p.sources?.[k] ? `<span class="src ${p.sources[k]}">${SRC_TR[p.sources[k]] || esc(p.sources[k])}</span>` : '';
-  return `<p class="muted" style="max-width:84ch">İzlenme, beğeni ve yorum Instagram’dan çekilir (rozet: Instagram). Kaydetme ve gönderme yalnızca hesap sahibinin istatistiklerinde görünür: üreticiden istatistik ekran görüntüsünü iste, “Görselden oku” ile doldur, kontrol edip kaydet. Elle değiştirdiğin değerlerin rozeti “elle” olur.</p>
-  <div class="scroll"><table class="rpt"><tr><th>#</th><th>Video</th><th>Üretici</th>${RM.map((k) => `<th class="n">${RM_TR[k]}</th>`).join('')}<th></th></tr>
-  ${v.posts.map((p, i) => `<tr data-id="${p.id}"><td class="muted">${i + 1}</td><td><input name="url" type="url" value="${esc(p.url)}" ${dis} aria-label="${i + 1}. video bağlantısı"><div class="muted">${p.posted_at ? 'Yayın ' + esc(p.posted_at) : ''}${p.fetched_at ? ` · çekildi ${new Date(p.fetched_at).toLocaleString('tr-TR')}` : ''}</div>${p.fetch_error ? `<div class="muted" style="color:#b0162f">${esc(p.fetch_error)}</div>` : ''}</td>
-    <td><select name="influencer_id" ${dis}><option value="">— seç —</option>${(RV._infs || []).map((x) => `<option value="${x.id}" ${p.influencer_id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}${!(RV._infs || []).length && p.influencer_id ? `<option value="${p.influencer_id}" selected>${esc(p.influencer)}</option>` : ''}</select><input name="handle" value="${p.handle ? '@' + esc(p.handle) : ''}" placeholder="@hesap" style="margin-top:4px" ${dis}></td>
-    ${RM.map((k) => `<td class="n"><input name="${k}" type="number" min="0" step="1" value="${p[k] ?? ''}" style="width:96px" ${dis} aria-label="${RM_TR[k]}">${src(p, k)}</td>`).join('')}
-    <td>${canW ? `<div class="rbtns"><label class="btn s" title="Üreticinin gönderdiği istatistik ekran görüntüsünden kaydetme, gönderme ve diğer değerleri oku">Görselden oku<input type="file" accept="image/png,image/jpeg,image/webp" hidden onchange="A.rShot(${p.id},this)"></label><button class="btn s" onclick="A.rDelRow(this)">Sil</button></div>` : ''}</td></tr>`).join('')}</table></div>
+  const waiting = v.posts.filter((p) => !p.shortcode && p.platform !== 'diger').length;
+  return `<p class="muted" style="max-width:84ch">Üreticinin yanındaki kutuya videonun Instagram bağlantısını yapıştır, Kaydet’e bas: hesap bağlantıdan bulunur, izlenme, beğeni ve yorum Instagram’dan çekilir (rozet: Instagram). Kaydetme ve gönderme yalnızca hesap sahibinin istatistiklerinde görünür: üreticiden istatistik ekran görüntüsünü iste, “Görselden oku” ile doldur, kontrol edip kaydet. Elle değiştirdiğin değerlerin rozeti “elle” olur.</p>
+  ${waiting && canW ? `<div class="warn" style="margin:8px 0">${waiting} üreticinin video bağlantısı bekleniyor.</div>` : ''}
+  <div class="scroll"><table class="rpt"><tr><th>#</th><th>Üretici</th><th>Video bağlantısı</th>${RM.map((k) => `<th class="n">${RM_TR[k]}</th>`).join('')}<th></th></tr>
+  ${v.posts.map((p, i) => rpRow(p, i, canW)).join('')}</table></div>
   ${canW ? `<div class="row"><button class="btn" onclick="A.rAddRow()">+ Video linki ekle</button><span class="grow"></span><button class="btn p" onclick="A.rSave(this)">Kaydet</button></div>` : ''}`;
 }
+const rpRenum = () => document.querySelectorAll('.rpt tr[data-id]').forEach((tr, i) => { tr.firstElementChild.textContent = i + 1; });
 A.rAddRow = () => {
-  const tb = $('.rpt tbody') || $('.rpt'); const n = document.querySelectorAll('.rpt tr[data-id]').length + 1;
-  const tr = document.createElement('tr'); tr.dataset.id = '';
-  tr.innerHTML = `<td class="muted">${n}</td><td><input name="url" type="url" placeholder="Video ya da profil bağlantısı" aria-label="${n}. video bağlantısı"></td><td><select name="influencer_id"><option value="">— seç —</option>${(RV._infs || []).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><input name="handle" placeholder="@hesap" style="margin-top:4px"></td>${RM.map((k) => `<td class="n"><input name="${k}" type="number" min="0" step="1" style="width:96px" aria-label="${RM_TR[k]}"></td>`).join('')}<td><button class="btn s" onclick="A.rDelRow(this)">Sil</button></td>`;
-  tb.appendChild(tr); tr.querySelector('input').focus();
+  const tb = $('.rpt tbody') || $('.rpt'); const n = document.querySelectorAll('.rpt tr[data-id]').length;
+  const t = document.createElement('tbody'); t.innerHTML = rpRow({ shortcode: 'yeni', fresh: true, platform: 'instagram' }, n, true);
+  const tr = t.firstElementChild; tr.querySelector('[name=url]').value = ''; tb.appendChild(tr); tr.querySelector('[name=url]').focus();
 };
-A.rDelRow = (b) => { const tr = b.closest('tr'); if (document.querySelectorAll('.rpt tr[data-id]').length <= 1) return toast('Raporda en az bir video kalmalı'); tr.remove(); };
+A.rAddFor = (btn) => {
+  const src = btn.closest('tr'); const g = (n) => src.querySelector(`[name="${n}"]`)?.value || '';
+  const infs = RV._infs || []; const iid = g('influencer_id'); const inf = infs.find((x) => x.id === +iid);
+  const t = document.createElement('tbody'); t.innerHTML = rpRow({ shortcode: 'yeni', fresh: true, platform: 'instagram', influencer_id: iid ? +iid : null, influencer: inf?.name || src.querySelector('.rpwho a')?.textContent, handle: g('handle') }, 0, true);
+  const tr = t.firstElementChild; tr.querySelector('[name=url]').value = ''; src.after(tr); rpRenum(); tr.querySelector('[name=url]').focus();
+};
+A.rUrlChk = (el) => { const v = el.value.trim(); const pr = v ? igParse(v) : undefined; const bad = pr && !pr.code; const manual = el.dataset.manual === '1';
+  el.classList.toggle('needlink', manual && !v); el.setAttribute('aria-invalid', bad ? 'true' : 'false'); el.style.borderColor = bad ? '#e0a1ac' : '';
+  const hint = el.parentElement.querySelector('.rphint'); if (!hint) return; if (!hint.dataset.o) hint.dataset.o = hint.textContent;
+  hint.style.color = bad ? '#b0162f' : ''; hint.textContent = bad ? 'Profil değil, videonun bağlantısını yapıştır' : v ? (manual ? 'Kaydet’e basınca video bağlanır ve veriler çekilir' : '') : hint.dataset.o; };
+A.rDelRow = (b) => { const tr = b.closest('tr'); if (document.querySelectorAll('.rpt tr[data-id]').length <= 1) return toast('Raporda en az bir video kalmalı'); tr.remove(); rpRenum(); };
 const rCollect = () => [...document.querySelectorAll('.rpt tr[data-id]')].map((tr) => {
   const g = (n) => tr.querySelector(`[name="${n}"]`)?.value ?? '';
-  return { id: tr.dataset.id ? +tr.dataset.id : undefined, url: g('url').trim(), influencer_id: g('influencer_id') ? +g('influencer_id') : null, handle: g('handle'), ...Object.fromEntries(RM.map((k) => [k, g(k) === '' ? null : +g(k)])) };
-}).filter((x) => x.url || x.influencer_id || x.handle);
+  return { id: tr.dataset.id ? +tr.dataset.id : undefined, fresh: !!tr.dataset.new, url: g('url').trim(), influencer_id: g('influencer_id') ? +g('influencer_id') : null, handle: g('handle'), ...Object.fromEntries(RM.map((k) => [k, g(k) === '' ? null : +g(k)])) };
+}).filter((x) => x.url || (!x.fresh && (x.influencer_id || x.handle))).map(({ fresh, ...x }) => x); // yeni eklenip bağlantısı girilmeyen satır kaydedilmez
 A.rSave = async (btn) => {
+  const bad = [...document.querySelectorAll('.rpt tr[data-id]')].findIndex((tr) => { const v = tr.querySelector('[name=url]')?.value.trim(); const pr = v ? igParse(v) : undefined; return pr && !pr.code; });
+  if (bad >= 0) return toast(`${bad + 1}. satır: profil bağlantısı değil, videonun bağlantısını yapıştır`);
   btn.disabled = true;
   try { const before = new Set(RV.posts.map((p) => p.shortcode)); const v = await api('/reports/' + RV.id, { method: 'PUT', body: { posts: rCollect() } }); toast('Kaydedildi');
     const fresh = v.posts.filter((p) => p.shortcode && !before.has(p.shortcode)).map((p) => p.id);

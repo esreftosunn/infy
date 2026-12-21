@@ -237,7 +237,8 @@ export function registerReports(ctx) {
       run('COMMIT');
     } catch (e) { run('ROLLBACK'); throw e; }
     audit(u, ws, 'oluştur', 'rapor', id, { posts: posts.length, brand_id: h.brand_id });
-    const fetched = body.fetch === false ? null : await fetchReport(u, ws, id);
+    // Taslak kaydında da videoyu paylaşan hesap bulunur (yalnızca hesap; izlenme/beğeni çekilmez)
+    const fetched = body.fetch === false ? await resolveOnly(u, ws, id) : await fetchReport(u, ws, id);
     return { id, fetch: fetched };
   });
   R('GET', '/api/reports/:id', ({ ws, p }) => reportView(repOf(p.id, ws)));
@@ -367,6 +368,14 @@ export function registerReports(ctx) {
     audit(u, ws, 'instagram verisi çek', 'rapor', reportId, { updated, errors: errors.length, resolved });
     return { configured: true, updated, errors, resolved };
   }
+  async function resolveOnly(u, ws, reportId) {
+    const cfg = igCfg(); if (!cfg.token || !cfg.igUser) return null;
+    const posts = all("SELECT * FROM report_posts WHERE report_id=? AND platform='instagram' AND shortcode IS NOT NULL AND handle IS NULL", reportId);
+    if (!posts.length) return null; // bulunacak hesap yok
+    const resolved = await resolveHandles(cfg, ws, repOf(reportId, ws), posts, new Map());
+    if (resolved) audit(u, ws, 'hesap bul', 'rapor', reportId, { resolved });
+    return { configured: true, resolved, updated: 0, errors: [], resolve_only: true, unresolved: posts.length - resolved };
+  }
   R('POST', '/api/reports/:id/fetch', async ({ u, ws, p, body }) => {
     need(u, 'deliv.w'); const r = repOf(p.id, ws);
     const res = await fetchReport(u, ws, r.id, Array.isArray(body.post_ids) ? body.post_ids.map(Number) : null);
@@ -380,7 +389,9 @@ export function registerReports(ctx) {
     const need = posts.filter((p) => !p.handle && p.shortcode); if (!need.length) return 0;
     const ids = (sql, ...a) => all(sql, ...a).map((x) => x.influencer_id).filter(Boolean);
     const tiers = [
-      posts.filter((p) => p.influencer_id).map((p) => p.influencer_id),
+      // önce bu raporun tüm üreticileri (tekliften açılan taslaktaki elle satırlar dahil), sonra raporun teklifi
+      [...posts.filter((p) => p.influencer_id).map((p) => p.influencer_id), ...ids('SELECT influencer_id FROM report_posts WHERE report_id=? ORDER BY sort', rep.id),
+        ...(rep.quote_id ? ids('SELECT influencer_id FROM quote_lines WHERE quote_id=?', rep.quote_id) : [])],
       rep.campaign_id ? [...ids('SELECT influencer_id FROM deliverables WHERE campaign_id=?', rep.campaign_id), ...ids('SELECT influencer_id FROM shoots WHERE ws=? AND campaign_id=?', ws, rep.campaign_id),
         ...ids('SELECT l.influencer_id FROM quote_lines l JOIN campaigns c ON c.quote_id=l.quote_id WHERE c.id=?', rep.campaign_id)] : [],
       [...ids('SELECT l.influencer_id FROM quote_lines l JOIN quotes q ON q.id=l.quote_id WHERE q.ws=? AND q.brand_id=? ORDER BY q.id DESC', ws, rep.brand_id),
