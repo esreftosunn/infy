@@ -3023,6 +3023,7 @@ A.mtAi = async (infId, accId, btn) => {
 };
 // Bir Instagram hesabının Meta verisi gövdesi (profil sekmesi ve havuza eklemeden önizleme ortak)
 function mtAccountHtml(d, o = {}) {
+  const ck = sessionStorage.mtchart || 'views';
     const P = d.periods || { month: { views: d.views_month, reach: d.reach_month, interactions: d.interactions_month, engaged: d.engaged_month } };
     const B = d.breakdowns || {}; const H = d.history || [];
     const fol = [['İzlenme', B.views_follow], ['Erişim', B.reach_follow], ['Etkileşim', B.interactions_follow], ['Etkileşen hesap', B.engaged_follow]].filter(([, m]) => m);
