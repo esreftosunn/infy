@@ -77,6 +77,7 @@ export function registerMetaCreators(ctx) {
   };
   async function cm(ws, params) {
     const c = ready(ws);
+    if (params.username && !params.limit) params = { ...params, limit: 1 }; // limitsiz sorguda Meta “reduce the amount of data” hatası veriyor
     try { const j = await graph(`/${encodeURIComponent(c.ig_user_id)}/creator_marketplace_creators`, params, decryptToken(c.page_token_enc)); run('UPDATE meta_connections SET last_error=NULL, last_ok_at=? WHERE ws=?', now(), ws); return j; }
     catch (e) { throw metaErr(ws, e); }
   }
