@@ -339,6 +339,16 @@ export function registerMetaCreators(ctx) {
   // ---- Profil güncelleme ----
   const LIMIT = new Map();
   const limited = (key, max = 120) => { const t = Date.now(), w = 10 * 60 * 1000; const a = (LIMIT.get(key) || []).filter((x) => t - x < w); if (a.length >= max) return true; a.push(t); LIMIT.set(key, a); return false; };
+  // Tanı: tek bir alan setini Meta'ya sorar, ham sonucu ya da hatayı döndürür (yalnızca bağlantı yöneticisi)
+  R('POST', '/api/meta/probe', async ({ u, ws, body }) => {
+    need(u, 'integration.w'); ready(ws);
+    if (limited('p:' + u.id, 60)) throw new HttpErr(429, 'Çok fazla deneme');
+    const user = String(body?.username || '').replace(/^@/, '').trim(); const fields = String(body?.fields || '').slice(0, 1500);
+    if (!/^[\w.]{1,30}$/.test(user) || !fields) throw new HttpErr(400, 'username ve fields gerekli');
+    const params = { username: user, fields }; if (body?.limit) params.limit = Math.min(50, Math.max(1, +body.limit || 1));
+    try { const j = await cm(ws, params); return { ok: true, data: JSON.stringify(j).slice(0, 6000) }; }
+    catch (e) { return { ok: false, status: e.status, error: e.message }; }
+  });
   R('POST', '/api/influencers/:id/meta-refresh', async ({ u, ws, p }) => {
     need(u, 'inf.w'); const inf = owned('influencers', p.id, ws); ready(ws);
     if (limited('r:' + u.id)) throw new HttpErr(429, 'Çok fazla güncelleme isteği; birkaç dakika sonra tekrar deneyin');
