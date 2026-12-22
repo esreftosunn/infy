@@ -138,6 +138,7 @@ const metaMock = http.createServer((req, res) => {
     if (!sp.get('appsecret_proof')) return j(400, { error: { message: 'appsecret_proof gerekli', code: 100 } });
     const f = sp.get('fields') || ''; const h = sp.get('username');
     if (h === 'yasak') return j(403, { error: { message: 'Permissions error', code: 10 } });
+    if (h === 'gorunmez') return j(400, { error: { message: 'User not visible', code: 100 } });
     if (h) {
       if (f.startsWith('insights.')) return j(200, { data: [{ id: MC_CREATORS[h]?.id, insights: { data: mcInsights(h, f) } }] });
       return j(200, { data: MC_CREATORS[h] ? [MC_CREATORS[h]] : [] });
@@ -151,7 +152,7 @@ const metaMock = http.createServer((req, res) => {
     if (bearer !== 'page-tok') return j(401, { error: { message: 'Invalid OAuth access token', code: 190 } });
     const h = /username\(([^)]+)\)/.exec(sp.get('fields'))?.[1]; IGCALLS.push({ handle: h, via: 'page' }); const acc = IGDATA[h];
     if (!acc) return j(400, { error: { message: 'Invalid user id', code: 110 } });
-    return j(200, { business_discovery: { username: h, name: acc.name || null, followers_count: acc.followers }, id: '17841499999' });
+    return j(200, { business_discovery: { username: h, name: acc.name || null, followers_count: acc.followers, ...(acc.bio ? { biography: acc.bio, media_count: acc.media.length } : {}), ...(/media\.limit/.test(sp.get('fields')) && acc.bio ? { media: { data: acc.media } } : {}) }, id: '17841499999' });
   }
   if (req.headers.authorization !== 'Bearer ' + META_TOKEN) return j(401, { error: { message: 'Invalid OAuth access token', code: 190 } });
   // Instagram Business Discovery (herkese açık Reels verisi); 2'şerli sayfalama
@@ -2241,8 +2242,17 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   const pv = await call('own', '/meta/creators/preview?username=YeniFenomen'); assert.equal(pv.s, 200, JSON.stringify(pv.d)); assert.equal(pv.d.data.username, 'yenifenomen'); assert.equal(pv.d.in_pool, null); assert.ok(pv.d.signals && pv.d.signals.score >= 0);
   assert.equal((await call('fin', '/meta/creators/preview?username=yenifenomen')).s, 403); assert.equal((await call('own', '/meta/creators/preview?username=a b')).s, 400);
   const c0 = MCCOUNT; await call('own', '/meta/creators/preview?username=yenifenomen'); assert.equal(MCCOUNT, c0, 'önizleme 30 dk bellekte');
-  const ad = await call('own', '/meta/creators/add', { username: 'yenifenomen', category: 'Kahve' }); assert.equal(ad.s, 200); assert.equal(ad.d.existed, false); assert.equal(ad.d.from_preview, true); assert.equal(MCCOUNT, c0, 'havuza eklerken Meta’ya yeniden gidilmez');
-  assert.ok((await call('own', '/influencers/' + ad.d.id)).d.accounts[0].meta_data, 'önizleme verisi profile yazıldı'); assert.equal((await call('own', '/meta/creators/preview?username=yenifenomen')).d.in_pool, ad.d.id);
+  const ad = await call('own', '/meta/creators/add', { username: 'yenifenomen', category: 'Kahve' }); assert.equal(ad.s, 200); assert.equal(ad.d.existed, false); assert.equal(ad.d.from_preview, true, JSON.stringify(ad.d)); assert.equal(MCCOUNT, c0, 'havuza eklerken Meta’ya yeniden gidilmez');
+  assert.ok((await call('own', '/influencers/' + ad.d.id)).d.accounts[0].meta_data, 'önizleme verisi profile yazıldı ' + JSON.stringify(ad.d));
+  // Pazar yerinde görünmeyen hesap (“User not visible”): Business Discovery’den temel profil, havuza eklenebilir
+  IGDATA.gorunmez = { name: 'Görünmez Kişi', followers: 727, bio: 'Kafe', media: [{ id: 'g1', media_type: 'VIDEO', media_product_type: 'REELS', permalink: 'https://www.instagram.com/reel/G1/', timestamp: '2026-12-10T10:00:00+0000', like_count: 40, comments_count: 4 }, { id: 'g2', media_type: 'IMAGE', permalink: 'https://www.instagram.com/p/G2/', timestamp: '2026-12-01T10:00:00+0000', like_count: 20, comments_count: 2 }] };
+  const gs = await call('own', '/meta/creators?username=gorunmez'); assert.equal(gs.s, 200, JSON.stringify(gs.d)); assert.equal(gs.d.rows[0].not_in_marketplace, true); assert.equal(gs.d.rows[0].followers, 727); assert.ok(/görünmüyor/.test(gs.d.notice));
+  const c1 = MCCOUNT; const gp = await call('own', '/meta/creators/preview?username=gorunmez'); assert.equal(gp.s, 200, JSON.stringify(gp.d)); assert.equal(MCCOUNT, c1, 'aramadaki Business Discovery verisi önbellekte');
+  assert.equal(gp.d.data.limited, true); assert.equal(gp.d.data.media.length, 2); assert.equal(gp.d.data.avg_likes, 30); assert.equal(gp.d.data.follower_er, 4.54); assert.equal(gp.d.signals.score, null);
+  const ga = await call('own', '/meta/creators/add', { username: 'gorunmez' }); assert.equal(ga.s, 200); assert.equal(ga.d.from_preview, true);
+  const gacc = (await call('own', '/influencers/' + ga.d.id)).d.accounts[0]; assert.equal(gacc.followers, 727, JSON.stringify(ga.d)); assert.equal(gacc.metric_source, 'Instagram (Meta)');
+  assert.equal((await call('own', '/influencers/' + ga.d.id + '/meta-refresh', {})).s, 200, 'pazar yerinde görünmeyen hesap da güncellenir');
+ assert.equal((await call('own', '/meta/creators/preview?username=yenifenomen')).d.in_pool, ad.d.id);
   assert.equal((await call('own', '/influencers/' + ad.d.id)).d.accounts[0].handle, 'yenifenomen');
   assert.equal((await call('own', '/meta/creators/add', { username: '@YeniFenomen' })).d.existed, true);
   const yacc = (await call('own', '/influencers/' + yi)).d.accounts[0].id; await call('own', '/accounts/' + yacc, { handle: 'bilinmeyenhesap' }, 'PUT');

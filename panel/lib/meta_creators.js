@@ -140,6 +140,34 @@ export function registerMetaCreators(ctx) {
   const isReel = (m) => /reel/i.test(m.product_type || '') || /video/i.test(m.media_type || '');
   const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const h = s.length >> 1; return Math.round(s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2); };
   async function pool(tasks, n) { const out = []; let i = 0; await Promise.all(Array.from({ length: Math.min(n, tasks.length) }, async () => { while (i < tasks.length) { const k = i++; out[k] = await tasks[k](); } })); return out; }
+  // Meta üretici pazar yeri bazı profesyonel hesapları markaya göstermiyor (“User not visible”: hesap pazar yerinin aday
+  // havuzunda değil). Bu durumda temel profil ve son paylaşımlar Instagram Business Discovery’den alınır (limited: true).
+  const NOT_VISIBLE = /not visible/i;
+  const BD_SETS = [
+    'username,name,biography,website,followers_count,follows_count,media_count,profile_picture_url,media.limit(30){id,media_type,media_product_type,permalink,timestamp,caption,like_count,comments_count,thumbnail_url}',
+    'username,name,biography,followers_count,media_count,profile_picture_url,media.limit(30){id,media_type,permalink,timestamp,caption,like_count,comments_count}',
+    'username,name,biography,followers_count,media_count,profile_picture_url',
+  ];
+  async function bdProfile(ws, h) {
+    let b = null, last = null;
+    for (const f of BD_SETS) { try { b = await ctx.metaBusinessDiscovery(ws, h, f); if (b) break; } catch (e) { last = e; if ([401, 403, 422, 429].includes(e.code ?? e.status)) break; } }
+    if (!b) throw last || new HttpErr(422, `@${h} Meta’da bulunamadı`);
+    const media = (b.media?.data || []).map((m) => ({ id: m.id || null, permalink: m.permalink || null, type: m.media_product_type || m.media_type || null, media_type: m.media_type || null, product_type: m.media_product_type || null,
+      date: m.timestamp || null, caption: m.caption ? String(m.caption).slice(0, 400) : null, thumb: m.thumbnail_url || null, brand: null,
+      views: null, likes: numOf(m.like_count), comments: numOf(m.comments_count), shares: null, er: null }));
+    const avg = (k) => { const a = media.map((m) => m[k]).filter((x) => x != null); return a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null; };
+    const fol = numOf(b.followers_count), al = avg('likes'), ac = avg('comments');
+    return { handle: h, id: b.id || null, username: b.username || h, name: b.name || null, biography: b.biography || null, picture: b.profile_picture_url || null, portfolio_url: b.website || null,
+      followers: fol, media_count: numOf(b.media_count), media, avg_likes: al, avg_comments: ac, avg_views: null, interaction_rate: null, hook_rate: null,
+      // takipçiye göre etkileşim: (ort. beğeni + yorum) ÷ takipçi (izlenme bu kaynakta yok)
+      follower_er: fol && (al != null || ac != null) ? Math.round((((al || 0) + (ac || 0)) / fol) * 10000) / 100 : null,
+      reels_count: media.filter(isReel).length, limited: true, source: 'business_discovery', badges: [], partners: [], recent: media.slice(0, 12),
+      warnings: ['Bu hesap Meta üretici pazar yerinde Infy’e görünmüyor; temel profil ve paylaşımlar Instagram Business Discovery’den alındı (izlenme, erişim ve kitle verisi yok).'] };
+  }
+  async function creatorData(ws, h) {
+    try { return await fetchCreator(ws, h); }
+    catch (e) { if (!NOT_VISIBLE.test(String(e.message || ''))) throw e; return bdProfile(ws, h); }
+  }
   async function fetchCreator(ws, handle) {
     const h = String(handle || '').replace(/^@/, '').trim().toLowerCase();
     if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz Instagram kullanıcı adı: ' + handle);
@@ -149,7 +177,7 @@ export function registerMetaCreators(ctx) {
     const soft = (e) => [400, 500, 502, 503].includes(st(e));
     async function tryChain(sets, label) {
       let last;
-      for (const f of sets) { try { return first(await cm(ws, { username: h, fields: f })); } catch (e) { if (!soft(e)) throw e; last = e; warnings.push(`${label} (${f.split(/[,{]/)[0]}…): ${e.message}`); } }
+      for (const f of sets) { try { return first(await cm(ws, { username: h, fields: f })); } catch (e) { if (!soft(e) || NOT_VISIBLE.test(e.message)) throw e; last = e; warnings.push(`${label} (${f.split(/[,{]/)[0]}…): ${e.message}`); } }
       if (last && label === 'profil') throw last; return null;
     }
     const base = await tryChain([PROFILE_FULL, PROFILE_MID, PROFILE_MIN], 'profil');
@@ -233,7 +261,7 @@ export function registerMetaCreators(ctx) {
     const out = { accounts: [], warnings: [], demographics: false, photo: false };
     let demo = null, d0 = null;
     for (const acc of accs) {
-      const d = (pre && pre[String(acc.handle || '').toLowerCase()]) || await fetchCreator(ws, acc.handle); d0 = d0 || d;
+      const d = (pre && pre[String(acc.handle || '').toLowerCase()]) || await creatorData(ws, String(acc.handle || '').replace(/^@/, '').trim().toLowerCase()); d0 = d0 || d;
       if (d.followers && d.avg_views) d.views_per_follower = Math.round((d.avg_views / d.followers) * 10000) / 100;
       let prev = {}; try { prev = JSON.parse(acc.meta_data || '{}') || {}; } catch { /* bozuk kayıt */ }
       // Güncelleme geçmişi: takipçi ve oranların zaman içindeki değişimi (gün başına bir kayıt, son 36)
@@ -241,7 +269,7 @@ export function registerMetaCreators(ctx) {
       const history = [...(prev.history || (prev.fetched_at ? [{ date: String(prev.fetched_at).slice(0, 10), followers: prev.followers, interaction_rate: prev.interaction_rate, hook_rate: prev.hook_rate, avg_views: prev.avg_views, views_month: prev.views_month }] : [])).filter((x) => x.date !== snap.date), snap].slice(-36);
       const metaData = { ...d, history, fetched_at: now() }; delete metaData.warnings;
       run('UPDATE accounts SET followers=COALESCE(?,followers), avg_views=COALESCE(?,avg_views), er=COALESCE(?,er), metric_source=?, metric_updated=?, meta_data=? WHERE id=?',
-        d.followers, d.avg_views, d.interaction_rate, SRC, today(), JSON.stringify(metaData), acc.id);
+        d.followers ?? null, d.avg_views ?? null, d.interaction_rate ?? d.follower_er ?? null, d.limited ? 'Instagram (Meta)' : SRC, today(), JSON.stringify(metaData), acc.id);
       out.accounts.push({ id: acc.id, handle: acc.handle, before: acc.followers, followers: d.followers ?? acc.followers, er: d.interaction_rate, avg_views: d.avg_views });
       out.warnings.push(...d.warnings.map((w) => `@${acc.handle}: ${w}`));
       if (!demo && (d.gender || d.age)) demo = d;
@@ -261,6 +289,7 @@ export function registerMetaCreators(ctx) {
       }
     }
     if (!cur.categories && d0?.category) { sets.push('categories=?'); vals.push(d0.category); }
+    if (d0?.name && (!cur.name || String(cur.name).replace(/^@/, '').toLowerCase() === String(d0.username || d0.handle || '').toLowerCase())) { sets.push('name=?'); vals.push(String(d0.name).slice(0, 120)); }
     if (!cur.contact_email && d0?.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d0.email)) { sets.push('contact_email=?'); vals.push(String(d0.email).slice(0, 200)); out.email = true; }
     if (!cur.photo_url && d0?.picture) { try { const u = await savePhoto(d0.picture); sets.push('photo_url=?'); vals.push(u); out.photo = true; } catch (e) { out.warnings.push('Profil fotoğrafı indirilemedi: ' + e.message); } }
     if (sets.length) run(`UPDATE influencers SET ${sets.join(', ')} WHERE id=?`, ...vals, inf.id);
@@ -427,9 +456,18 @@ export function registerMetaCreators(ctx) {
     if (query.after) params.after = String(query.after).slice(0, 400);
     params.limit = 25;
     let j;
-    try { j = await cm(ws, { ...params, fields: `${SEARCH_FIELDS},${FOLLOWERS_INS}` }); }
-    catch (e) { if (e.status === 400 && /insight/i.test(e.message)) j = await cm(ws, { ...params, fields: SEARCH_FIELDS }); else throw e; }
     const pool = poolMap(ws);
+    try {
+      try { j = await cm(ws, { ...params, fields: `${SEARCH_FIELDS},${FOLLOWERS_INS}` }); }
+      catch (e) { if (e.status === 400 && /insight/i.test(e.message)) j = await cm(ws, { ...params, fields: SEARCH_FIELDS }); else throw e; }
+    } catch (e) {
+      // Kullanıcı adıyla aramada hesap pazar yerinde görünmüyorsa Business Discovery’den temel profil
+      if (!params.username || !NOT_VISIBLE.test(String(e.message || ''))) throw e;
+      const b = await bdProfile(ws, params.username.toLowerCase());
+      const { warnings, ...bd } = b; PREVIEW.set(`${ws}:${bd.handle}`, { d: { ...bd, warnings, fetched_at: now() }, at: Date.now() });
+      return { rows: [{ id: bd.id, username: bd.username, page_name: null, category: null, country: null, biography: bd.biography ? String(bd.biography).slice(0, 300) : null, picture: bd.picture, verified: false, onboarded: null, badges: [], followers: bd.followers,
+        in_pool: pool.get(bd.handle) || null, test: false, not_in_marketplace: true }], test_data: false, after: null, notice: warnings[0] };
+    }
     const rows = (Array.isArray(j.data) ? j.data : first(j) ? [first(j)] : []).map((c) => ({
       id: c.id, username: c.username || null, page_name: c.page_name || null, category: c.category || null, country: c.country || null, biography: c.biography ? String(c.biography).slice(0, 300) : null,
       picture: c.profile_picture_url || null, verified: !!c.is_account_verified, onboarded: c.onboarded_status ?? null,
@@ -445,7 +483,7 @@ export function registerMetaCreators(ctx) {
     let d = query.fresh ? null : previewGet(ws, h);
     if (!d) {
       if (limited('pv:' + u.id, 60)) throw new HttpErr(429, 'Çok fazla önizleme; birkaç dakika sonra tekrar deneyin');
-      d = await fetchCreator(ws, h);
+      d = await creatorData(ws, h);
       if (d.followers && d.avg_views) d.views_per_follower = Math.round((d.avg_views / d.followers) * 10000) / 100;
       d.fetched_at = now(); PREVIEW.set(`${ws}:${h}`, { d, at: Date.now() });
       if (PREVIEW.size > 300) for (const [k, v] of PREVIEW) if (Date.now() - v.at > PREVIEW_MS) PREVIEW.delete(k);

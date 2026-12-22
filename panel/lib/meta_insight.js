@@ -10,6 +10,8 @@ const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y)
 
 // Eşikler sektörde yaygın kullanılan kaba ölçülere göre seçildi; panelde “tahmin” olarak gösterilir.
 export function metaSignals(md, todayIso = new Date().toISOString().slice(0, 10)) {
+  // Pazar yerinde görünmeyen hesap (Business Discovery verisi): erişim/izlenme/kitle yok, puan hesaplanmaz
+  if (md?.limited) return { score: null, verdict: null, signals: [], metrics: {}, limited: true };
   const S = []; const add = (level, code, title, text) => S.push({ level, code, title, text });
   const F = num(md.followers); const P = md.periods || {}; const B = md.breakdowns || {};
   const dom = +todayIso.slice(8, 10) || 1; // ayın kaçıncı günü: “bu ay” verileri ay başında düşük kalır
@@ -138,7 +140,9 @@ karar: verimli | dikkat | riskli. baslik: tek cümle sonuç. bot_gerekce ve rekl
     if (limited('mi:' + u.id, 30)) throw new HttpErr(429, 'Çok fazla yorum isteği; birkaç dakika sonra tekrar deneyin');
     const accs = accountsOf(ws, inf.id).filter((a) => !body?.account_id || a.id === +body.account_id);
     if (!accs.length) throw new HttpErr(400, 'Önce “Meta’dan güncelle” ile veri çekin');
-    const out = []; for (const a of accs) out.push({ account_id: a.id, handle: a.handle, ai: await generate(u, ws, inf, a) });
+    const usable = accs.filter((a) => { try { const m = JSON.parse(a.meta_data || 'null'); return m && !m.limited; } catch { return false; } });
+    if (!usable.length) throw new HttpErr(400, 'Bu hesap için Meta üretici pazar yeri verisi yok (hesap pazar yerinde Infy’e görünmüyor); yapay zekâ yorumu için izlenme/erişim verisi gerekli.');
+    const out = []; for (const a of usable) out.push({ account_id: a.id, handle: a.handle, ai: await generate(u, ws, inf, a) });
     return { accounts: out };
   });
   return { metaSignals };
