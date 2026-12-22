@@ -3037,7 +3037,7 @@ async function influencerMeta(id) {
     const med = [['İzlenme', B.views_media], ['Erişim', B.reach_media], ['Etkileşim', B.interactions_media]].filter(([, m]) => m);
     return `<div class="card mtprof"><div class="row" style="align-items:flex-start">
       ${d.picture ? `<img src="${esc(safeUrl(d.picture))}" alt="" referrerpolicy="no-referrer" class="mtpic" onerror="this.remove()">` : ''}
-      <div class="grow"><h2 style="margin:0">@${esc(d.username || d.handle)} ${d.verified ? '<span class="pill g">Doğrulanmış</span>' : ''} ${d.onboarded ? `<span class="pill">${esc(/onboard/i.test(d.onboarded) ? 'Pazar yerinde' : d.onboarded)}</span>` : ''}</h2>
+      <div class="grow"><h2 style="margin:0">@${esc(d.username || d.handle)} ${d.verified ? '<span class="pill g">Doğrulanmış</span>' : ''} ${d.onboarded ? `<span class="pill">${esc(d.onboarded === true || /onboard|true/i.test(String(d.onboarded)) ? 'Pazar yerinde' : d.onboarded)}</span>` : ''}</h2>
         <div class="muted">${[d.category, d.country, d.creator_gender ? ({ male: 'Erkek', female: 'Kadın' }[String(d.creator_gender).toLowerCase()] || d.creator_gender) : '', d.creator_age ? 'yaş ' + d.creator_age : ''].filter(Boolean).map((x) => esc(x)).join(' · ')}</div>
         ${d.biography ? `<p style="margin:8px 0 0;white-space:pre-line;max-width:80ch">${esc(d.biography)}</p>` : ''}
         <div class="row" style="margin-top:8px;gap:6px">${(d.badges || []).map((b) => `<span class="pill g">${esc(badgeTxt(b))}</span>`).join('')}${d.partnership ? '<span class="pill">Marka iş birliği deneyimi var</span>' : ''}${d.creator_follows_brand ? '<span class="pill">Infy’i takip ediyor</span>' : ''}${d.brand_follows_creator ? '<span class="pill">Infy takip ediyor</span>' : ''}</div>
