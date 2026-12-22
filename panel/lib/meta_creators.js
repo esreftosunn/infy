@@ -12,7 +12,6 @@ import path from 'node:path';
 // instagram_manage_insights + pages_read_engagement: Business Discovery (hızlı ekle / profilden takipçi ve fotoğraf) için gerekli
 export const META_CM_SCOPES = ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management', 'instagram_manage_insights', 'pages_read_engagement'];
 // Tam veri (Meta belgesindeki tüm alanlar): profil ve paylaşımlar ayrı sorulur, hata veren alan setinde daha sadesine düşülür
-const MEDIA_SUB = 'id,media_type,product_type,permalink,thumbnail_url,creation_time,caption,tagged_brand,likes,comments,views,shares';
 const PROFILE_FULL = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,email,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners,is_brand_following_creator,is_creator_following_brand';
 const PROFILE_MID = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners';
 const PROFILE_MIN = 'id,username,biography,category,country,profile_picture_url,is_account_verified,onboarded_status,badges';
@@ -121,7 +120,8 @@ export function registerMetaCreators(ctx) {
   // ---- Bir Instagram hesabını pazar yerinden güncelle ----
   const series = (arr, name) => { const e = arr.find((x) => x.name === name); return (e?.values || []).map((v) => ({ date: String(v.end_time || '').slice(0, 10), value: numOf(v.value) })).filter((v) => v.date && v.value != null); };
   const mediaOf = (list) => (list?.data || list || []).map((m) => {
-    const v = numOf(m.views), l = numOf(m.likes), c = numOf(m.comments), sh = numOf(m.shares);
+    const mi = (n) => numOf(m[n]) ?? metric(m.insights?.data || [], n); // Meta paylaşım sayılarını insights.metrics(...) içinde verir
+    const v = mi('views'), l = mi('likes'), c = mi('comments'), sh = mi('shares');
     return { id: m.id || null, permalink: m.permalink || null, type: m.product_type || m.media_type || null, media_type: m.media_type || null, product_type: m.product_type || null,
       date: m.creation_time || null, caption: m.caption ? String(m.caption).slice(0, 400) : null, thumb: m.thumbnail_url || null,
       brand: typeof m.tagged_brand === 'string' ? m.tagged_brand : m.tagged_brand?.username || m.tagged_brand?.name || null,
@@ -144,11 +144,12 @@ export function registerMetaCreators(ctx) {
     const base = await tryChain([PROFILE_FULL, PROFILE_MID, PROFILE_MIN], 'profil');
     if (!base) throw new HttpErr(404, `@${h} Meta üretici pazar yerinde bulunamadı (hesap işletme/içerik üreticisi hesabı değil ya da pazar yerinde listelenmiyor)`);
     if (isMock(base) || (base.username && String(base.username).toLowerCase() !== h)) throw new HttpErr(409, MOCK_MSG, { meta_test_data: true });
-    const rm = await tryChain([`recent_media.limit(30){${MEDIA_SUB}}`, 'recent_media.limit(30){id,media_type,product_type,permalink,creation_time,likes,comments,views,shares}', 'recent_media{id,permalink,media_type,likes,comments,views}'], 'paylaşımlar');
-    if (rm?.recent_media) base.recent_media = rm.recent_media;
-    const ins = {}; const extra = {};
+    // Paylaşımlar üç parçada sorulur (Meta tek sorguda “reduce the amount of data” / 500 veriyor) ve kimlikle birleştirilir:
+    // tür/tarih/görsel (30) + sayılar insights.metrics(views,likes,comments,shares) (30) + açıklama (en çok 15)
+    const ins = {}; const extra = {}; const parts = {};
+    const part = (key, edge, sets, label) => async () => { try { parts[key] = (await tryChain(sets, label))?.[edge]?.data || null; } catch (e) { if (e.status === 401 || e.status === 429) throw e; parts[key] = null; warnings.push(`${label}: ${e.message}`); } };
+    const MI = 'insights.metrics(views,likes,comments,shares)';
     const tryIns = (key, fields) => async () => { try { ins[key] = insArr(await cm(ws, { username: h, fields })); } catch (e) { if (e.status === 401 || e.status === 429) throw e; ins[key] = []; warnings.push(e.message); } };
-    const tryField = (key, fields) => async () => { try { extra[key] = first(await cm(ws, { username: h, fields }))?.[key] ?? null; } catch (e) { if (e.status === 401 || e.status === 429) throw e; extra[key] = null; } };
     const M4 = 'total_views,creator_reach,account_interactions,creator_engaged_accounts';
     const tasks = [
       tryIns('fol', FOLLOWERS_INS),
@@ -157,10 +158,21 @@ export function registerMetaCreators(ctx) {
       tryIns('daily', `insights.metrics(${M4}).period(day).time_range(last_14_days)`),
       ...['gender', 'age', 'top_countries', 'top_cities', 'follow_type'].map((bd) => tryIns('bd_' + bd, `insights.metrics(creator_engaged_accounts).period(overall).time_range(this_month).breakdown(${bd})`)),
       ...['total_views', 'creator_reach', 'account_interactions'].flatMap((mt) => ['follow_type', 'media_type'].map((bd) => tryIns(`b_${mt}_${bd}`, `insights.metrics(${mt}).period(overall).time_range(this_month).breakdown(${bd})`))),
-      tryField('branded_content_media', `branded_content_media.limit(30){${MEDIA_SUB}}`),
-      tryField('past_partnership_ads_media', 'past_partnership_ads_media.limit(30){id,media_type,product_type,permalink,thumbnail_url,creation_time,caption,tagged_brand}'),
+      part('rm_meta', 'recent_media', ['recent_media.limit(30){id,media_type,product_type,permalink,creation_time,thumbnail_url}', 'recent_media.limit(30){id,media_type,product_type,permalink,creation_time}', 'recent_media.limit(12){id,media_type,product_type,permalink,creation_time}'], 'paylaşımlar'),
+      part('rm_ins', 'recent_media', [`recent_media.limit(30){id,${MI}}`, `recent_media.limit(12){id,${MI}}`], 'paylaşım istatistikleri'),
+      part('rm_cap', 'recent_media', ['recent_media.limit(15){id,caption}', 'recent_media.limit(8){id,caption}'], 'açıklamalar'),
+      part('br_meta', 'branded_content_media', ['branded_content_media.limit(30){id,media_type,product_type,permalink,creation_time,tagged_brand,thumbnail_url}', 'branded_content_media.limit(15){id,media_type,product_type,permalink,creation_time,tagged_brand}'], 'markalı içerik'),
+      part('br_ins', 'branded_content_media', [`branded_content_media.limit(30){id,${MI}}`, `branded_content_media.limit(12){id,${MI}}`], 'markalı içerik istatistikleri'),
+      part('ads', 'past_partnership_ads_media', ['past_partnership_ads_media.limit(30){id,media_type,product_type,permalink,creation_time,tagged_brand}'], 'iş birliği reklamları'),
     ];
     await pool(tasks, 6);
+    const merge = (...lists) => { const byId = new Map(); const order = [];
+      for (const l of lists) (l || []).forEach((m, i) => { const k = m.id || m.permalink || '#' + i; if (!byId.has(k)) { byId.set(k, {}); order.push(k); } Object.assign(byId.get(k), m); });
+      return order.map((k) => byId.get(k)); };
+    // Tek sorguda gelen (eski biçim / test) recent_media da birleştirilir
+    base.recent_media = merge(parts.rm_meta || base.recent_media?.data || [], parts.rm_ins, parts.rm_cap);
+    extra.branded_content_media = merge(parts.br_meta || base.branded_content_media?.data || [], parts.br_ins);
+    extra.past_partnership_ads_media = parts.ads || base.past_partnership_ads_media?.data || [];
     const media = mediaOf(base.recent_media);
     const vids = media.filter((m) => m.views != null && isReel(m));
     const avgViews = vids.length ? Math.round(vids.reduce((a, m) => a + m.views, 0) / vids.length) : null;

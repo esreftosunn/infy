@@ -93,7 +93,7 @@ const IGDATA = {}; const IGCALLS = []; let MCLAST = null;
 const MC_CREATORS = {
   metatest: { id: 'c1', username: 'metatest', category: 'Yemek', country: 'TR', is_account_verified: true, onboarded_status: 'onboarded', badges: ['strong_hooks'], past_brand_partnership_partners: { data: [{ username: 'markax' }] },
     email: 'is@metatest.com', is_creator_following_brand: true, gender: 'female', age_bucket: '25-34',
-    recent_media: { data: [{ media_type: 'VIDEO', product_type: 'REELS', views: 10000, likes: 500, comments: 20, shares: 80, caption: 'Yeni kafe denedik', thumbnail_url: 'https://cdn.example.com/t1.jpg', creation_time: '2026-12-10T10:00:00+0000', permalink: 'https://www.instagram.com/reel/abc/' }, { media_type: 'VIDEO', product_type: 'REELS', views: 20000 }, { media_type: 'IMAGE', likes: 100 }] },
+    recent_media: { data: [{ media_type: 'VIDEO', product_type: 'REELS', views: 10000, likes: 500, comments: 20, shares: 80, caption: 'Yeni kafe denedik', thumbnail_url: 'https://cdn.example.com/t1.jpg', creation_time: '2026-12-10T10:00:00+0000', permalink: 'https://www.instagram.com/reel/abc/' }, { media_type: 'VIDEO', product_type: 'REELS', insights: { data: [{ name: 'views', total_value: { value: 20000 } }, { name: 'comments', total_value: { value: 9 } }] } }, { media_type: 'IMAGE', likes: 100 }] },
     branded_content_media: { data: [{ media_type: 'VIDEO', product_type: 'REELS', views: 30000, likes: 900, comments: 40, shares: 60, tagged_brand: 'markax', permalink: 'https://www.instagram.com/reel/brd/' }] },
     past_partnership_ads_media: { data: [{ media_type: 'VIDEO', product_type: 'REELS', tagged_brand: { username: 'markay' }, permalink: 'https://www.instagram.com/reel/ads/' }] } },
   yenifenomen: { id: 'c2', username: 'yenifenomen', category: 'Kahve', country: 'TR' },
@@ -2194,7 +2194,7 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   assert.equal(md.media.length, 3); assert.equal(md.media[0].caption, 'Yeni kafe denedik'); assert.equal(md.media[0].thumb, 'https://cdn.example.com/t1.jpg'); assert.equal(md.media[0].shares, 80); assert.equal(md.media[0].er, 6, '(500+20+80)/10000');
   assert.equal(md.periods.week.views, 210000); assert.equal(md.periods.month.reach, 300000); assert.equal(md.daily.views.length, 3); assert.equal(md.daily.reach[2].value, 6000);
   assert.deepEqual(md.breakdowns.views_media, { REEL: 800, STORY: 150, POST: 50 }); assert.equal(md.breakdowns.reach_follow.NON_FOLLOWER, 700); assert.equal(md.breakdowns.engaged_follow.FOLLOWER, 300);
-  assert.equal(md.branded.length, 1); assert.equal(md.branded[0].brand, 'markax'); assert.equal(md.partnership_ads[0].brand, 'markay'); assert.equal(md.median_views, 15000); assert.equal(md.reels_count, 2);
+  assert.equal(md.branded.length, 1); assert.equal(md.branded[0].brand, 'markax'); assert.equal(md.partnership_ads[0].brand, 'markay'); assert.equal(md.median_views, 15000); assert.equal(md.reels_count, 2); assert.equal(md.media[1].comments, 9, 'paylaşım sayıları insights.metrics biçiminden de okunur');
   assert.equal(md.email, 'is@metatest.com'); assert.equal(md.creator_follows_brand, true); assert.equal(md.history.length, 1); assert.equal(md.history[0].followers, 154000); assert.ok(md.views_per_follower > 9 && md.views_per_follower < 10);
   assert.equal(pi.contact_email, 'is@metatest.com', 'boş iletişim e-postası Meta’dan doldurulur'); assert.equal(rf.d.email, true);
   assert.ok(!('meta_data' in (await call('own', '/influencers')).d.find((x) => x.id === mi).accounts[0]), 'liste ayrıntı taşımaz');
