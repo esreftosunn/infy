@@ -135,7 +135,8 @@ export function registerMetaCreators(ctx) {
     if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz Instagram kullanıcı adı: ' + handle);
     // Kademeli: Meta bazı alan birleşimlerinde 400/500 verebiliyor; profil ve paylaşımlar ayrı sorulur, hata verende daha sade alan setine düşülür
     const warnings = [];
-    const soft = (e) => e.status === 400 || e.status === 502 || e.status === 500;
+    const st = (e) => e.code ?? e.status; // HttpErr kodu .code'da
+    const soft = (e) => [400, 500, 502, 503].includes(st(e));
     async function tryChain(sets, label) {
       let last;
       for (const f of sets) { try { return first(await cm(ws, { username: h, fields: f })); } catch (e) { if (!soft(e)) throw e; last = e; warnings.push(`${label} (${f.split(/[,{]/)[0]}…): ${e.message}`); } }
@@ -147,9 +148,9 @@ export function registerMetaCreators(ctx) {
     // Paylaşımlar üç parçada sorulur (Meta tek sorguda “reduce the amount of data” / 500 veriyor) ve kimlikle birleştirilir:
     // tür/tarih/görsel (30) + sayılar insights.metrics(views,likes,comments,shares) (30) + açıklama (en çok 15)
     const ins = {}; const extra = {}; const parts = {};
-    const part = (key, edge, sets, label) => async () => { try { parts[key] = (await tryChain(sets, label))?.[edge]?.data || null; } catch (e) { if (e.status === 401 || e.status === 429) throw e; parts[key] = null; warnings.push(`${label}: ${e.message}`); } };
+    const part = (key, edge, sets, label) => async () => { try { parts[key] = (await tryChain(sets, label))?.[edge]?.data || null; } catch (e) { if (st(e) === 401 || st(e) === 429) throw e; parts[key] = null; warnings.push(`${label}: ${e.message}`); } };
     const MI = 'insights.metrics(views,likes,comments,shares)';
-    const tryIns = (key, fields) => async () => { try { ins[key] = insArr(await cm(ws, { username: h, fields })); } catch (e) { if (e.status === 401 || e.status === 429) throw e; ins[key] = []; warnings.push(e.message); } };
+    const tryIns = (key, fields) => async () => { try { ins[key] = insArr(await cm(ws, { username: h, fields })); } catch (e) { if (st(e) === 401 || st(e) === 429) throw e; ins[key] = []; warnings.push(e.message); } };
     const M4 = 'total_views,creator_reach,account_interactions,creator_engaged_accounts';
     const tasks = [
       tryIns('fol', FOLLOWERS_INS),
@@ -364,7 +365,9 @@ export function registerMetaCreators(ctx) {
   R('POST', '/api/influencers/:id/meta-refresh', async ({ u, ws, p }) => {
     need(u, 'inf.w'); const inf = owned('influencers', p.id, ws); ready(ws);
     if (limited('r:' + u.id)) throw new HttpErr(429, 'Çok fazla güncelleme isteği; birkaç dakika sonra tekrar deneyin');
-    const out = await refreshInfluencer(ws, inf);
+    let out;
+    try { out = await refreshInfluencer(ws, inf); }
+    catch (e) { if (e instanceof HttpErr) throw e; console.error('[meta-refresh]', e); throw new HttpErr(500, 'Meta verisi işlenirken hata: ' + String(e.message || e).slice(0, 200) + ' · ' + String(e.stack || '').split('\n')[1]?.trim().slice(0, 160)); }
     audit(u, ws, 'meta güncelle', 'influencer', inf.id, { followers: out.accounts.map((a) => a.followers), demographics: out.demographics });
     return out;
   });
