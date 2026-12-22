@@ -11,10 +11,11 @@ import path from 'node:path';
 
 // instagram_manage_insights + pages_read_engagement: Business Discovery (hızlı ekle / profilden takipçi ve fotoğraf) için gerekli
 export const META_CM_SCOPES = ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management', 'instagram_manage_insights', 'pages_read_engagement'];
-const LOOKUP_FIELDS = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners,recent_media.limit(12){id,media_type,product_type,permalink,creation_time,likes,comments,views,shares}';
-// Tam veri (Meta belgesindeki tüm alanlar): reddedilirse LOOKUP_FIELDS'e düşülür
+// Tam veri (Meta belgesindeki tüm alanlar): profil ve paylaşımlar ayrı sorulur, hata veren alan setinde daha sadesine düşülür
 const MEDIA_SUB = 'id,media_type,product_type,permalink,thumbnail_url,creation_time,caption,tagged_brand,likes,comments,views,shares';
-const LOOKUP_FULL = `id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,email,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners,is_brand_following_creator,is_creator_following_brand,recent_media.limit(30){${MEDIA_SUB}}`;
+const PROFILE_FULL = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,email,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners,is_brand_following_creator,is_creator_following_brand';
+const PROFILE_MID = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners';
+const PROFILE_MIN = 'id,username,biography,category,country,profile_picture_url,is_account_verified,onboarded_status,badges';
 const META_RANGES = { week: 'this_week', d14: 'last_14_days', month: 'this_month' };
 const SEARCH_FIELDS = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges';
 const FOLLOWERS_INS = 'insights.metrics(total_followers).period(overall).time_range(lifetime)';
@@ -131,12 +132,20 @@ export function registerMetaCreators(ctx) {
   async function fetchCreator(ws, handle) {
     const h = String(handle || '').replace(/^@/, '').trim().toLowerCase();
     if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz Instagram kullanıcı adı: ' + handle);
-    let base;
-    try { base = first(await cm(ws, { username: h, fields: LOOKUP_FULL })); }
-    catch (e) { if (e.status !== 400) throw e; base = first(await cm(ws, { username: h, fields: LOOKUP_FIELDS })); } // ek alanlardan biri reddedilirse eski alan seti
+    // Kademeli: Meta bazı alan birleşimlerinde 400/500 verebiliyor; profil ve paylaşımlar ayrı sorulur, hata verende daha sade alan setine düşülür
+    const warnings = [];
+    const soft = (e) => e.status === 400 || e.status === 502 || e.status === 500;
+    async function tryChain(sets, label) {
+      let last;
+      for (const f of sets) { try { return first(await cm(ws, { username: h, fields: f })); } catch (e) { if (!soft(e)) throw e; last = e; warnings.push(`${label} (${f.split(/[,{]/)[0]}…): ${e.message}`); } }
+      if (last && label === 'profil') throw last; return null;
+    }
+    const base = await tryChain([PROFILE_FULL, PROFILE_MID, PROFILE_MIN], 'profil');
     if (!base) throw new HttpErr(404, `@${h} Meta üretici pazar yerinde bulunamadı (hesap işletme/içerik üreticisi hesabı değil ya da pazar yerinde listelenmiyor)`);
     if (isMock(base) || (base.username && String(base.username).toLowerCase() !== h)) throw new HttpErr(409, MOCK_MSG, { meta_test_data: true });
-    const warnings = []; const ins = {}; const extra = {};
+    const rm = await tryChain([`recent_media.limit(30){${MEDIA_SUB}}`, 'recent_media.limit(30){id,media_type,product_type,permalink,creation_time,likes,comments,views,shares}', 'recent_media{id,permalink,media_type,likes,comments,views}'], 'paylaşımlar');
+    if (rm?.recent_media) base.recent_media = rm.recent_media;
+    const ins = {}; const extra = {};
     const tryIns = (key, fields) => async () => { try { ins[key] = insArr(await cm(ws, { username: h, fields })); } catch (e) { if (e.status === 401 || e.status === 429) throw e; ins[key] = []; warnings.push(e.message); } };
     const tryField = (key, fields) => async () => { try { extra[key] = first(await cm(ws, { username: h, fields }))?.[key] ?? null; } catch (e) { if (e.status === 401 || e.status === 429) throw e; extra[key] = null; } };
     const M4 = 'total_views,creator_reach,account_interactions,creator_engaged_accounts';
