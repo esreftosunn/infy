@@ -651,3 +651,15 @@ tr.dirty{background:#fde8f3}
 .grid2>.card{margin:0}
 .mtscroll{overflow-x:auto}
 .mtmedia td:nth-child(2),.mtmedia td:last-child,.mtmedia th{white-space:nowrap}
+
+/* Meta değerlendirmesi */
+.mteval .mtscore{width:80px;height:80px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;border:3px solid #ccc;flex:none;line-height:1}
+.mteval .mtscore b{font-size:24px}.mteval .mtscore span{font-size:9.5px;color:#7a6872;margin-top:2px}
+.mteval .mtscore.g{border-color:#1f9d55}.mteval .mtscore.w{border-color:#d99a00}.mteval .mtscore.r{border-color:#c8102e}
+.mteval .mtai p{margin:8px 0;max-width:95ch}
+.mteval .mtai ul{margin:4px 0;padding-left:18px}
+.mteval .mtoneri{background:#fde8f3;border-radius:8px;padding:8px 10px}
+.mtsig{list-style:none;padding:0;margin:6px 0}
+.mtsig li{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-bottom:1px solid #f1e6ec}
+.mtsig .mtic{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;background:#eee;flex:none}
+.mtsig li.r .mtic{background:#fbe3e7;color:#c8102e}.mtsig li.w .mtic{background:#fff3d6;color:#9a6b00}.mtsig li.g .mtic{background:#e2f5ea;color:#1f9d55}

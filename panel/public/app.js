@@ -2994,10 +2994,37 @@ function mtMediaTable(list, opts = {}) {
 }
 A.mtSort = (k, v) => { let st = {}; try { st = JSON.parse(sessionStorage.mtsort || '{}'); } catch {} st[k] = v; sessionStorage.mtsort = JSON.stringify(st); route(); };
 A.mtChart = (k) => { sessionStorage.mtchart = k; route(); };
+// Değerlendirme: kural tabanlı sinyaller + puan (her zaman) ve yapay zekâ yorumu (anahtar varsa)
+const MT_VERDICT = { verimli: ['İş birliği için verimli', 'g'], dikkat: ['Dikkatli değerlendir', 'w'], riskli: ['Riskli', 'r'] };
+const MT_LVL = { risk: ['Risk', 'r', '!'], dikkat: ['Dikkat', 'w', '•'], iyi: ['İyi', 'g', '✓'], bilgi: ['Bilgi', '', 'i'] };
+const MT_3 = { dusuk: ['Düşük', 'g'], orta: ['Orta', 'w'], yuksek: ['Yüksek', 'r'] };
+function mtEvalCard(infId, mi, e) {
+  if (!e || e.score == null) return '';
+  const v = MT_VERDICT[e.verdict] || ['—', '']; const a = e.ai; const busy = sessionStorage.mtAiBusy === String(infId);
+  const aiBtn = mi?.ai && can('inf.w') ? `<button class="btn s ${a ? '' : 'p'}" onclick="A.mtAi(${infId}, ${e.account_id}, this)" ${busy ? 'disabled' : ''}>${busy ? 'Yorum hazırlanıyor…' : a ? '↻ Yeniden yorumla' : 'Yapay zekâ ile yorumla'}</button>` : '';
+  return `<div class="card mteval"><div class="row" style="align-items:center;gap:14px">
+    <div class="mtscore ${(MT_VERDICT[a?.karar || e.verdict] || v)[1]}" title="Kural tabanlı sinyal puanı (0–100); renk nihai karar"><b>${e.score}</b><span>sinyal puanı</span></div>
+    <div class="grow"><h3 style="margin:0">${a ? esc(a.baslik) : 'Değerlendirme'}</h3><div style="margin-top:4px"><span class="pill ${(MT_VERDICT[a?.karar || e.verdict] || v)[1]}">${(MT_VERDICT[a?.karar || e.verdict] || v)[0]}</span>${a ? ` <span class="pill ${MT_3[a.bot_riski]?.[1] || ''}">Bot / satın alma riski: ${MT_3[a.bot_riski]?.[0] || '—'}</span> <span class="pill ${MT_3[a.reklam_yogunlugu]?.[1] || ''}">Reklam yoğunluğu: ${MT_3[a.reklam_yogunlugu]?.[0] || '—'}</span>` : ''}</div></div>${aiBtn}</div>
+    ${a ? `<div class="mtai">${a.stale ? '<div class="warn" style="margin:8px 0">Meta verileri bu yorumdan sonra güncellendi; yeniden yorumlatabilirsin.</div>' : ''}
+      <p><b>İş birliği:</b> ${esc(a.is_birligi)}</p>
+      <p><b>Bot / satın alma:</b> ${esc(a.bot_gerekce)}</p>
+      <p><b>Reklam yoğunluğu:</b> ${esc(a.reklam_gerekce)}</p>
+      <div class="grid2" style="margin-top:6px">${a.guclu?.length ? `<div><b>Güçlü yönler</b><ul>${a.guclu.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${a.riskler?.length ? `<div><b>Riskler</b><ul>${a.riskler.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>
+      ${a.oneri ? `<p class="mtoneri"><b>Öneri:</b> ${esc(a.oneri)}</p>` : ''}
+      <div class="muted" style="font-size:12px">Yapay zekâ yorumu · ${esc(new Date(a.created_at).toLocaleString('tr-TR'))}</div></div>` : mi?.ai ? '' : '<p class="muted" style="margin:8px 0 0">Yapay zekâ yorumu için Ayarlar › Entegrasyonlar › Infy Asistan kartına Claude API anahtarı girilmeli; aşağıdaki sinyaller anahtarsız da hesaplanır.</p>'}
+    <details ${a ? '' : 'open'} style="margin-top:8px"><summary>Sinyaller (${e.signals.length})</summary><ul class="mtsig">${e.signals.map((x) => `<li class="${MT_LVL[x.level]?.[1] || ''}"><span class="mtic">${MT_LVL[x.level]?.[2] || '•'}</span><div><b>${esc(x.title)}</b><div class="muted">${esc(x.text)}</div></div></li>`).join('')}</ul></details>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Meta “bot” ya da “satın alınmış takipçi” verisi vermez; değerlendirme takipçi erişimi, etkileşim, günlük sıçramalar, ülke dağılımı ve markalı içerik sıklığı gibi ölçülebilir sinyallere dayanan bir tahmindir.</p></div>`;
+}
+A.mtAi = async (infId, accId, btn) => {
+  sessionStorage.mtAiBusy = String(infId); if (btn) { btn.disabled = true; btn.textContent = 'Yorum hazırlanıyor…'; }
+  try { await api(`/influencers/${infId}/meta-insight`, { body: accId ? { account_id: accId } : {} }); toast('Yapay zekâ yorumu hazır'); }
+  catch (e) { toast(e.message || 'Yorum alınamadı', 8000); }
+  delete sessionStorage.mtAiBusy; if (location.hash.startsWith(`#/influencer/${infId}`)) route();
+};
 async function influencerMeta(id) {
-  const [i, ms] = await Promise.all([api('/influencers/' + id), api('/integrations/meta').catch(() => null)]);
+  const [i, ms, mi] = await Promise.all([api('/influencers/' + id), api('/integrations/meta').catch(() => null), api(`/influencers/${id}/meta-insight`).catch(() => null)]);
   const igs = i.accounts.filter((a) => a.platform === 'instagram');
-  const md = igs.map((a) => { try { return a.meta_data ? { ...JSON.parse(a.meta_data), handle: a.handle } : null; } catch { return null; } }).filter(Boolean);
+  const md = igs.map((a) => { try { return a.meta_data ? { ...JSON.parse(a.meta_data), handle: a.handle, account_id: a.id } : null; } catch { return null; } }).filter(Boolean);
   const btn = ms?.ready && can('inf.w') && igs.length ? `<button class="btn p" id="metaRefB" onclick="A.metaRefresh(${i.id})">↻ Meta’dan güncelle</button>` : '';
   const head = `<div class="row">${i.photo_url ? `<img src="${esc(safeUrl(i.photo_url))}" alt="${esc(i.name)}" style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid var(--t)">` : ''}<h1 class="grow" style="margin:0">${esc(i.name)} ${blPill(i)}</h1><span>${i.accounts.map(hlink).join(' ')}</span></div>${infTabs(id, 'meta')}`;
   if (!igs.length) return shell('influencers', `${head}<div class="card"><p class="muted">Bu profilde Instagram hesabı yok; Meta verisi yalnızca Instagram hesapları için çekilir.</p></div>`);
@@ -3016,6 +3043,7 @@ async function influencerMeta(id) {
         <div class="row" style="margin-top:8px;gap:6px">${(d.badges || []).map((b) => `<span class="pill g">${esc(badgeTxt(b))}</span>`).join('')}${d.partnership ? '<span class="pill">Marka iş birliği deneyimi var</span>' : ''}${d.creator_follows_brand ? '<span class="pill">Infy’i takip ediyor</span>' : ''}${d.brand_follows_creator ? '<span class="pill">Infy takip ediyor</span>' : ''}</div>
         <div class="muted" style="margin-top:6px">${[d.email ? `E-posta: <a href="mailto:${esc(d.email)}">${esc(d.email)}</a>` : '', d.portfolio_url ? `<a href="${esc(safeUrl(d.portfolio_url))}" target="_blank" rel="noopener">Portföy ↗</a>` : ''].filter(Boolean).join(' · ')}</div></div>
       <div style="text-align:right">${n === 0 ? btn : ''}<div class="muted" ${n === 0 ? 'id="metaMsg"' : ''} style="margin-top:6px">${esc(new Date(d.fetched_at).toLocaleString('tr-TR'))} tarihinde alındı</div></div></div></div>
+    ${mtEvalCard(i.id, mi, mi?.accounts?.find((x) => x.account_id === d.account_id))}
     <div class="kpi mtkpi">${[['Takipçi', numf(d.followers)], ['Reels etkileşim oranı', pctTr(d.interaction_rate), 'son 90 gün'], ['Reels hook oranı', pctTr(d.hook_rate), 'son 90 gün · ilk saniyelerde kalan'], ['Ort. Reels izlenmesi', numf(d.avg_views), d.reels_count ? `son ${d.reels_count} Reels` : ''], ['Medyan izlenme', numf(d.median_views)], ['İzlenme / takipçi', d.views_per_follower != null ? pctTr(d.views_per_follower) : '—'], ['Ort. beğeni', numf(d.avg_likes)], ['Ort. yorum', numf(d.avg_comments)], ['Ort. paylaşım', numf(d.avg_shares)]].map(([k, v, h]) => `<div>${k}<b>${v}</b>${h ? `<span class="muted">${esc(h)}</span>` : ''}</div>`).join('')}</div>
     <div class="grid2">
       <div class="card"><h3 style="margin-top:0">Dönem özetleri</h3><table><tr><th></th><th class="n">Bu hafta</th><th class="n">Son 14 gün</th><th class="n">Bu ay</th></tr>${MT_PER.map(([k, t]) => `<tr><td>${t}</td>${['week', 'd14', 'month'].map((r) => `<td class="n">${numf(P[r]?.[k])}</td>`).join('')}</tr>`).join('')}</table><p class="muted" style="margin:8px 0 0">Hesabın tüm paylaşımlarının toplamı (Meta hesap istatistiği).</p></div>
@@ -3035,7 +3063,10 @@ A.metaRefresh = async (id) => {
   try {
     const r = await api(`/influencers/${id}/meta-refresh`, { body: {} });
     const f = r.accounts.map((a) => `@${a.handle}: ${numf(a.before)} → ${numf(a.followers)}`).join(', ');
-    toast(`Meta’dan güncellendi${f ? ' — ' + f : ''}${r.demographics ? ' · kitle demografisi yazıldı' : ''}${r.email ? ' · iletişim e-postası eklendi' : ''}${r.warnings.length ? ' · uyarı: ' + r.warnings[0] : ''}`, 9000); route();
+    toast(`Meta’dan güncellendi${f ? ' — ' + f : ''}${r.demographics ? ' · kitle demografisi yazıldı' : ''}${r.email ? ' · iletişim e-postası eklendi' : ''}${r.warnings.length ? ' · uyarı: ' + r.warnings[0] : ''}`, 9000);
+    // Güncellemeden sonra yapay zekâ yorumu kendiliğinden hazırlanır (anahtar varsa); sayfa önce yeni verilerle çizilir
+    const mi = await api(`/influencers/${id}/meta-insight`).catch(() => null);
+    if (mi?.ai && mi.accounts?.length) { sessionStorage.mtAiBusy = String(id); route(); A.mtAi(id); } else route();
   } catch (e) { if (msg) msg.textContent = e.message || 'Güncellenemedi'; if (b) b.disabled = false; }
 };
 A.metaBatch = async (btn, force) => {

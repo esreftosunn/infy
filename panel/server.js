@@ -25,6 +25,7 @@ import { registerProfit } from './lib/profit.js';
 import { registerPerformance } from './lib/performance.js';
 import { registerAssistant } from './lib/assistant.js';
 import { registerMetaCreators } from './lib/meta_creators.js';
+import { registerMetaInsight } from './lib/meta_insight.js';
 import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, CSP_SHARE, safeFetchImage, findPageImage } from './lib/security.js';
 import { registerShares } from './lib/shares.js';
 import { registerQuoteList } from './lib/quote_list.js';
@@ -4133,6 +4134,7 @@ const FININS = registerFinanceInsights({ ...FEAT });
 registerProfit({ ...FEAT });
 registerPerformance(FEAT); // FEAT.influencerPerformance
 const METACM = registerMetaCreators({ ...FEAT, encryptToken, decryptToken, safeFetchImage, sniffImage, UPLOADS_DIR, PORT });
+registerMetaInsight({ ...FEAT }); // Meta verisinden iş birliği değerlendirmesi (sinyaller + yapay zekâ yorumu)
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
 // İçeriden rota çağırma (Excel/CSV yüklemeleri mevcut uçların doğrulama ve yetki kurallarını aynen kullanır)

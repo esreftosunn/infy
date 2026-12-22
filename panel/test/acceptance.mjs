@@ -2198,6 +2198,25 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   assert.equal(md.branded.length, 1); assert.equal(md.branded[0].brand, 'markax'); assert.equal(md.partnership_ads[0].brand, 'markay'); assert.equal(md.median_views, 15000); assert.equal(md.reels_count, 2); assert.equal(md.media[1].comments, 9, 'paylaşım sayıları insights.metrics biçiminden de okunur');
   assert.equal(md.email, 'is@metatest.com'); assert.equal(md.creator_follows_brand, true); assert.equal(md.history.length, 1); assert.equal(md.history[0].followers, 154000); assert.ok(md.views_per_follower > 9 && md.views_per_follower < 10);
   assert.equal(pi.contact_email, 'is@metatest.com', 'boş iletişim e-postası Meta’dan doldurulur'); assert.equal(rf.d.email, true);
+  // Değerlendirme: kural tabanlı sinyaller + puan (anahtarsız), yapay zekâ yorumu anahtar yokken 503
+  const ev = await call('own', `/influencers/${mi}/meta-insight`); assert.equal(ev.s, 200); const ea = ev.d.accounts[0];
+  assert.ok(ea.score >= 0 && ea.score <= 100 && ['verimli', 'dikkat', 'riskli'].includes(ea.verdict)); assert.equal(ev.d.ai, false); assert.equal(ea.ai, null);
+  assert.ok(ea.signals.some((x) => x.code === 'ir' && x.level === 'iyi'), 'Reels etkileşimi %4,2 → iyi'); assert.ok(ea.signals.some((x) => x.code === 'geo'));
+  assert.equal((await call('own', `/influencers/${mi}/meta-insight`, {})).s, 503, 'anahtarsız yapay zekâ yorumu 503');
+  {
+    const { metaSignals } = await import('../lib/meta_insight.js');
+    // Gerçek hesaptan alınmış biçim: takipçinin %3,4’üne ulaşan, erişimi %98,8 takipçi dışı, tek günde sıçrama yapan hesap
+    const sg = metaSignals({ followers: 179552, interaction_rate: 0.6, hook_rate: 60, avg_views: 76691, periods: { month: { engaged: 3439 } },
+      breakdowns: { reach_follow: { follower_count: 6138, non_follower_count: 497226 }, views_follow: { follower_count: 151913, non_follower_count: 714371 } },
+      daily: { views: [8192, 21897, 18519, 258016, 85936, 62968, 30000, 22000, 19000, 25000].map((v, n) => ({ date: `2026-12-${String(8 + n).padStart(2, '0')}`, value: v })) },
+      countries: [{ name: 'Türkiye', pct: 92.7 }], media: Array.from({ length: 10 }, (_, n) => ({ date: `2026-12-${String(10 + n).padStart(2, '0')}`, views: 1000 })), branded: Array.from({ length: 5 }, (_, n) => ({ date: `2026-12-${String(10 + n).padStart(2, '0')}` })),
+      history: [{ date: '2026-11-22', followers: 140000 }, { date: '2026-12-22', followers: 179552 }] }, '2026-12-22');
+    const codes = Object.fromEntries(sg.signals.map((x) => [x.code, x.level]));
+    assert.equal(codes.follower_reach, 'risk'); assert.equal(codes.engaged, 'risk'); assert.equal(codes.ir, 'risk'); assert.equal(codes.nonfol, 'dikkat'); assert.equal(codes.spike, 'dikkat');
+    assert.equal(codes.adload, 'risk', '10 paylaşımın 5’i markalı'); assert.equal(codes.growth, 'dikkat'); assert.equal(codes.geo, 'iyi'); assert.equal(sg.verdict, 'riskli'); assert.equal(sg.metrics.follower_reach_pct, 3.4);
+    const early = metaSignals({ followers: 1000, periods: { month: { engaged: 1 } }, breakdowns: { reach_follow: { follower_count: 1 } } }, '2026-12-03');
+    assert.ok(!early.signals.some((x) => x.code === 'follower_reach') && early.signals.some((x) => x.code === 'early'), 'ay başında aylık sinyaller değerlendirilmez');
+  }
   assert.ok(!('meta_data' in (await call('own', '/influencers')).d.find((x) => x.id === mi).accounts[0]), 'liste ayrıntı taşımaz');
   await call('own', '/influencers/' + mi, { audience: 'Elle not', audience_source: 'Menajer' }, 'PUT');
   await call('own', `/influencers/${mi}/meta-refresh`, {}); const pi2 = (await call('own', '/influencers/' + mi)).d; assert.equal(pi2.audience, 'Elle not', 'elle yazılan kitle özeti ezilmez');

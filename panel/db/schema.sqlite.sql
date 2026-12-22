@@ -81,3 +81,5 @@ CREATE TABLE IF NOT EXISTS contracts(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL
 -- Paraşüt satış faturası tahsilatları (fatura ↔ kasa/banka hareketi; Gelir / Gider KDV ayrımı için)
 CREATE TABLE IF NOT EXISTS parasut_invoice_payments(ws INTEGER NOT NULL, payment_ext TEXT NOT NULL, invoice_ext TEXT NOT NULL, tx_ext TEXT, date TEXT, amount REAL, currency TEXT, synced_at TEXT, PRIMARY KEY(ws, payment_ext));
 CREATE INDEX IF NOT EXISTS parasut_invoice_payments_tx ON parasut_invoice_payments(ws, tx_ext);
+CREATE TABLE IF NOT EXISTS meta_insights(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, influencer_id INTEGER NOT NULL, account_id INTEGER NOT NULL, meta_at TEXT, content TEXT NOT NULL, engine TEXT, model TEXT, created_by INTEGER, created_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_meta_insights_acc ON meta_insights(account_id, id);
