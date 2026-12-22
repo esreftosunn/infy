@@ -32,6 +32,8 @@ const ENUMS = {
   activity: ['last_7_days', 'last_30_days', 'last_90_days'], growth: ['top_10_percent', 'top_30_percent', 'top_50_percent'],
 };
 
+import { metaSignals } from './meta_insight.js';
+
 export function registerMetaCreators(ctx) {
   const { R, all, one, run, now, today, need, owned, audit, HttpErr, encryptToken, decryptToken, safeFetchImage, sniffImage, UPLOADS_DIR, PORT } = ctx;
   const cfg = () => {
@@ -222,13 +224,16 @@ export function registerMetaCreators(ctx) {
     if (!ext || !sniffImage(img.buf, ext)) throw new Error('Görsel içeriği güvenli değil ya da bozuk');
     const fname = `${Date.now()}-${crypto.randomBytes(16).toString('hex')}${ext}`; fs.writeFileSync(path.join(UPLOADS_DIR, fname), img.buf); return '/uploads/' + fname;
   }
-  async function refreshInfluencer(ws, inf) {
+  // Havuza eklemeden önizleme: Meta verisi 30 dk bellekte tutulur, “Havuza ekle” aynı veriyi yeniden çekmeden yazar
+  const PREVIEW = new Map(); const PREVIEW_MS = 30 * 60 * 1000;
+  const previewGet = (ws, h) => { const x = PREVIEW.get(`${ws}:${h}`); return x && Date.now() - x.at < PREVIEW_MS ? x.d : null; };
+  async function refreshInfluencer(ws, inf, pre = null) {
     const accs = all("SELECT * FROM accounts WHERE influencer_id=? AND platform='instagram' ORDER BY id", inf.id);
     if (!accs.length) throw new HttpErr(400, `${inf.name}: kayıtlı Instagram hesabı yok`);
     const out = { accounts: [], warnings: [], demographics: false, photo: false };
     let demo = null, d0 = null;
     for (const acc of accs) {
-      const d = await fetchCreator(ws, acc.handle); d0 = d0 || d;
+      const d = (pre && pre[String(acc.handle || '').toLowerCase()]) || await fetchCreator(ws, acc.handle); d0 = d0 || d;
       if (d.followers && d.avg_views) d.views_per_follower = Math.round((d.avg_views / d.followers) * 10000) / 100;
       let prev = {}; try { prev = JSON.parse(acc.meta_data || '{}') || {}; } catch { /* bozuk kayıt */ }
       // Güncelleme geçmişi: takipçi ve oranların zaman içindeki değişimi (gün başına bir kayıt, son 36)
@@ -433,6 +438,21 @@ export function registerMetaCreators(ctx) {
     }));
     return { rows, test_data: rows.some((r) => r.test), after: j.paging?.cursors?.after && j.paging?.next ? j.paging.cursors.after : null };
   });
+  R('GET', '/api/meta/creators/preview', async ({ u, ws, query }) => {
+    need(u, 'inf.w'); ready(ws);
+    const h = String(query.username || '').replace(/^@/, '').trim().toLowerCase();
+    if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz kullanıcı adı');
+    let d = query.fresh ? null : previewGet(ws, h);
+    if (!d) {
+      if (limited('pv:' + u.id, 60)) throw new HttpErr(429, 'Çok fazla önizleme; birkaç dakika sonra tekrar deneyin');
+      d = await fetchCreator(ws, h);
+      if (d.followers && d.avg_views) d.views_per_follower = Math.round((d.avg_views / d.followers) * 10000) / 100;
+      d.fetched_at = now(); PREVIEW.set(`${ws}:${h}`, { d, at: Date.now() });
+      if (PREVIEW.size > 300) for (const [k, v] of PREVIEW) if (Date.now() - v.at > PREVIEW_MS) PREVIEW.delete(k);
+    }
+    const { warnings, ...data } = d;
+    return { data, warnings: warnings || [], signals: metaSignals(data), in_pool: poolMap(ws).get(h) || null };
+  });
   R('POST', '/api/meta/creators/add', async ({ u, ws, body }) => {
     need(u, 'inf.w'); ready(ws);
     const h = String(body?.username || '').replace(/^@/, '').trim().toLowerCase();
@@ -444,8 +464,9 @@ export function registerMetaCreators(ctx) {
     run('INSERT INTO accounts(influencer_id,platform,handle,url) VALUES(?,?,?,?)', id, 'instagram', h, 'https://instagram.com/' + h);
     audit(u, ws, 'meta pazar yerinden ekle', 'influencer', Number(id), { handle: h });
     let warning = null;
-    try { const r = await refreshInfluencer(ws, { id: Number(id), name: h }); if (r.warnings.length) warning = r.warnings[0]; } catch (e) { warning = 'Havuza eklendi ama metrikler alınamadı: ' + e.message; }
-    return { id: Number(id), existed: false, warning };
+    const cached = previewGet(ws, h); // önizlemede çekilen veri varsa Meta’ya tekrar gidilmez
+    try { const r = await refreshInfluencer(ws, { id: Number(id), name: h }, cached ? { [h]: cached } : null); if (r.warnings.length) warning = r.warnings[0]; } catch (e) { warning = 'Havuza eklendi ama metrikler alınamadı: ' + e.message; }
+    return { id: Number(id), existed: false, warning, from_preview: !!cached };
   });
   ctx.metaCreatorsReady = (ws) => { const c = conn(ws); return !!(c?.page_token_enc && c?.ig_user_id); };
   // Instagram Business Discovery, Facebook ile bağlanan sayfanın anahtarıyla (META_ACCESS_TOKEN tanımlı değilse yedek yol).

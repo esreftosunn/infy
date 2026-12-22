@@ -90,6 +90,7 @@ await new Promise((r) => canvaMock.listen(3996, r));
 const META_TOKEN = 'test-meta-token';
 const IGDATA = {}; const IGCALLS = []; let MCLAST = null;
 // Sahte Instagram üretici pazar yeri (Creator Marketplace) + Facebook OAuth
+let MCCOUNT = 0;
 const MC_CREATORS = {
   metatest: { id: 'c1', username: 'metatest', category: 'Yemek', country: 'TR', is_account_verified: true, onboarded_status: 'onboarded', badges: ['strong_hooks'], past_brand_partnership_partners: { data: [{ username: 'markax' }] },
     email: 'is@metatest.com', is_creator_following_brand: true, gender: 'female', age_bucket: '25-34',
@@ -132,6 +133,7 @@ const metaMock = http.createServer((req, res) => {
     if (mu.pathname === '/v26.0/me/accounts') return j(200, { data: [{ id: 'p0', name: 'Kişisel', access_token: 'x-tok' }, { id: 'p1', name: 'Infy', access_token: 'page-tok', instagram_business_account: { id: '17841499999', username: 'infyagency' } }] });
   }
   if (mu.pathname === '/v26.0/17841499999/creator_marketplace_creators') {
+    MCCOUNT++;
     if (bearer !== 'page-tok') return j(401, { error: { message: 'Invalid OAuth access token', code: 190 } });
     if (!sp.get('appsecret_proof')) return j(400, { error: { message: 'appsecret_proof gerekli', code: 100 } });
     const f = sp.get('fields') || ''; const h = sp.get('username');
@@ -2233,7 +2235,14 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   assert.equal(sr.d.rows.find((x) => x.username === 'metatest').in_pool, mi); const yf = sr.d.rows.find((x) => x.username === 'yenifenomen'); assert.equal(yf.followers, 52000); assert.equal(yf.in_pool, null); assert.equal(sr.d.after, 'AF');
   assert.equal((await call('own', '/meta/creators?rec=uydurma')).s, 400); assert.equal((await call('own', '/meta/creators?min=500&max=100')).s, 400);
   assert.equal((await call('fin', '/meta/creators?q=x')).s, 403, 'arama inf.w ister');
-  const ad = await call('own', '/meta/creators/add', { username: 'yenifenomen', category: 'Kahve' }); assert.equal(ad.s, 200); assert.equal(ad.d.existed, false);
+  // Kategori (Meta ilgi alanı) çoklu seçim JSON dizi olarak gider
+  await call('own', '/meta/creators?interests=TRAVEL_AND_LEISURE_ACTIVITIES,FOOD_AND_DRINK&country=TR'); assert.equal(MCLAST.get('creator_interests'), '["TRAVEL_AND_LEISURE_ACTIVITIES","FOOD_AND_DRINK"]');
+  // Havuza eklemeden önizleme; “Havuza ekle” önizlemedeki veriyi Meta’ya yeniden gitmeden yazar
+  const pv = await call('own', '/meta/creators/preview?username=YeniFenomen'); assert.equal(pv.s, 200, JSON.stringify(pv.d)); assert.equal(pv.d.data.username, 'yenifenomen'); assert.equal(pv.d.in_pool, null); assert.ok(pv.d.signals && pv.d.signals.score >= 0);
+  assert.equal((await call('fin', '/meta/creators/preview?username=yenifenomen')).s, 403); assert.equal((await call('own', '/meta/creators/preview?username=a b')).s, 400);
+  const c0 = MCCOUNT; await call('own', '/meta/creators/preview?username=yenifenomen'); assert.equal(MCCOUNT, c0, 'önizleme 30 dk bellekte');
+  const ad = await call('own', '/meta/creators/add', { username: 'yenifenomen', category: 'Kahve' }); assert.equal(ad.s, 200); assert.equal(ad.d.existed, false); assert.equal(ad.d.from_preview, true); assert.equal(MCCOUNT, c0, 'havuza eklerken Meta’ya yeniden gidilmez');
+  assert.ok((await call('own', '/influencers/' + ad.d.id)).d.accounts[0].meta_data, 'önizleme verisi profile yazıldı'); assert.equal((await call('own', '/meta/creators/preview?username=yenifenomen')).d.in_pool, ad.d.id);
   assert.equal((await call('own', '/influencers/' + ad.d.id)).d.accounts[0].handle, 'yenifenomen');
   assert.equal((await call('own', '/meta/creators/add', { username: '@YeniFenomen' })).d.existed, true);
   const yacc = (await call('own', '/influencers/' + yi)).d.accounts[0].id; await call('own', '/accounts/' + yacc, { handle: 'bilinmeyenhesap' }, 'PUT');
