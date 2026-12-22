@@ -627,3 +627,27 @@ tr.dirty{background:#fde8f3}
 .qmx td.qrt{font-weight:600;white-space:nowrap}
 .qmx tfoot td{border-top:2px solid #e6d3dd;vertical-align:top}
 .qmx [name=row_note]{min-width:120px;width:100%}
+
+/* Influencer › Meta verileri */
+.mtprof .mtpic{width:84px;height:84px;border-radius:50%;object-fit:cover;border:2px solid var(--t)}
+.mtkpi{margin:12px 0}
+.mtbars{margin:6px 0 12px}
+.mtbars .mtbl{font-size:12.5px;margin-bottom:4px}
+.mtbar{display:grid;grid-template-columns:minmax(90px,140px) 1fr 56px 70px;gap:8px;align-items:center;font-size:13px;margin:3px 0}
+.mtbar .mtb{height:8px;background:#f3e6ee;border-radius:4px;overflow:hidden}
+.mtbar .mtb i{display:block;height:100%;background:#db0175;border-radius:4px}
+.mtbar b{text-align:right}
+.mtbar .muted{text-align:right;font-size:12px}
+.mtchart{width:100%;height:auto;display:block}
+.mtchart rect{fill:#db0175}
+.mtchart rect.hit{fill:transparent}
+.mtchart rect.hit:hover{fill:rgba(219,1,117,.07)}
+.mtchart line.grid{stroke:#eee2e9;stroke-width:1}
+.mtchart text{font-size:10.5px;fill:#7a6872}
+.mtmedia .mtthumb{width:44px;height:56px;object-fit:cover;border-radius:6px;display:block}
+.mtmedia .mtthumb.ph{background:#f3e6ee}
+.mtmedia .mtcap{max-width:320px;min-width:180px;font-size:12.5px;color:#4b3a44;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:start}
+.grid2>.card{margin:0}
+.mtscroll{overflow-x:auto}
+.mtmedia td:nth-child(2),.mtmedia td:last-child,.mtmedia th{white-space:nowrap}

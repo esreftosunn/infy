@@ -92,7 +92,10 @@ const IGDATA = {}; const IGCALLS = []; let MCLAST = null;
 // Sahte Instagram üretici pazar yeri (Creator Marketplace) + Facebook OAuth
 const MC_CREATORS = {
   metatest: { id: 'c1', username: 'metatest', category: 'Yemek', country: 'TR', is_account_verified: true, onboarded_status: 'onboarded', badges: ['strong_hooks'], past_brand_partnership_partners: { data: [{ username: 'markax' }] },
-    recent_media: { data: [{ media_type: 'VIDEO', product_type: 'REELS', views: 10000, likes: 500, comments: 20, permalink: 'https://www.instagram.com/reel/abc/' }, { media_type: 'VIDEO', product_type: 'REELS', views: 20000 }, { media_type: 'IMAGE', likes: 100 }] } },
+    email: 'is@metatest.com', is_creator_following_brand: true, gender: 'female', age_bucket: '25-34',
+    recent_media: { data: [{ media_type: 'VIDEO', product_type: 'REELS', views: 10000, likes: 500, comments: 20, shares: 80, caption: 'Yeni kafe denedik', thumbnail_url: 'https://cdn.example.com/t1.jpg', creation_time: '2026-12-10T10:00:00+0000', permalink: 'https://www.instagram.com/reel/abc/' }, { media_type: 'VIDEO', product_type: 'REELS', views: 20000 }, { media_type: 'IMAGE', likes: 100 }] },
+    branded_content_media: { data: [{ media_type: 'VIDEO', product_type: 'REELS', views: 30000, likes: 900, comments: 40, shares: 60, tagged_brand: 'markax', permalink: 'https://www.instagram.com/reel/brd/' }] },
+    past_partnership_ads_media: { data: [{ media_type: 'VIDEO', product_type: 'REELS', tagged_brand: { username: 'markay' }, permalink: 'https://www.instagram.com/reel/ads/' }] } },
   yenifenomen: { id: 'c2', username: 'yenifenomen', category: 'Kahve', country: 'TR' },
   sahtehesap: { id: 'c9', username: 'mocked_username_1', country: 'IN', badges: ['Mocked Badge'] },
 };
@@ -102,6 +105,11 @@ function mcInsights(h, f) {
   if (f.includes('total_followers')) return [{ name: 'total_followers', period: 'overall', total_value: { value: 154000 } }];
   if (f.includes('reels_interaction_rate')) return [{ name: 'reels_interaction_rate', total_value: { value: 0.042 } }, { name: 'reels_hook_rate', total_value: { value: 0.31 } }];
   const b = /breakdown\((\w+)\)/.exec(f)?.[1];
+  if (/period\(day\)/.test(f)) return ['total_views', 'creator_reach', 'account_interactions', 'creator_engaged_accounts'].map((name, n) => ({ name, period: 'day', values: [1, 2, 3].map((d) => ({ value: (n + 1) * 1000 * d, end_time: `2026-12-1${d}T08:00:00+0000` })) }));
+  if (/time_range\(this_week\)/.test(f) && !b) return [{ name: 'total_views', total_value: { value: 210000 } }, { name: 'creator_reach', total_value: { value: 70000 } }, { name: 'account_interactions', total_value: { value: 9000 } }, { name: 'creator_engaged_accounts', total_value: { value: 6000 } }];
+  const mt = /metrics\((\w+)\)/.exec(f)?.[1];
+  if (b === 'media_type') return [{ name: mt, total_value: { value: 1000, ...bd([['REEL', 800], ['STORY', 150], ['POST', 50]]) } }];
+  if (b === 'follow_type') return [{ name: mt, total_value: { value: 1000, ...bd([['FOLLOWER', 300], ['NON_FOLLOWER', 700]]) } }];
   if (b === 'gender') return [{ name: 'creator_engaged_accounts', total_value: { value: 1050, ...bd([['F', 620], ['M', 380], ['U', 50]]) } }];
   if (b === 'age') return [{ name: 'creator_engaged_accounts', total_value: { value: 1000, ...bd([['18-24', 300], ['25-34', 500], ['35-44', 150], ['45-54', 50]]) } }];
   if (b === 'top_countries') return [{ name: 'creator_engaged_accounts', total_value: { value: 1000, ...bd([['TR', 880], ['DE', 120]]) } }];
@@ -2182,9 +2190,17 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   const dm = JSON.parse(pi.demographics); assert.deepEqual(dm.gender, { female: 62, male: 38 }); assert.equal(dm.age['25_34'], 50); assert.equal(dm.age['45p'], 5); assert.equal(dm.age.u18, 0);
   assert.match(pi.audience, /%62 kadın/); assert.match(pi.audience, /Türkiye %88/); assert.match(pi.audience, /Istanbul %77/); assert.equal(pi.categories, 'Yemek');
   const md = JSON.parse(pa.meta_data); assert.equal(md.hook_rate, 31); assert.equal(md.views_month, 900000); assert.equal(md.cities[0].name, 'Istanbul'); assert.deepEqual(md.partners, ['markax']); assert.equal(md.recent.length, 3);
+  // Tüm Meta verileri: paylaşımlar (açıklama, küçük görsel, paylaşım, etkileşim oranı), dönemler, günlük seri, kırılımlar, markalı içerik, geçmiş, e-posta
+  assert.equal(md.media.length, 3); assert.equal(md.media[0].caption, 'Yeni kafe denedik'); assert.equal(md.media[0].thumb, 'https://cdn.example.com/t1.jpg'); assert.equal(md.media[0].shares, 80); assert.equal(md.media[0].er, 6, '(500+20+80)/10000');
+  assert.equal(md.periods.week.views, 210000); assert.equal(md.periods.month.reach, 300000); assert.equal(md.daily.views.length, 3); assert.equal(md.daily.reach[2].value, 6000);
+  assert.deepEqual(md.breakdowns.views_media, { REEL: 800, STORY: 150, POST: 50 }); assert.equal(md.breakdowns.reach_follow.NON_FOLLOWER, 700); assert.equal(md.breakdowns.engaged_follow.FOLLOWER, 300);
+  assert.equal(md.branded.length, 1); assert.equal(md.branded[0].brand, 'markax'); assert.equal(md.partnership_ads[0].brand, 'markay'); assert.equal(md.median_views, 15000); assert.equal(md.reels_count, 2);
+  assert.equal(md.email, 'is@metatest.com'); assert.equal(md.creator_follows_brand, true); assert.equal(md.history.length, 1); assert.equal(md.history[0].followers, 154000); assert.ok(md.views_per_follower > 9 && md.views_per_follower < 10);
+  assert.equal(pi.contact_email, 'is@metatest.com', 'boş iletişim e-postası Meta’dan doldurulur'); assert.equal(rf.d.email, true);
   assert.ok(!('meta_data' in (await call('own', '/influencers')).d.find((x) => x.id === mi).accounts[0]), 'liste ayrıntı taşımaz');
   await call('own', '/influencers/' + mi, { audience: 'Elle not', audience_source: 'Menajer' }, 'PUT');
-  await call('own', `/influencers/${mi}/meta-refresh`, {}); assert.equal((await call('own', '/influencers/' + mi)).d.audience, 'Elle not', 'elle yazılan kitle özeti ezilmez');
+  await call('own', `/influencers/${mi}/meta-refresh`, {}); const pi2 = (await call('own', '/influencers/' + mi)).d; assert.equal(pi2.audience, 'Elle not', 'elle yazılan kitle özeti ezilmez');
+  assert.equal(JSON.parse(pi2.accounts[0].meta_data).history.length, 1, 'aynı gün ikinci güncelleme geçmişe yeni satır açmaz');
   const yi = (await call('own', '/influencers', { name: 'Yasak Hesap', platform: 'instagram', handle: 'yasak' })).d.id;
   const ye = await call('own', `/influencers/${yi}/meta-refresh`, {}); assert.equal(ye.s, 403); assert.match(ye.d.error, /App Review/);
   assert.equal((await call('fin', `/influencers/${mi}/meta-refresh`, {})).s, 403);

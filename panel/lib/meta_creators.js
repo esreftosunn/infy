@@ -12,6 +12,10 @@ import path from 'node:path';
 // instagram_manage_insights + pages_read_engagement: Business Discovery (hızlı ekle / profilden takipçi ve fotoğraf) için gerekli
 export const META_CM_SCOPES = ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management', 'instagram_manage_insights', 'pages_read_engagement'];
 const LOOKUP_FIELDS = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners,recent_media.limit(12){id,media_type,product_type,permalink,creation_time,likes,comments,views,shares}';
+// Tam veri (Meta belgesindeki tüm alanlar): reddedilirse LOOKUP_FIELDS'e düşülür
+const MEDIA_SUB = 'id,media_type,product_type,permalink,thumbnail_url,creation_time,caption,tagged_brand,likes,comments,views,shares';
+const LOOKUP_FULL = `id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,email,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners,is_brand_following_creator,is_creator_following_brand,recent_media.limit(30){${MEDIA_SUB}}`;
+const META_RANGES = { week: 'this_week', d14: 'last_14_days', month: 'this_month' };
 const SEARCH_FIELDS = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges';
 const FOLLOWERS_INS = 'insights.metrics(total_followers).period(overall).time_range(lifetime)';
 // Arama filtreleri: panel adı → Meta parametresi (liste olanlar JSON dizi olarak gider)
@@ -113,31 +117,70 @@ export function registerMetaCreators(ctx) {
   };
 
   // ---- Bir Instagram hesabını pazar yerinden güncelle ----
+  const series = (arr, name) => { const e = arr.find((x) => x.name === name); return (e?.values || []).map((v) => ({ date: String(v.end_time || '').slice(0, 10), value: numOf(v.value) })).filter((v) => v.date && v.value != null); };
+  const mediaOf = (list) => (list?.data || list || []).map((m) => {
+    const v = numOf(m.views), l = numOf(m.likes), c = numOf(m.comments), sh = numOf(m.shares);
+    return { id: m.id || null, permalink: m.permalink || null, type: m.product_type || m.media_type || null, media_type: m.media_type || null, product_type: m.product_type || null,
+      date: m.creation_time || null, caption: m.caption ? String(m.caption).slice(0, 400) : null, thumb: m.thumbnail_url || null,
+      brand: typeof m.tagged_brand === 'string' ? m.tagged_brand : m.tagged_brand?.username || m.tagged_brand?.name || null,
+      views: v, likes: l, comments: c, shares: sh, er: v ? Math.round((((l || 0) + (c || 0) + (sh || 0)) / v) * 10000) / 100 : null };
+  });
+  const isReel = (m) => /reel/i.test(m.product_type || '') || /video/i.test(m.media_type || '');
+  const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const h = s.length >> 1; return Math.round(s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2); };
+  async function pool(tasks, n) { const out = []; let i = 0; await Promise.all(Array.from({ length: Math.min(n, tasks.length) }, async () => { while (i < tasks.length) { const k = i++; out[k] = await tasks[k](); } })); return out; }
   async function fetchCreator(ws, handle) {
     const h = String(handle || '').replace(/^@/, '').trim().toLowerCase();
     if (!/^[\w.]{1,30}$/.test(h)) throw new HttpErr(400, 'Geçersiz Instagram kullanıcı adı: ' + handle);
-    const base = first(await cm(ws, { username: h, fields: LOOKUP_FIELDS }));
+    let base;
+    try { base = first(await cm(ws, { username: h, fields: LOOKUP_FULL })); }
+    catch (e) { if (e.status !== 400) throw e; base = first(await cm(ws, { username: h, fields: LOOKUP_FIELDS })); } // ek alanlardan biri reddedilirse eski alan seti
     if (!base) throw new HttpErr(404, `@${h} Meta üretici pazar yerinde bulunamadı (hesap işletme/içerik üreticisi hesabı değil ya da pazar yerinde listelenmiyor)`);
     if (isMock(base) || (base.username && String(base.username).toLowerCase() !== h)) throw new HttpErr(409, MOCK_MSG, { meta_test_data: true });
-    const warnings = []; const ins = {};
-    const tryIns = async (key, fields) => { try { ins[key] = insArr(await cm(ws, { username: h, fields })); } catch (e) { if (e.status === 401 || e.status === 429) throw e; ins[key] = []; warnings.push(e.message); } };
-    await tryIns('fol', FOLLOWERS_INS);
-    await tryIns('rate', 'insights.metrics(reels_interaction_rate,reels_hook_rate).period(overall).time_range(last_90_days)');
-    await tryIns('month', 'insights.metrics(total_views,creator_reach,account_interactions,creator_engaged_accounts).period(overall).time_range(this_month)');
-    for (const bd of ['gender', 'age', 'top_countries', 'top_cities']) await tryIns('bd_' + bd, `insights.metrics(creator_engaged_accounts).period(overall).time_range(this_month).breakdown(${bd})`);
-    const vids = (base.recent_media?.data || base.recent_media || []).filter((m) => numOf(m.views) != null && (/video|reel/i.test(m.media_type || '') || /reel/i.test(m.product_type || '')));
-    const avgViews = vids.length ? Math.round(vids.reduce((a, m) => a + numOf(m.views), 0) / vids.length) : null;
+    const warnings = []; const ins = {}; const extra = {};
+    const tryIns = (key, fields) => async () => { try { ins[key] = insArr(await cm(ws, { username: h, fields })); } catch (e) { if (e.status === 401 || e.status === 429) throw e; ins[key] = []; warnings.push(e.message); } };
+    const tryField = (key, fields) => async () => { try { extra[key] = first(await cm(ws, { username: h, fields }))?.[key] ?? null; } catch (e) { if (e.status === 401 || e.status === 429) throw e; extra[key] = null; } };
+    const M4 = 'total_views,creator_reach,account_interactions,creator_engaged_accounts';
+    const tasks = [
+      tryIns('fol', FOLLOWERS_INS),
+      tryIns('rate', 'insights.metrics(reels_interaction_rate,reels_hook_rate).period(overall).time_range(last_90_days)'),
+      ...Object.entries(META_RANGES).map(([k, r]) => tryIns('r_' + k, `insights.metrics(${M4}).period(overall).time_range(${r})`)),
+      tryIns('daily', `insights.metrics(${M4}).period(day).time_range(last_14_days)`),
+      ...['gender', 'age', 'top_countries', 'top_cities', 'follow_type'].map((bd) => tryIns('bd_' + bd, `insights.metrics(creator_engaged_accounts).period(overall).time_range(this_month).breakdown(${bd})`)),
+      ...['total_views', 'creator_reach', 'account_interactions'].flatMap((mt) => ['follow_type', 'media_type'].map((bd) => tryIns(`b_${mt}_${bd}`, `insights.metrics(${mt}).period(overall).time_range(this_month).breakdown(${bd})`))),
+      tryField('branded_content_media', `branded_content_media.limit(30){${MEDIA_SUB}}`),
+      tryField('past_partnership_ads_media', 'past_partnership_ads_media.limit(30){id,media_type,product_type,permalink,thumbnail_url,creation_time,caption,tagged_brand}'),
+    ];
+    await pool(tasks, 6);
+    const media = mediaOf(base.recent_media);
+    const vids = media.filter((m) => m.views != null && isReel(m));
+    const avgViews = vids.length ? Math.round(vids.reduce((a, m) => a + m.views, 0) / vids.length) : null;
+    const avgOf = (k) => (vids.length && vids.some((m) => m[k] != null) ? Math.round(vids.reduce((a, m) => a + (m[k] || 0), 0) / vids.length) : null);
     const g = genderPct(breakdown(ins.bd_gender, 'creator_engaged_accounts')); const a = agePct(breakdown(ins.bd_age, 'creator_engaged_accounts'));
+    const periods = Object.fromEntries(Object.keys(META_RANGES).map((k) => [k, { views: metric(ins['r_' + k], 'total_views'), reach: metric(ins['r_' + k], 'creator_reach'), interactions: metric(ins['r_' + k], 'account_interactions'), engaged: metric(ins['r_' + k], 'creator_engaged_accounts') }]));
+    const bdOf = (mt, bd) => { const m = breakdown(ins[`b_${mt}_${bd}`] || [], mt); return Object.keys(m).length ? m : null; };
     return {
       handle: h, id: base.id, username: base.username || h, category: base.category || null, country: base.country || null, biography: base.biography || null,
       picture: base.profile_picture_url || null, verified: !!base.is_account_verified, onboarded: base.onboarded_status ?? null,
+      creator_gender: base.gender || null, creator_age: base.age_bucket || null, email: base.email || null, portfolio_url: base.portfolio_url || null,
+      brand_follows_creator: base.is_brand_following_creator ?? null, creator_follows_brand: base.is_creator_following_brand ?? null,
       badges: Array.isArray(base.badges) ? base.badges : base.badges?.data || [], partnership: base.has_brand_partnership_experience ?? null,
-      partners: (base.past_brand_partnership_partners?.data || base.past_brand_partnership_partners || []).map((p) => (typeof p === 'string' ? p : p.username || p.name)).filter(Boolean).slice(0, 12),
+      partners: (base.past_brand_partnership_partners?.data || base.past_brand_partnership_partners || []).map((p) => (typeof p === 'string' ? p : p.username || p.name)).filter(Boolean).slice(0, 30),
       followers: metric(ins.fol, 'total_followers'), interaction_rate: rate(metric(ins.rate, 'reels_interaction_rate')), hook_rate: rate(metric(ins.rate, 'reels_hook_rate')),
-      views_month: metric(ins.month, 'total_views'), reach_month: metric(ins.month, 'creator_reach'), interactions_month: metric(ins.month, 'account_interactions'), engaged_month: metric(ins.month, 'creator_engaged_accounts'),
-      avg_views: avgViews, gender: g, age: a,
+      views_month: periods.month.views, reach_month: periods.month.reach, interactions_month: periods.month.interactions, engaged_month: periods.month.engaged,
+      periods,
+      daily: { views: series(ins.daily || [], 'total_views'), reach: series(ins.daily || [], 'creator_reach'), interactions: series(ins.daily || [], 'account_interactions'), engaged: series(ins.daily || [], 'creator_engaged_accounts') },
+      breakdowns: {
+        engaged_follow: (() => { const m = breakdown(ins.bd_follow_type, 'creator_engaged_accounts'); return Object.keys(m).length ? m : null; })(),
+        views_follow: bdOf('total_views', 'follow_type'), views_media: bdOf('total_views', 'media_type'),
+        reach_follow: bdOf('creator_reach', 'follow_type'), reach_media: bdOf('creator_reach', 'media_type'),
+        interactions_follow: bdOf('account_interactions', 'follow_type'), interactions_media: bdOf('account_interactions', 'media_type'),
+      },
+      avg_views: avgViews, median_views: median(vids.map((m) => m.views)), avg_likes: avgOf('likes'), avg_comments: avgOf('comments'), avg_shares: avgOf('shares'),
+      reels_count: vids.length, views_per_follower: null,
+      gender: g, age: a,
       countries: topList(breakdown(ins.bd_top_countries, 'creator_engaged_accounts'), true), cities: topList(breakdown(ins.bd_top_cities, 'creator_engaged_accounts'), false),
-      recent: (base.recent_media?.data || base.recent_media || []).slice(0, 12).map((m) => ({ permalink: m.permalink || null, type: m.product_type || m.media_type || null, date: m.creation_time || null, views: numOf(m.views), likes: numOf(m.likes), comments: numOf(m.comments) })),
+      media, branded: mediaOf(extra.branded_content_media), partnership_ads: mediaOf(extra.past_partnership_ads_media),
+      recent: media.slice(0, 12).map((m) => ({ permalink: m.permalink, type: m.type, date: m.date, views: m.views, likes: m.likes, comments: m.comments })),
       warnings: [...new Set(warnings)],
     };
   }
@@ -155,7 +198,12 @@ export function registerMetaCreators(ctx) {
     let demo = null, d0 = null;
     for (const acc of accs) {
       const d = await fetchCreator(ws, acc.handle); d0 = d0 || d;
-      const metaData = { ...d, fetched_at: now() }; delete metaData.warnings;
+      if (d.followers && d.avg_views) d.views_per_follower = Math.round((d.avg_views / d.followers) * 10000) / 100;
+      let prev = {}; try { prev = JSON.parse(acc.meta_data || '{}') || {}; } catch { /* bozuk kayıt */ }
+      // Güncelleme geçmişi: takipçi ve oranların zaman içindeki değişimi (gün başına bir kayıt, son 36)
+      const snap = { date: today(), followers: d.followers, interaction_rate: d.interaction_rate, hook_rate: d.hook_rate, avg_views: d.avg_views, views_month: d.views_month };
+      const history = [...(prev.history || (prev.fetched_at ? [{ date: String(prev.fetched_at).slice(0, 10), followers: prev.followers, interaction_rate: prev.interaction_rate, hook_rate: prev.hook_rate, avg_views: prev.avg_views, views_month: prev.views_month }] : [])).filter((x) => x.date !== snap.date), snap].slice(-36);
+      const metaData = { ...d, history, fetched_at: now() }; delete metaData.warnings;
       run('UPDATE accounts SET followers=COALESCE(?,followers), avg_views=COALESCE(?,avg_views), er=COALESCE(?,er), metric_source=?, metric_updated=?, meta_data=? WHERE id=?',
         d.followers, d.avg_views, d.interaction_rate, SRC, today(), JSON.stringify(metaData), acc.id);
       out.accounts.push({ id: acc.id, handle: acc.handle, before: acc.followers, followers: d.followers ?? acc.followers, er: d.interaction_rate, avg_views: d.avg_views });
@@ -177,6 +225,7 @@ export function registerMetaCreators(ctx) {
       }
     }
     if (!cur.categories && d0?.category) { sets.push('categories=?'); vals.push(d0.category); }
+    if (!cur.contact_email && d0?.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d0.email)) { sets.push('contact_email=?'); vals.push(String(d0.email).slice(0, 200)); out.email = true; }
     if (!cur.photo_url && d0?.picture) { try { const u = await savePhoto(d0.picture); sets.push('photo_url=?'); vals.push(u); out.photo = true; } catch (e) { out.warnings.push('Profil fotoğrafı indirilemedi: ' + e.message); } }
     if (sets.length) run(`UPDATE influencers SET ${sets.join(', ')} WHERE id=?`, ...vals, inf.id);
     return out;
@@ -287,10 +336,10 @@ export function registerMetaCreators(ctx) {
     audit(u, ws, 'meta güncelle', 'influencer', inf.id, { followers: out.accounts.map((a) => a.followers), demographics: out.demographics });
     return out;
   });
-  // Toplu: istemci döngüyle çağırır (8'erli), 7 gün içinde Meta'dan güncellenenler atlanır (force hariç)
+  // Toplu: istemci döngüyle çağırır (4'erli), 7 gün içinde Meta'dan güncellenenler atlanır (force hariç)
   R('POST', '/api/meta/refresh-batch', async ({ u, ws, body }) => {
     need(u, 'inf.w'); ready(ws);
-    const after = Math.max(0, +body?.after_id || 0), force = !!body?.force, size = 8;
+    const after = Math.max(0, +body?.after_id || 0), force = !!body?.force, size = 4; // profil başına ~20 Meta isteği
     const cutoff = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
     const cond = `i.ws=? AND a.platform='instagram' AND COALESCE(a.handle,'')<>''${force ? '' : " AND NOT (COALESCE(a.metric_source,'') LIKE 'Meta (%' AND COALESCE(a.metric_updated,'')>=?)"}`;
     const args = force ? [ws] : [ws, cutoff];
