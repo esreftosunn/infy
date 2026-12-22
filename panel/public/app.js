@@ -2165,8 +2165,7 @@ async function quote(id) {
   <div class="qcbud" style="margin:10px 0"><label for="qTB"><b>Toplu satış bütçesi</b> <span class="muted">(KDV hariç, markanın ödeyeceği toplam)</span></label>
     <div class="row" style="margin:4px 0 0"><input id="qTB" name="target_budget" type="number" min="0" step="1000" value="${q.target_budget ?? ''}" placeholder="ör. 250000" style="max-width:220px" ${dis}>${ed ? `<button type="button" class="btn s" onclick="A.qFit()">Satırlara dağıt</button>` : ''}<span class="muted" id="qTBd">${tbDiffHtml(T.net, +q.target_budget || 0, c)}</span></div>
     ${ed ? '<div class="muted" style="margin-top:4px">“Satırlara dağıt” birim satış fiyatlarını bu toplama göre ayarlar (satış fiyatı yoksa alışa orantılı); sonra “Kaydet ve hesapla”.</div>' : ''}</div>
-  <table id="ql"><tr><th>Üretici</th><th>Kalem</th><th class="n">Adet</th><th class="n">Birim satış</th>${sc ? '<th class="n">Birim alış (iç)</th>' : ''}<th class="n">Tutar</th><th>Müşteri notu</th><th></th></tr>
-  ${q.lines.map((l) => `<tr data-id="${l.id}" data-inf="${l.influencer_id ?? ''}"><td>${l.influencer_id ? `<div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar({ name: l.influencer, photo_url: l.influencer_photo })}<span><a href="#/influencer/${l.influencer_id}">${esc(l.influencer || '—')}</a>${l.influencer_handle ? `<div>${hlink({ handle: l.influencer_handle, platform: 'instagram' })}</div>` : ''}</span></div>` : '—'}</td><td><select name="item_type" ${dis}>${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}" ${k === l.item_type ? 'selected' : ''}>${v}</option>`)}</select></td><td class="n"><input name="qty" type="number" value="${l.qty}" style="width:60px" ${dis}></td><td class="n"><input name="unit_price" type="number" value="${l.unit_price}" style="width:110px" ${dis}></td>${sc ? `<td class="n"><input name="unit_cost" type="number" value="${l.unit_cost}" style="width:110px" ${dis}></td>` : ''}<td class="n qamt">${money(l.qty * l.unit_price, c)}</td><td><input name="client_note" value="${esc(l.client_note)}" ${dis}></td><td>${ed ? `<button type="button" class="btn s" onclick="A.dupLine(this)">+</button><button type="button" class="btn s" onclick="this.closest('tr').remove()">×</button>` : ''}</td></tr>`).join('')}</table>
+  ${qMatrixHtml(q, ed, sc, c)}
   <div class="row"><label class="grow">Müşteri notu<textarea name="client_notes" ${dis}>${esc(q.client_notes || '')}</textarea></label><label class="grow">İç not (dışa aktarılmaz)<textarea name="internal_notes" ${dis}>${esc(q.internal_notes || '')}</textarea></label></div>
   ${ed ? '<button class="btn p">Kaydet ve hesapla</button>' : ''}</form>
   <div class="kpi" style="margin-top:12px"><div>Ara toplam<b>${money(T.subtotal, c)}</b></div><div>Hizmet bedeli<b>${money(T.fee, c)}</b></div><div>İndirim<b>${money(T.discount, c)}</b></div><div>KDV hariç toplam<b>${money(T.net, c)}</b></div><div>KDV<b>${money(T.vat, c)}</b></div><div>Genel toplam<b>${money(T.total, c)}</b></div>${sc ? `<div>Influencer maliyeti (iç)<b>${money(T.cost, c)}</b></div>${T.withholding ? `<div>Stopaj (iç)<b>${money(T.withholding, c)}</b><span class="muted">istisna/gider pusulası</span></div>` : ''}<div>Ajans marjı (iç)<b>${money(T.margin, c)}</b></div>` : ''}</div>
@@ -2178,24 +2177,75 @@ async function quote(id) {
   $('#qlf').onsubmit = async (e) => { e.preventDefault(); await qlSave(id); toast('Sunum ayarları kaydedildi'); };
   $('#qlMode').onchange = () => { $('#qlPrev').href = `/api/quotes/${id}/list/preview?mode=${$('#qlMode').value}`; A.cvRefresh(); };
   $('#qlPrev').href = `/api/quotes/${id}/list/preview?mode=${$('#qlMode').value}`;
-  if (ed) $('#qe').oninput = () => qTbUpdate(c);
+  qMatrixTotals(c); if (ed) $('#qe').oninput = () => qTbUpdate(c);
   $('#qe').onsubmit = async (e) => {
     e.preventDefault();
     { const tb = +($('#qTB')?.value || 0), net = qPageNet(); if (ed && tb && Math.abs(net - tb) > 1 && confirm(`Toplu satış bütçesi ${money(tb, c)}, satırların KDV hariç toplamı ${money(net, c)}. Satış fiyatları toplu bütçeye göre dağıtılıp öyle kaydedilsin mi? (İptal: satır fiyatlarıyla kaydedilir)`)) A.qFit(true); }
     const f = formData(e.target);
-    f.lines = [...document.querySelectorAll('#ql tr[data-id]')].map((tr) => ({ id: +tr.dataset.id, influencer_id: tr.dataset.inf ? +tr.dataset.inf : null, ...Object.fromEntries([...tr.querySelectorAll('input,select')].map((i) => [i.name, i.value])) }));
+    for (const k of Object.keys(f)) if (/^(qty|unit_price|unit_cost|row_note)$/.test(k)) delete f[k];
+    f.lines = qCollectLines();
     await api('/quotes/' + id, { method: 'PUT', body: f }); toast('Teklif kaydedildi'); route();
   };
 }
+// Teklif satırları matris görünümü: influencer başına tek satır, içerik türleri sütun (her hücre adet × birim satış [+ alış]); kayıtta yine kalem kalem gönderilir
+function qMatrixModel(lines) {
+  const types = Object.keys(ITEMS).filter((k) => lines.some((l) => l.item_type === k)); if (!types.length) types.push('reels', 'story');
+  const rows = [];
+  for (const l of lines) { // aynı influencer + tür ikinci kez geçerse ayrı satır açılır (veri kaybolmasın)
+    let r = rows.find((x) => x.inf === (l.influencer_id ?? null) && !x.cells[l.item_type]);
+    if (!r) { r = { inf: l.influencer_id ?? null, name: l.influencer, photo: l.influencer_photo, handle: l.influencer_handle, cells: {}, notes: [] }; rows.push(r); }
+    r.cells[l.item_type] = l; if (l.client_note && !r.notes.includes(l.client_note)) r.notes.push(l.client_note);
+  }
+  return { types, rows };
+}
+function qCellHtml(type, l, ed, sc, c) {
+  if (!ed) return `<td class="n qc" data-type="${type}" data-id="${l?.id || ''}">${l ? `<input type="hidden" name="qty" value="${l.qty}"><input type="hidden" name="unit_price" value="${l.unit_price}"><b>${numf(l.qty)}</b> <span class="muted">× ${money(l.unit_price, c)}</span>${sc && l.unit_cost ? `<div class="muted qcost">alış ${money(l.unit_cost, c)}</div>` : ''}` : '<span class="muted">—</span>'}</td>`;
+  return `<td class="n qc" data-type="${type}" data-id="${l?.id || ''}"><div class="qcin"><input name="qty" type="number" min="0" step="1" value="${l ? l.qty : ''}" placeholder="0" aria-label="${ITEMS[type]} adet" title="Adet"><span class="muted">×</span><input name="unit_price" type="number" min="0" value="${l ? l.unit_price : ''}" placeholder="Birim satış" aria-label="${ITEMS[type]} birim satış" title="Birim satış"></div>${sc ? `<label class="qcostl"><span class="muted">alış</span><input name="unit_cost" type="number" min="0" value="${l ? l.unit_cost : ''}" placeholder="fiyat listesinden" class="qcost" aria-label="${ITEMS[type]} birim alış (iç)" title="Birim alış (iç, markaya gitmez)"></label>` : ''}</td>`;
+}
+function qMatrixHtml(q, ed, sc, c) {
+  const { types, rows } = qMatrixModel(q.lines);
+  const who = (r) => r.inf ? `<div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar({ name: r.name, photo_url: r.photo })}<span><a href="#/influencer/${r.inf}">${esc(r.name || '—')}</a>${r.handle ? `<div>${hlink({ handle: r.handle, platform: 'instagram' })}</div>` : ''}</span></div>` : '<span class="muted">Üreticisiz kalem</span>';
+  const addable = Object.keys(ITEMS).filter((k) => !types.includes(k));
+  return `<div class="scroll"><table id="ql" class="qmx" data-cur="${c}"><thead><tr><th>Üretici</th>${types.map((t) => `<th class="n" data-type="${t}">${ITEMS[t]}<div class="muted qsub">adet × birim satış${sc ? ' · alış' : ''}</div></th>`).join('')}<th class="n">Toplam</th><th>Müşteri notu</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>
+  ${rows.map((r) => `<tr data-row="1" data-inf="${r.inf ?? ''}"><td>${who(r)}</td>${types.map((t) => qCellHtml(t, r.cells[t], ed, sc, c)).join('')}<td class="n qrt"></td><td>${ed ? `<input name="row_note" value="${esc(r.notes.join(' · '))}" aria-label="Müşteri notu">` : `<span class="muted">${esc(r.notes.join(' · ')) || '—'}</span>`}</td>${ed ? `<td><button type="button" class="btn s" onclick="A.qRowDel(this)" title="Bu üreticinin tüm kalemlerini kaldır">×</button></td>` : ''}</tr>`).join('')}
+  </tbody><tfoot><tr class="sum"><td>Toplam</td>${types.map((t) => `<td class="n qft" data-type="${t}"></td>`).join('')}<td class="n qgt"></td><td></td>${ed ? '<td></td>' : ''}</tr></tfoot></table></div>
+  ${ed && addable.length ? `<div class="row" style="margin:6px 0 0"><select id="qAddType" aria-label="Eklenecek içerik türü">${addable.map((k) => `<option value="${k}">${ITEMS[k]}</option>`).join('')}</select><button type="button" class="btn s" onclick="A.qAddType()">+ İçerik türü sütunu</button></div>` : ''}`;
+}
+function qMatrixTotals(cur) {
+  const t = $('#ql'); if (!t) return; cur = cur || t.dataset.cur; let grand = 0;
+  t.querySelectorAll('tbody tr[data-row]').forEach((tr) => { let s = 0; tr.querySelectorAll('td.qc').forEach((td) => { const r = qCellRead(td); s += r.qty * r.unit_price; }); grand += s; tr.querySelector('.qrt').textContent = s ? money(s, cur) : '—'; });
+  t.querySelectorAll('tfoot td.qft').forEach((ft) => { let n = 0, a = 0; t.querySelectorAll(`tbody td.qc[data-type="${ft.dataset.type}"]`).forEach((td) => { const r = qCellRead(td); n += r.qty; a += r.qty * r.unit_price; }); ft.innerHTML = n ? `<b>${numf(n)}</b> ${ITEMS[ft.dataset.type]}<div class="muted">${money(a, cur)}</div>` : '<span class="muted">—</span>'; });
+  t.querySelector('tfoot .qgt').innerHTML = `<b>${money(grand, cur)}</b><div class="muted">ara toplam</div>`;
+}
+function qCollectLines() {
+  const out = [];
+  document.querySelectorAll('#ql tbody tr[data-row]').forEach((tr) => {
+    const note = tr.querySelector('[name=row_note]')?.value || '';
+    tr.querySelectorAll('td.qc').forEach((td) => { const r = qCellRead(td); if (r.qty <= 0) return;
+      const l = { id: td.dataset.id ? +td.dataset.id : undefined, influencer_id: tr.dataset.inf ? +tr.dataset.inf : null, item_type: td.dataset.type, qty: r.qty, unit_price: r.unit_price, client_note: note };
+      const ce = td.querySelector('[name=unit_cost]'); if (ce && ce.value !== '') l.unit_cost = r.unit_cost; out.push(l); }); // alış boşsa sunucu eski/fiyat listesindeki alışı kullanır
+  });
+  return out;
+}
+A.qRowDel = (b) => { const tr = b.closest('tr'); if (document.querySelectorAll('#ql tbody tr[data-row]').length <= 1) return toast('Teklifte en az bir üretici kalmalı'); tr.remove(); qTbUpdate(); };
+A.qAddType = () => {
+  const sel = $('#qAddType'); const t = sel?.value; if (!t) return; const sc = can('inf.cost'); const tb = $('#ql');
+  const th = document.createElement('th'); th.className = 'n'; th.dataset.type = t; th.innerHTML = `${ITEMS[t]}<div class="muted qsub">adet × birim satış${sc ? ' · alış' : ''}</div>`;
+  const last = [...tb.querySelectorAll('thead th[data-type]')].pop(); last.after(th);
+  tb.querySelectorAll('tbody tr[data-row]').forEach((tr) => { const x = document.createElement('tbody'); x.innerHTML = `<tr>${qCellHtml(t, null, true, sc, tb.dataset.cur)}</tr>`; [...tr.querySelectorAll('td.qc')].pop().after(x.querySelector('td')); });
+  const ft = document.createElement('td'); ft.className = 'n qft'; ft.dataset.type = t; [...tb.querySelectorAll('tfoot td.qft')].pop().after(ft);
+  sel.querySelector(`option[value="${t}"]`).remove(); if (!sel.options.length) sel.parentElement.remove(); qTbUpdate();
+};
 // Teklif sayfasında toplu satış bütçesi: satırları formdan okur, KDV hariç toplamı canlı hesaplar, “Satırlara dağıt” birim fiyatları ayarlar (kayıt “Kaydet ve hesapla” ile)
-const qPageRows = () => [...document.querySelectorAll('#ql tr[data-id]')].map((tr) => ({ tr, qty: +tr.querySelector('[name=qty]').value || 0, unit_price: +tr.querySelector('[name=unit_price]').value || 0, unit_cost: +(tr.querySelector('[name=unit_cost]')?.value || 0) }));
+const qCellRead = (td) => ({ el: td, qty: +(td.querySelector('[name=qty]')?.value || 0), unit_price: +(td.querySelector('[name=unit_price]')?.value || 0), unit_cost: +(td.querySelector('[name=unit_cost]')?.value || 0) });
+const qPageRows = () => [...document.querySelectorAll('#ql td.qc')].map(qCellRead).filter((r) => r.qty > 0);
 function qPageNet() { const f = $('#qe'); const sub = qPageRows().reduce((a, r) => a + r.qty * r.unit_price, 0); return sub * (1 + (+f.service_fee_pct.value || 0) / 100) - (+f.discount.value || 0); }
-function qTbUpdate(cur) { const d = $('#qTBd'); if (d) d.innerHTML = tbDiffHtml(qPageNet(), +($('#qTB')?.value || 0), cur); qPageRows().forEach((r) => { const a = r.tr.querySelector('.qamt'); if (a) a.textContent = money(r.qty * r.unit_price, cur); }); }
+function qTbUpdate(cur) { const d = $('#qTBd'); if (d) d.innerHTML = tbDiffHtml(qPageNet(), +($('#qTB')?.value || 0), cur); qMatrixTotals(cur); }
 A.qFit = (silent) => {
   const f = $('#qe'); const tb = +($('#qTB')?.value || 0); if (!tb) return toast('Önce toplu satış bütçesini yaz');
   const rows = qPageRows(); if (!rows.length) return toast('Teklifte satır yok');
   if (!fitRows(rows, (tb + (+f.discount.value || 0)) / (1 + (+f.service_fee_pct.value || 0) / 100))) return toast('Dağıtılacak satır yok');
-  rows.forEach((r) => { r.tr.querySelector('[name=unit_price]').value = r.unit_price; });
+  rows.forEach((r) => { r.el.querySelector('[name=unit_price]').value = r.unit_price; });
   qTbUpdate(f.currency.value);
   if (!silent) toast('Toplu bütçe satırlara dağıtıldı — kontrol edip “Kaydet ve hesapla”ya bas', 5000);
 };

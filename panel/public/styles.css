@@ -614,3 +614,16 @@ tr.dirty{background:#fde8f3}
 .rpt input.needlink{border-color:#db0175;background:#fff7fb}
 .rnt .rnwho{font-size:13px}
 .rpt input[name=url]{min-width:250px}
+
+/* Teklif satırları: influencer başına tek satır, içerik türleri sütun */
+.qmx th .qsub{font-weight:400;font-size:11.5px;white-space:nowrap}
+.qmx td.qc{white-space:nowrap;vertical-align:top}
+.qmx .qcin{display:flex;gap:4px;align-items:center;justify-content:flex-end}
+.qmx .qcin input[name=qty]{width:56px}
+.qmx .qcin input[name=unit_price]{width:104px}
+.qmx .qcostl{display:flex;gap:6px;align-items:center;justify-content:flex-end;margin-top:4px;font-size:12px}
+.qmx input.qcost{width:136px;font-size:12.5px;background:#faf7f9}
+.qmx div.qcost{font-size:12px}
+.qmx td.qrt{font-weight:600;white-space:nowrap}
+.qmx tfoot td{border-top:2px solid #e6d3dd;vertical-align:top}
+.qmx [name=row_note]{min-width:120px;width:100%}

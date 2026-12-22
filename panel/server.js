@@ -1255,7 +1255,7 @@ R('PUT', '/api/quotes/:id', ({ u, ws, p, body }) => {
     const old = Object.fromEntries(all('SELECT * FROM quote_lines WHERE quote_id=?', q.id).map((l) => [l.id, l]));
     run('DELETE FROM quote_lines WHERE quote_id=?', q.id);
     for (const l of body.lines) {
-      const cost = can(u, 'inf.cost') ? num(l.unit_cost) : old[l.id]?.unit_cost ?? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? AND buy_price IS NOT NULL ORDER BY created_at DESC', l.influencer_id, l.item_type)?.buy_price;
+      const cost = can(u, 'inf.cost') && l.unit_cost != null && l.unit_cost !== '' ? num(l.unit_cost) : old[l.id]?.unit_cost ?? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? AND buy_price IS NOT NULL ORDER BY created_at DESC', l.influencer_id, l.item_type)?.buy_price;
       run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) VALUES(?,?,?,?,?,?,?)', q.id, l.influencer_id || null, l.item_type, num(l.qty) || 1, num(l.unit_price) || 0, cost || 0, l.client_note || '');
     }
   }
