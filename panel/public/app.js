@@ -2961,8 +2961,8 @@ function metaProfileCard(i, ms) {
   </div>`).join('');
 }
 // Influencer profili › Meta verileri: Meta üretici pazar yerinden çekilen tüm veriler (accounts.meta_data)
-const MT_FOLLOW = { FOLLOWER: 'Takipçi', NON_FOLLOWER: 'Takipçi olmayan', UNKNOWN: 'Bilinmiyor' };
-const MT_MEDIA = { REEL: 'Reels', REELS: 'Reels', POST: 'Gönderi', FEED: 'Gönderi', STORY: 'Story', CAROUSEL_CONTAINER: 'Karusel', CAROUSEL_ALBUM: 'Karusel', IGTV: 'Video', VIDEO: 'Video', IMAGE: 'Fotoğraf', AD: 'Reklam', LIVE: 'Canlı yayın' };
+const MT_FOLLOW = { FOLLOWER: 'Takipçi', NON_FOLLOWER: 'Takipçi olmayan', FOLLOWER_COUNT: 'Takipçi', NON_FOLLOWER_COUNT: 'Takipçi olmayan', UNKNOWN: 'Bilinmiyor' };
+const MT_MEDIA = { REEL_COUNT: 'Reels', STORY_COUNT: 'Story', POST_COUNT: 'Gönderi', CAROUSEL_COUNT: 'Karusel', LIVE_COUNT: 'Canlı yayın', AD_COUNT: 'Reklam', REEL: 'Reels', REELS: 'Reels', POST: 'Gönderi', FEED: 'Gönderi', STORY: 'Story', CAROUSEL_CONTAINER: 'Karusel', CAROUSEL_ALBUM: 'Karusel', IGTV: 'Video', VIDEO: 'Video', IMAGE: 'Fotoğraf', AD: 'Reklam', LIVE: 'Canlı yayın' };
 const mtType = (t) => MT_MEDIA[String(t || '').toUpperCase()] || (t ? String(t) : '—');
 const mtDate = (d) => (d ? new Date(d).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', year: '2-digit' }) : '—');
 const MT_PER = [['views', 'İzlenme'], ['reach', 'Erişim'], ['interactions', 'Etkileşim'], ['engaged', 'Etkileşen hesap']];

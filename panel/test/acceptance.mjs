@@ -108,11 +108,12 @@ function mcInsights(h, f) {
   if (/period\(day\)/.test(f)) return ['total_views', 'creator_reach', 'account_interactions', 'creator_engaged_accounts'].map((name, n) => ({ name, period: 'day', values: [1, 2, 3].map((d) => ({ value: (n + 1) * 1000 * d, end_time: `2026-12-1${d}T08:00:00+0000` })) }));
   if (/time_range\(this_week\)/.test(f) && !b) return [{ name: 'total_views', total_value: { value: 210000 } }, { name: 'creator_reach', total_value: { value: 70000 } }, { name: 'account_interactions', total_value: { value: 9000 } }, { name: 'creator_engaged_accounts', total_value: { value: 6000 } }];
   const mt = /metrics\((\w+)\)/.exec(f)?.[1];
-  if (b === 'media_type') return [{ name: mt, total_value: { value: 1000, ...bd([['REEL', 800], ['STORY', 150], ['POST', 50]]) } }];
+  if (b === 'media_type') return [{ name: mt, total_value: { value: 1000, breakdowns: { dimension_key: 'media_type', results: [{ dimension_value: 'reel_count', value: 800 }, { dimension_value: 'story_count', value: 150 }, { dimension_value: 'post_count', value: 50 }] } } }];
   if (b === 'follow_type') return [{ name: mt, total_value: { value: 1000, ...bd([['FOLLOWER', 300], ['NON_FOLLOWER', 700]]) } }];
-  if (b === 'gender') return [{ name: 'creator_engaged_accounts', total_value: { value: 1050, ...bd([['F', 620], ['M', 380], ['U', 50]]) } }];
+  // Gerçek Meta biçimi: breakdowns tek nesne, dimension_value + percentage, Türkçe etiketler (yaş/şehir eski biçimde kalır: ikisi de okunmalı)
+  if (b === 'gender') return [{ name: 'creator_engaged_accounts', total_value: { value: 1050, breakdowns: { dimension_key: 'gender', results: [{ dimension_value: 'Kadın', percentage: 62 }, { dimension_value: 'Erkek', percentage: 38 }] } } }];
   if (b === 'age') return [{ name: 'creator_engaged_accounts', total_value: { value: 1000, ...bd([['18-24', 300], ['25-34', 500], ['35-44', 150], ['45-54', 50]]) } }];
-  if (b === 'top_countries') return [{ name: 'creator_engaged_accounts', total_value: { value: 1000, ...bd([['TR', 880], ['DE', 120]]) } }];
+  if (b === 'top_countries') return [{ name: 'creator_engaged_accounts', total_value: { value: 1000, breakdowns: { dimension_key: 'top_countries', results: [{ dimension_value: 'Türkiye', percentage: 88 }, { dimension_value: 'Almanya', percentage: 4 }] } } }];
   if (b === 'top_cities') return [{ name: 'creator_engaged_accounts', total_value: { value: 530, ...bd([['Istanbul, Istanbul Province', 410], ['Ankara, Ankara Province', 120]]) } }];
   return [{ name: 'total_views', total_value: { value: 900000 } }, { name: 'creator_reach', total_value: { value: 300000 } }, { name: 'account_interactions', total_value: { value: 40000 } }, { name: 'creator_engaged_accounts', total_value: { value: 25000 } }];
 }
@@ -2193,7 +2194,7 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   // Tüm Meta verileri: paylaşımlar (açıklama, küçük görsel, paylaşım, etkileşim oranı), dönemler, günlük seri, kırılımlar, markalı içerik, geçmiş, e-posta
   assert.equal(md.media.length, 3); assert.equal(md.media[0].caption, 'Yeni kafe denedik'); assert.equal(md.media[0].thumb, 'https://cdn.example.com/t1.jpg'); assert.equal(md.media[0].shares, 80); assert.equal(md.media[0].er, 6, '(500+20+80)/10000');
   assert.equal(md.periods.week.views, 210000); assert.equal(md.periods.month.reach, 300000); assert.equal(md.daily.views.length, 3); assert.equal(md.daily.reach[2].value, 6000);
-  assert.deepEqual(md.breakdowns.views_media, { REEL: 800, STORY: 150, POST: 50 }); assert.equal(md.breakdowns.reach_follow.NON_FOLLOWER, 700); assert.equal(md.breakdowns.engaged_follow.FOLLOWER, 300);
+  assert.deepEqual(md.breakdowns.views_media, { reel_count: 800, story_count: 150, post_count: 50 }); assert.deepEqual(md.countries.map((c) => [c.name, c.pct]), [['Türkiye', 88], ['Almanya', 4]], 'Meta yüzdeleri yeniden ölçeklenmez'); assert.equal(md.breakdowns.reach_follow.NON_FOLLOWER, 700); assert.equal(md.breakdowns.engaged_follow.FOLLOWER, 300);
   assert.equal(md.branded.length, 1); assert.equal(md.branded[0].brand, 'markax'); assert.equal(md.partnership_ads[0].brand, 'markay'); assert.equal(md.median_views, 15000); assert.equal(md.reels_count, 2); assert.equal(md.media[1].comments, 9, 'paylaşım sayıları insights.metrics biçiminden de okunur');
   assert.equal(md.email, 'is@metatest.com'); assert.equal(md.creator_follows_brand, true); assert.equal(md.history.length, 1); assert.equal(md.history[0].followers, 154000); assert.ok(md.views_per_follower > 9 && md.views_per_follower < 10);
   assert.equal(pi.contact_email, 'is@metatest.com', 'boş iletişim e-postası Meta’dan doldurulur'); assert.equal(rf.d.email, true);

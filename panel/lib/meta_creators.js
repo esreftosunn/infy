@@ -90,8 +90,15 @@ export function registerMetaCreators(ctx) {
   const numOf = (v) => (typeof v === 'number' ? v : v != null && v !== '' && Number.isFinite(+v) ? +v : null);
   const metric = (arr, name) => { const e = arr.find((x) => x.name === name); if (!e) return null; const v = e.total_value?.value ?? e.value ?? (Array.isArray(e.values) ? e.values.at(-1)?.value : null); return numOf(v); };
   const breakdown = (arr, name) => {
-    const e = arr.find((x) => x.name === name); const out = {};
-    for (const b of e?.total_value?.breakdowns || []) for (const r of b.results || []) { const k = (r.dimension_values || []).join('|'); out[k] = (out[k] || 0) + (numOf(r.value) || 0); }
+    const e = (arr || []).find((x) => x.name === name); const out = {}; let isPct = false;
+    // Meta biçimi: breakdowns tek nesne { dimension_key, results:[{ dimension_value, value | percentage }] } (eski/test biçimi dizi + dimension_values)
+    const bds = e?.total_value?.breakdowns; const list = Array.isArray(bds) ? bds : bds ? [bds] : [];
+    for (const b of list) for (const r of Array.isArray(b?.results) ? b.results : []) {
+      const k = (Array.isArray(r.dimension_values) ? r.dimension_values : [r.dimension_value]).filter((x) => x != null).join('|'); if (!k) continue;
+      if (r.value == null && r.percentage != null) isPct = true;
+      out[k] = (out[k] || 0) + (numOf(r.value ?? r.percentage) || 0);
+    }
+    if (isPct) Object.defineProperty(out, '__pct', { value: true }); // değerler toplamın yüzdesi (Meta yalnız büyük dilimleri döndürür; yeniden ölçeklenmez)
     if (!Object.keys(out).length) { const v = e?.total_value?.value ?? (Array.isArray(e?.values) ? e.values.at(-1)?.value : null); if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) out[k] = numOf(x) || 0; }
     return out;
   };
@@ -99,21 +106,22 @@ export function registerMetaCreators(ctx) {
   const rate = (v) => (v == null ? null : Math.round((v <= 1 ? v * 100 : v) * 100) / 100); // Meta oranı 0–1 verirse yüzdeye çevrilir
   function genderPct(map) {
     let f = 0, m = 0;
-    for (const [k, v] of Object.entries(map)) { const s = k.toLowerCase(); if (s === 'f' || s.startsWith('fem') || s === 'kadin') f += v; else if (s === 'm' || s === 'male' || s === 'erkek') m += v; }
+    for (const [k, v] of Object.entries(map)) { const s = k.toLocaleLowerCase('tr'); if (s === 'f' || s.startsWith('fem') || s.startsWith('kad')) f += v; else if (s === 'm' || s === 'male' || s.startsWith('erk')) m += v; }
     return f + m > 0 ? { female: Math.round(pct(f, f + m)), male: Math.round(100 - pct(f, f + m)) } : null;
   }
   function agePct(map) {
     const b = { u18: 0, '18_24': 0, '25_34': 0, '35_44': 0, '45p': 0 }; let tot = 0;
     for (const [k0, v] of Object.entries(map)) {
-      const k = k0.toLowerCase().replace(/_to_|_/g, '-').replace(/-and-above|-and-over/, '+'); const lo = parseInt(k, 10); if (!Number.isFinite(lo)) continue;
+      const k = k0.toLowerCase().replace(/\s+/g, '').replace(/_to_|_/g, '-').replace(/-and-above|-and-over/, '+'); const lo = parseInt(k, 10); if (!Number.isFinite(lo)) continue;
       tot += v; if (lo < 18) b.u18 += v; else if (lo < 25) b['18_24'] += v; else if (lo < 35) b['25_34'] += v; else if (lo < 45) b['35_44'] += v; else b['45p'] += v;
     }
     if (!tot) return null;
+    if (map.__pct) tot = 100; // Meta yüzdeleri: dönmeyen küçük dilimler 0 kalır
     return Object.fromEntries(Object.entries(b).map(([k, v]) => [k, Math.round(pct(v, tot))]));
   }
   let regionTr; try { regionTr = new Intl.DisplayNames(['tr'], { type: 'region' }); } catch { regionTr = null; }
   const topList = (map, isCountry) => {
-    const tot = Object.values(map).reduce((a, b) => a + b, 0); if (!tot) return [];
+    const tot = map.__pct ? 100 : Object.values(map).reduce((a, b) => a + b, 0); if (!tot || !Object.keys(map).length) return [];
     return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => ({ name: isCountry && /^[A-Z]{2}$/.test(k) && regionTr ? regionTr.of(k) : k.split(',')[0], pct: pct(v, tot) }));
   };
 
