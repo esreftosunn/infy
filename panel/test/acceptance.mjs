@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { addMonths } from '../lib/features.js';
 import { callClaude, sanitizeSchema, toClaudeMessages } from '../lib/ai.js';
 import { assertPublicHttps, sniffImage, cleanLink } from '../lib/security.js';
-import { payBreakdown, methodFromTaxStatus } from '../lib/payment_methods.js';
+import { payBreakdown, methodFromTaxStatus, extraCost } from '../lib/payment_methods.js';
 import { parseLedgerWorkbook, money as ledMoney, xDate } from '../lib/ledger.js';
 // Sahte Claude Messages API — gerçek ağa çıkılmaz
 const claudeReqs = [];
@@ -878,6 +878,8 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     b = payBreakdown('tevkifatli', 10000); assert.equal(b.kdv, 2000); assert.equal(b.tevkifat, 600); assert.equal(b.to_influencer, 11400); assert.equal(b.to_state, 600); assert.equal(b.cost, 10000);
     b = payBreakdown(null, 5000); assert.equal(b.to_influencer, 5000); assert.equal(b.to_state, 0);
     assert.equal(methodFromTaxStatus('ARTI %20 KDV'), 'fatura'); assert.equal(methodFromTaxStatus('ARTI %15 STOPAJ'), 'istisna'); assert.equal(methodFromTaxStatus('Tevkifatlı fatura'), 'tevkifatli');
+    b = payBreakdown('elden', 15000); assert.equal(b.bank_out, 15000); assert.equal(b.cost, 15000); assert.equal(b.kdv + b.stopaj + b.to_state, 0); assert.equal(extraCost('elden', 15000), 0);
+    assert.equal(methodFromTaxStatus('Elden'), 'elden'); assert.equal(methodFromTaxStatus('nakit ödeme'), 'elden');
     assert.equal(methodFromTaxStatus('gider pusulası'), 'gider_pusulasi'); assert.equal(methodFromTaxStatus('ARTI %20 KDV , ARTI 15 STOPAJ'), null); assert.equal(methodFromTaxStatus(''), null); }
   { // e-tablo ayrıştırıcı: 2026 aylık düzen, "İşlem Kayıtları", 2025 eski düzen (Stopaj/KDV ayrı satır)
     assert.equal(ledMoney('₺15.174,00'), 15174); assert.equal(ledMoney('18.000TL'), 18000); assert.equal(ledMoney('=SUM(A1)'), null); assert.equal(xDate('46359'), '2026-12-03'); assert.equal(xDate('03.12.2026'), '2026-12-03');
@@ -894,6 +896,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal(rows.find((r) => r.item === 'The Hunger MOİ').kdv, 8000);
     const gz = rows.find((r) => r.item === 'gezyedoy'); assert.equal(gz.stopaj, 5000); assert.equal(rows.find((r) => r.item === 'Tencere Ankara').kdv, 13000); }
   assert.equal((await call('own', '/influencers/' + five[1], { payment_method: 'nakit' }, 'PUT')).s, 400);
+  assert.equal((await call('own', '/influencers/' + five[1], { payment_method: 'elden' }, 'PUT')).s, 200, 'Elden ödeme yöntemi');
   assert.equal((await call('own', '/influencers/' + five[1], { payment_method: 'istisna' }, 'PUT')).s, 200);
   assert.equal((await call('pm', '/influencers/' + five[1])).d.payment_method, 'istisna');
   { const fcw = (await call('fin', '/campaigns/' + camp)).d.finance; assert.equal(fcw.cost_breakdown['Stopaj (vergi dairesi)'], 4235.29); assert.equal(fcw.gross_profit, 55764.71);

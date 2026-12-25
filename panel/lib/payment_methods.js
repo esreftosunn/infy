@@ -7,6 +7,7 @@
 //                    Ajans brütü influencer'ın İSTİSNA HESABINA gönderir; stopajı BANKA keser ve vergi dairesine yatırır,
 //                    influencer'ın eline net geçer. Ajansın hesabından çıkan = brüt; ayrıca vergi ödemesi yoktur. Gider = brüt.
 //  - gider_pusulasi: %10 stopaj, aynı brütleştirme: brüt = net / 0,90. Influencer'a net ödenir, stopajı ajans muhtasarla beyan eder.
+//  - elden:          nakit/elden ödeme; belge, KDV ve stopaj yok. Influencer'a net ödenir (kasadan çıkan = net), gider = net.
 // Alanlar: bank_out = ajansın hesabından bu ödeme için çıkan tutar; to_state = ajansın AYRICA beyan edip ödeyeceği vergi
 // (tevkifat / gider pusulası stopajı); bank_withholding = bankanın kestiği stopaj (istisna); to_influencer = influencer'ın eline geçen.
 export const PAY_METHODS = {
@@ -14,6 +15,7 @@ export const PAY_METHODS = {
   tevkifatli: { label: 'Tevkifatlı fatura (625 Ticari reklam, 3/10)', short: 'Tevkifatlı fatura', kdv: 0.20, tevkifat: 0.3 },
   istisna: { label: 'İstisna ile ödeme (%15 stopaj)', short: 'İstisna', stopaj: 0.15 },
   gider_pusulasi: { label: 'Gider pusulası (%10 stopaj)', short: 'Gider pusulası', stopaj: 0.10 },
+  elden: { label: 'Elden (nakit, belgesiz)', short: 'Elden', cash_hand: true },
 };
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -38,6 +40,7 @@ export const extraCost = (method, net) => { const b = payBreakdown(method, net);
 export function methodFromTaxStatus(s) {
   const t = String(s || '').toLocaleLowerCase('tr');
   if (!t.trim()) return null;
+  if (/elden|nakit/.test(t)) return 'elden';
   if (/tevkifat/.test(t)) return 'tevkifatli';
   if (/gider\s*pusula/.test(t)) return 'gider_pusulasi';
   const kdv = /kdv|fatura/.test(t), stp = /stopaj|istisna/.test(t);

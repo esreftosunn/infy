@@ -7,7 +7,7 @@ import { tableFile, mapTable, hNorm } from './tabular.js';
 const KIND_TR = { invoice: 'Fatura', collection: 'Tahsilat', cost: 'Maliyet', payment: 'Ödeme', refund: 'İade', overhead: 'Genel gider' };
 const SHOOT_ST = { planlandi: 'Planlandı', onaylandi: 'Onaylandı', cekildi: 'Çekildi', ertelendi: 'Ertelendi', iptal: 'İptal' };
 const Q_ST = (s) => (s === 'onaylandı' ? 'Onaylandı' : s === 'reddedildi' ? 'Reddedildi' : 'Bekliyor');
-const PM_TR = { fatura: 'Fatura', tevkifatli: 'Tevkifatlı', istisna: 'İstisna', gider_pusulasi: 'Gider pusulası' };
+const PM_TR = { fatura: 'Fatura', tevkifatli: 'Tevkifatlı', istisna: 'İstisna', gider_pusulasi: 'Gider pusulası', elden: 'Elden' };
 
 // Excel tarih/saat hücreleri: seri sayı, 2026-12-01, 01.12.2026, 1/12/2026
 export function cellDate(v) {

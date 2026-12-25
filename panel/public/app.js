@@ -3233,12 +3233,14 @@ const PAYM = {
   tevkifatli: { label: 'Tevkifatlı fatura (625 Ticari reklam, 3/10)', short: 'Tevkifatlı fatura', kdv: 0.20, tevkifat: 0.3 },
   istisna: { label: 'İstisna ile ödeme (%15 stopaj)', short: 'İstisna', stopaj: 0.15 },
   gider_pusulasi: { label: 'Gider pusulası (%10 stopaj)', short: 'Gider pusulası', stopaj: 0.10 },
+  elden: { label: 'Elden (nakit, belgesiz)', short: 'Elden', cash_hand: true },
 };
 const rr2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 function payCalc(method, net) {
   const n = rr2(net); const m = PAYM[method];
   const o = { net: n, kdv: 0, tevkifat: 0, stopaj: 0, gross: n, to_influencer: n, to_state: 0, bank_withholding: 0, bank_out: n, cost: n, cash: n };
   if (!m || !(n > 0)) return o;
+  if (m.cash_hand) return o;
   if (m.kdv) { o.kdv = rr2(n * m.kdv); o.tevkifat = rr2(o.kdv * (m.tevkifat || 0)); o.to_influencer = rr2(n + o.kdv - o.tevkifat); o.bank_out = o.to_influencer; o.to_state = o.tevkifat; o.cash = rr2(n + o.kdv); o.gross = o.cash; }
   else { o.gross = rr2(n / (1 - m.stopaj)); o.stopaj = rr2(o.gross - n); o.cost = o.gross; o.cash = o.gross; if (method === 'istisna') { o.bank_out = o.gross; o.bank_withholding = o.stopaj; } else { o.bank_out = n; o.to_state = o.stopaj; } }
   return o;
@@ -3246,6 +3248,7 @@ function payCalc(method, net) {
 function payCalcHtml(method, net, cur = 'TRY') {
   const m = PAYM[method]; if (!m) return '<span class="muted">Ödeme yöntemi seçilmedi.</span>'; const b = payCalc(method, net); if (!(b.net > 0)) return '';
   if (m.kdv) return `Net ${money(b.net, cur)} + KDV ${money(b.kdv, cur)}${b.tevkifat ? ` − tevkifat ${money(b.tevkifat, cur)}` : ''} → <b>influencer’a ${money(b.to_influencer, cur)}</b>${b.tevkifat ? ` · vergi dairesine ${money(b.tevkifat, cur)} (KDV tevkifatı)` : ''} <span class="muted">· KDV indirilir, gider ${money(b.cost, cur)}</span>`;
+  if (m.cash_hand) return `Influencer’a <b>elden net ${money(b.net, cur)}</b> ödenir · KDV ve stopaj yok <span class="muted">· ajansa gider ${money(b.cost, cur)}</span>`;
   if (method === 'istisna') return `İstisna hesabına <b>brüt ${money(b.gross, cur)}</b> gönderilir → banka %15 stopajı (${money(b.stopaj, cur)}) keser → influencer’a net ${money(b.net, cur)} geçer <span class="muted">· ajansa gider ${money(b.cost, cur)}, ayrıca vergi ödemesi yok</span>`;
   return `Influencer’a <b>net ${money(b.net, cur)}</b> ödenir · %${m.stopaj * 100} stopaj ${money(b.stopaj, cur)} muhtasarla vergi dairesine <span class="muted">· ajansa toplam gider ${money(b.cost, cur)}</span>`;
 }
@@ -3950,12 +3953,12 @@ function qcListHtml(list) {
 function qcCostBreak() {
   const per = {}; let general = 0;
   for (const l of QC.lines) { const a = (+l.qty || 0) * (+l.unit_cost || 0); if (l.influencer_id) per[l.influencer_id] = (per[l.influencer_id] || 0) + a; else general += a; }
-  const R = { base: general, gp: 0, gpN: 0, ist: 0, istN: 0, fat: 0, fatN: 0, unk: [], noCost: [] };
+  const R = { base: general, gp: 0, gpN: 0, ist: 0, istN: 0, fat: 0, fatN: 0, eld: 0, eldN: 0, unk: [], noCost: [] };
   for (const [id, a] of Object.entries(per)) {
     const inf = QC.infs.find((x) => x.id === +id); const m = inf?.payment_method; R.base += a;
     if (!a) { R.noCost.push(inf?.name || '?'); continue; }
     const ex = payExtra(m, a);
-    if (m === 'gider_pusulasi') { R.gp += ex; R.gpN++; } else if (m === 'istisna') { R.ist += ex; R.istN++; } else if (m === 'fatura' || m === 'tevkifatli') { R.fat += a; R.fatN++; } else R.unk.push(inf?.name || '?');
+    if (m === 'gider_pusulasi') { R.gp += ex; R.gpN++; } else if (m === 'istisna') { R.ist += ex; R.istN++; } else if (m === 'fatura' || m === 'tevkifatli') { R.fat += a; R.fatN++; } else if (m === 'elden') { R.eld += a; R.eldN++; } else R.unk.push(inf?.name || '?');
   }
   R.total = R.base + R.gp + R.ist; return R;
 }
@@ -3967,6 +3970,7 @@ function qcCostHtml(T, cur) {
     ${C.gpN ? row('Gider pusulası maliyeti', C.gp, `${C.gpN} kişi · %10 stopaj (muhtasarla vergi dairesine)`) : ''}
     ${C.istN ? row('İstisna maliyeti', C.ist, `${C.istN} kişi · %15 stopaj (banka keser, brüt gönderilir)`) : ''}
     ${C.fatN ? row('Faturalı / tevkifatlı', 0, `${C.fatN} kişi · KDV indirilebildiği için ek maliyet yok`) : ''}
+    ${C.eldN ? row('Elden', 0, `${C.eldN} kişi · nakit, belgesiz · KDV/stopaj yok`) : ''}
     ${row('<b>Toplu maliyet</b>', C.total, '', 'tot')}</table>
     ${C.unk.length ? `<div class="warn" style="margin-top:6px">Ödeme yöntemi seçilmemiş: ${esc(C.unk.join(', '))} — stopaj maliyeti hesaba katılmadı.</div>` : ''}
     ${C.noCost.length ? `<div class="warn" style="margin-top:6px">Alışı girilmemiş: ${esc(C.noCost.join(', '))}</div>` : ''}</div>

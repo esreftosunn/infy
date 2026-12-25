@@ -10,7 +10,7 @@ import { PAY_METHODS, payBreakdown } from './payment_methods.js';
 import { normKey } from './influencer_files.js';
 
 const MONTHS = ['ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran', 'temmuz', 'agustos', 'eylul', 'ekim', 'kasim', 'aralik'];
-const FORMAL = { fatura: 'Fatura', tevkifatli: 'Tevkifatlı', istisna: 'İstisna', gider_pusulasi: 'Gider Pusulası' };
+const FORMAL = { fatura: 'Fatura', tevkifatli: 'Tevkifatlı', istisna: 'İstisna', gider_pusulasi: 'Gider Pusulası', elden: 'Elden' };
 const NO_MATCH = new Set(['money_transfer', 'initial_account_balance', 'balance_adjustment']);
 // Resmiyet metnini tek biçime indirir: "gider pusulası", "Fatura Tevkifatlı", "şahsi" → Gider Pusulası / Tevkifatlı / Şahsi
 export function canonForm(v) {

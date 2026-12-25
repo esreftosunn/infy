@@ -90,7 +90,7 @@ export function registerFeatures(ctx) {
   // ======================================================================
   const PDOC = ['fatura', 'smm', 'gider_pusulasi', 'yok'];
   // Ödeme yönteminden varsayılan belge: istisnalı ödemede fatura yoktur (stopajı ajans beyan eder); gider pusulasını ajans düzenler.
-  const docFor = (pm) => pm === 'istisna' ? 'yok' : pm === 'gider_pusulasi' ? 'gider_pusulasi' : 'fatura';
+  const docFor = (pm) => pm === 'istisna' || pm === 'elden' ? 'yok' : pm === 'gider_pusulasi' ? 'gider_pusulasi' : 'fatura';
   const pmOf = (v, infId) => v !== undefined && v !== null && v !== '' ? (PAY_METHODS[v] ? v : (() => { throw new HttpErr(400, 'Geçersiz ödeme yöntemi'); })()) : one('SELECT payment_method FROM influencers WHERE id=?', infId)?.payment_method || null;
   const payableRow = (id, ws) => { const r = one('SELECT * FROM influencer_payables WHERE id=? AND ws=?', id, ws); if (!r) throw new HttpErr(404, 'Kayıt bulunamadı'); return r; };
   function fxFor(c, currency, rate) {
