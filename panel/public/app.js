@@ -3120,11 +3120,73 @@ function wTaggedCard(w) {
   ${none.length ? `<details style="margin-top:8px"><summary>Markanın paylaşımlarında bahsedilen, etiketli içeriği bulunamayan hesaplar (${none.length})</summary><p class="muted" style="margin:6px 0">${none.map((x) => igLink(x.handle) + (x.brand_posts?.length ? ` <span class="muted">(${x.brand_posts.length} marka paylaşımında)</span>` : '')).join(' · ')}</p></details>` : ''}
   ${T.errors?.length ? `<details style="margin-top:6px"><summary>Taranamayan hesaplar (${T.errors.length})</summary><ul class="muted">${T.errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}</div>`;
 }
-function wFormatsCard(w) {
-  const F = w.signals?.metrics?.formats; if (!F || !Object.keys(F).length) return '';
-  return `<div class="card"><h3 style="margin:0 0 8px">Format performansı <span class="muted" style="font-weight:400">(son ${Object.values(F).reduce((a, x) => a + x.n, 0)} paylaşım)</span></h3><table><tr><th>Format</th><th class="n">Paylaşım</th><th class="n">Ort. etkileşim</th><th class="n">Ort. izlenme</th></tr>
-  ${Object.entries(F).sort((a, b) => b[1].n - a[1].n).map(([k, x]) => `<tr><td>${esc(k)}${w.signals.metrics.best_format === k ? ' <span class="pill g">en iyi</span>' : ''}</td><td class="n">${x.n}</td><td class="n">${x.avg_eng != null ? numf(x.avg_eng) : '—'}</td><td class="n">${x.avg_views != null ? numf(x.avg_views) : '—'}</td></tr>`).join('')}</table>
-  ${w.signals.metrics.ad_posts ? `<p class="muted" style="margin:8px 0 0">${w.signals.metrics.ad_posts} paylaşımın açıklamasında #reklam / #işbirliği etiketi var.</p>` : ''}</div>`;
+// Çekilen verinin tüm istatistikleri (yorum dışı): genel göstergeler, zaman içinde etkileşim, format, gün/saat, en iyi/en zayıf paylaşımlar, hashtag ve bahsedilen hesaplar, aylık özet, takipçi geçmişi
+const W_FMT = (m) => { const t = `${m.product_type || ''} ${m.type || ''} ${m.media_type || ''}`; return /reel|clips/i.test(t) ? 'Reels' : /carousel/i.test(t) ? 'Carousel' : /video/i.test(t) ? 'Video' : 'Gönderi'; };
+const W_FCOL = { Reels: '#db0175', Carousel: '#7a4bd6', Gönderi: '#1f8a70', Video: '#c27c0e' };
+const wEng = (m) => (m.likes == null && m.comments == null ? null : (m.likes || 0) + (m.comments || 0) + (m.shares || 0));
+const wMed = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
+const wAvg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const wIst = (d) => { const x = new Date(new Date(d).toLocaleString('en-US', { timeZone: 'Europe/Istanbul' })); return { wd: (x.getDay() + 6) % 7, h: x.getHours(), ym: `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}` }; };
+const W_DAYS = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+const W_SLOTS = [['Sabah (06–12)', 6, 12], ['Öğle (12–17)', 12, 17], ['Akşam (17–22)', 17, 22], ['Gece (22–06)', 22, 30]];
+const wN = (v, d = 0) => (v == null || !Number.isFinite(v) ? '—' : Number(v).toLocaleString('tr-TR', { maximumFractionDigits: d }));
+function wStatsHtml(md) {
+  const M = (md.media || []).filter((m) => m.date).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (!M.length) return '';
+  const F = md.followers || null; const E = M.map(wEng).filter((x) => x != null); const L = M.map((m) => m.likes).filter((x) => x != null); const C = M.map((m) => m.comments).filter((x) => x != null);
+  const V = M.map((m) => m.views).filter((x) => x != null); const now = Date.now(); const days = (d) => (now - new Date(d)) / 864e5;
+  const gaps = M.slice(1).map((m, i) => (new Date(m.date) - new Date(M[i].date)) / 864e5);
+  const span = Math.max(1, (new Date(M.at(-1).date) - new Date(M[0].date)) / 864e5);
+  const tags = {}, ments = {}; let tagN = 0, capLen = [], cta = 0;
+  for (const m of M) { const c = String(m.caption || ''); if (m.caption != null) capLen.push(c.length); const e = wEng(m);
+    const ht = [...new Set((c.match(/#[\p{L}\p{N}_]+/gu) || []).map((x) => x.toLocaleLowerCase('tr')))]; tagN += ht.length;
+    for (const h of ht) { (tags[h] ||= { n: 0, e: [] }).n++; if (e != null) tags[h].e.push(e); }
+    for (const h of new Set((c.match(/@[A-Za-z0-9._]{2,30}/g) || []).map((x) => x.replace(/\.+$/, '').toLowerCase()))) { (ments[h] ||= { n: 0, e: [] }).n++; if (e != null) ments[h].e.push(e); }
+    if (/link|bio|profil|dm|mesaj|rezervasyon|sipariş|siparis|adres|ara(yın|yin)?\b|kaydet|paylaş|yorum|etiketle|tıkla|tikla/i.test(c)) cta++; }
+  const kpi = [
+    ['Takipçi', wN(F)], ...(md.follows != null ? [['Takip edilen', wN(md.follows)]] : []), ...(md.media_count != null ? [['Toplam paylaşım', wN(md.media_count)]] : []),
+    ['İncelenen paylaşım', `${M.length}`, `${mtDate(M[0].date)} – ${mtDate(M.at(-1).date)}`],
+    ['Son 7 / 30 / 90 gün', `${M.filter((m) => days(m.date) <= 7).length} / ${M.filter((m) => days(m.date) <= 30).length} / ${M.filter((m) => days(m.date) <= 90).length}`, 'paylaşım'],
+    ['Haftalık ort. paylaşım', wN((M.length / span) * 7, 1)], ['Paylaşımlar arası', gaps.length ? `${wN(wAvg(gaps), 1)} gün` : '—', gaps.length ? `en uzun ara ${wN(Math.max(...gaps), 0)} gün` : ''],
+    ['Son paylaşımdan bu yana', `${wN(days(M.at(-1).date), 0)} gün`],
+    ['Ort. beğeni', wN(wAvg(L)), `medyan ${wN(wMed(L))}`], ['Ort. yorum', wN(wAvg(C), 1), `medyan ${wN(wMed(C))}`],
+    ['Yorum / beğeni', L.length && wAvg(L) ? pctTr(Math.round((wAvg(C) / wAvg(L)) * 10000) / 100) : '—', 'sohbet oranı'],
+    ['Paylaşım başına etkileşim', wN(wAvg(E)), F && E.length ? `takipçinin ${pctTr(Math.round((wAvg(E) / F) * 10000) / 100)}’i` : ''],
+    ...(V.length ? [['Ort. izlenme', wN(wAvg(V)), F ? `takipçinin ${pctTr(Math.round((wAvg(V) / F) * 1000) / 10)}’i` : '']] : []),
+    ['Toplam beğeni / yorum', `${wN(L.reduce((a, b) => a + b, 0))} / ${wN(C.reduce((a, b) => a + b, 0))}`, `son ${M.length} paylaşım`],
+    ['Reklam etiketli', `${M.filter((m) => m.ad || adTag(m.caption)).length}`, '#reklam / #işbirliği'],
+    ['Ort. hashtag', wN(tagN / M.length, 1), 'paylaşım başına'], ['Ort. açıklama', capLen.length ? `${wN(wAvg(capLen))} karakter` : '—', `${cta} paylaşımda çağrı (CTA)`],
+  ];
+  // Zaman içinde paylaşım başına etkileşim (format renginde)
+  const W = 860, H = 170, mx = Math.max(1, ...M.map((m) => wEng(m) || 0)), bw = Math.max(4, Math.min(22, (W - 40) / M.length - 3));
+  const chart = `<svg viewBox="0 0 ${W} ${H + 24}" class="wchart" role="img" aria-label="Paylaşım başına etkileşim, eskiden yeniye">${[0.5, 1].map((r) => `<line x1="30" x2="${W}" y1="${H - r * (H - 10)}" y2="${H - r * (H - 10)}" stroke="#eee"/><text x="26" y="${H - r * (H - 10) + 4}" text-anchor="end" font-size="10" fill="#999">${wN(mx * r)}</text>`).join('')}
+    ${M.map((m, i) => { const e = wEng(m) || 0, h = Math.max(1, (e / mx) * (H - 10)), x = 34 + i * ((W - 40) / M.length); return `<a href="${esc(safeUrl(m.permalink || '#'))}" target="_blank" rel="noopener"><rect x="${x}" y="${H - h}" width="${bw}" height="${h}" rx="2" fill="${W_FCOL[W_FMT(m)]}"><title>${esc(mtDate(m.date))} · ${W_FMT(m)} · ${wN(m.likes)} beğeni · ${wN(m.comments)} yorum${m.views != null ? ' · ' + wN(m.views) + ' izlenme' : ''}</title></rect></a>`; }).join('')}
+    <line x1="30" x2="${W}" y1="${H}" y2="${H}" stroke="#ccc"/><text x="34" y="${H + 16}" font-size="10" fill="#999">${esc(mtDate(M[0].date))}</text><text x="${W}" y="${H + 16}" font-size="10" fill="#999" text-anchor="end">${esc(mtDate(M.at(-1).date))}</text></svg>
+    <div class="wleg">${Object.entries(W_FCOL).filter(([k]) => M.some((m) => W_FMT(m) === k)).map(([k, c]) => `<span><i style="background:${c}"></i>${k}</span>`).join('')}<span class="muted">Çubuğa tıklayınca paylaşım açılır</span></div>`;
+  // Format, gün, saat, ay
+  const grp = (keyf) => { const g = {}; for (const m of M) { const k = keyf(m); const e = wEng(m); (g[k] ||= { n: 0, e: [], l: [], c: [], v: [] }).n++; if (e != null) g[k].e.push(e); if (m.likes != null) g[k].l.push(m.likes); if (m.comments != null) g[k].c.push(m.comments); if (m.views != null) g[k].v.push(m.views); } return g; };
+  const best = (g) => { const k = Object.entries(g).filter(([, x]) => x.n >= 2 && x.e.length).sort((a, b) => wAvg(b[1].e) - wAvg(a[1].e))[0]; return k?.[0]; };
+  const tbl = (title, g, order, showV) => { const b = best(g); return `<div><h4>${title}</h4><table class="wst"><tr><th></th><th class="n">Paylaşım</th><th class="n">Ort. beğeni</th><th class="n">Ort. yorum</th><th class="n">Ort. etkileşim</th>${showV ? '<th class="n">Ort. izlenme</th>' : ''}</tr>
+    ${order.filter((k) => g[k]).map((k) => { const x = g[k]; return `<tr${k === b ? ' class="wbest"' : ''}><td>${esc(k)}${k === b ? ' <span class="pill g">en iyi</span>' : ''}</td><td class="n">${x.n}</td><td class="n">${wN(wAvg(x.l))}</td><td class="n">${wN(wAvg(x.c), 1)}</td><td class="n"><b>${wN(wAvg(x.e))}</b></td>${showV ? `<td class="n">${wN(wAvg(x.v))}</td>` : ''}</tr>`; }).join('')}</table></div>`; };
+  const showV = V.length > 0;
+  const gF = grp(W_FMT), gD = grp((m) => W_DAYS[wIst(m.date).wd]), gS = grp((m) => { const h = wIst(m.date).h; return (W_SLOTS.find(([, a, b]) => (h >= a && h < b) || (h + 24 >= a && h + 24 < b)) || W_SLOTS[3])[0]; }), gM = grp((m) => wIst(m.date).ym);
+  const months = Object.keys(gM).sort().reverse().map((k) => [k, new Date(k + '-01T12:00:00').toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })]);
+  const gMn = Object.fromEntries(months.map(([k, t]) => [t, gM[k]]));
+  // En iyi / en zayıf paylaşımlar
+  const ranked = M.filter((m) => wEng(m) != null).sort((a, b) => wEng(b) - wEng(a));
+  const prow = (m) => `<li>${m.thumb ? `<img src="${esc(safeUrl(m.thumb))}" alt="" loading="lazy" referrerpolicy="no-referrer" class="mtthumb" onerror="this.remove()">` : '<span class="mtthumb ph"></span>'}<div class="grow"><div><b>${wN(wEng(m))}</b> etkileşim <span class="muted">· ${wN(m.likes)} beğeni · ${wN(m.comments)} yorum${m.views != null ? ' · ' + wN(m.views) + ' izlenme' : ''}</span></div><div class="muted">${esc(mtDate(m.date))} · ${W_FMT(m)}${m.ad || adTag(m.caption) ? ' · <span class="pill w">Reklam</span>' : ''}</div>${m.caption ? `<div class="wcap">${esc(String(m.caption).slice(0, 140))}</div>` : ''}</div>${m.permalink ? `<a href="${esc(safeUrl(m.permalink))}" target="_blank" rel="noopener">Aç ↗</a>` : ''}</li>`;
+  const topTags = Object.entries(tags).sort((a, b) => b[1].n - a[1].n || wAvg(b[1].e) - wAvg(a[1].e)).slice(0, 15);
+  const topM = Object.entries(ments).sort((a, b) => b[1].n - a[1].n).slice(0, 15);
+  const H2 = (md.history || []).filter((x) => x.followers);
+  return `<div class="card wstats"><h3 style="margin:0">İstatistikler <span class="muted" style="font-weight:400">(son ${M.length} paylaşımdan; yorum dışı tüm veri)</span></h3>
+  <div class="kpi mtkpi" style="margin-top:10px">${kpi.map(([k, v, h]) => `<div>${k}<b>${v}</b>${h ? `<span class="muted">${h}</span>` : ''}</div>`).join('')}</div>
+  <h4 style="margin:18px 0 6px">Paylaşım başına etkileşim (zaman içinde)</h4>${chart}
+  <div class="grid2 wgrid">${tbl('Format', gF, ['Reels', 'Carousel', 'Gönderi', 'Video'], showV)}${tbl('Saat (İstanbul)', gS, W_SLOTS.map((x) => x[0]), showV)}${tbl('Gün', gD, W_DAYS, showV)}${tbl('Ay', gMn, months.map((x) => x[1]), showV)}</div>
+  <div class="grid2 wgrid"><div><h4>En çok etkileşim alan 5 paylaşım</h4><ul class="wtop">${ranked.slice(0, 5).map(prow).join('')}</ul></div><div><h4>En az etkileşim alan 5 paylaşım</h4><ul class="wtop">${ranked.slice(-5).reverse().map(prow).join('')}</ul></div></div>
+  <div class="grid2 wgrid"><div><h4>En çok kullanılan hashtagler</h4>${topTags.length ? `<table class="wst"><tr><th>Hashtag</th><th class="n">Paylaşım</th><th class="n">Ort. etkileşim</th></tr>${topTags.map(([h, x]) => `<tr><td>${esc(h)}${adTag(h) ? ' <span class="pill w">reklam</span>' : ''}</td><td class="n">${x.n}</td><td class="n">${wN(wAvg(x.e))}</td></tr>`).join('')}</table>` : '<p class="muted">Hashtag kullanılmamış.</p>'}</div>
+    <div><h4>En çok bahsedilen hesaplar</h4>${topM.length ? `<table class="wst"><tr><th>Hesap</th><th class="n">Paylaşım</th><th class="n">Ort. etkileşim</th></tr>${topM.map(([h, x]) => `<tr><td>${igLink(h.slice(1))}</td><td class="n">${x.n}</td><td class="n">${wN(wAvg(x.e))}</td></tr>`).join('')}</table>` : '<p class="muted">Açıklamalarda @bahsetme yok.</p>'}</div></div>
+  ${H2.length ? `<h4 style="margin:16px 0 6px">Takipçi geçmişi (her veri çekişinde kaydedilir)</h4><table class="wst"><tr><th>Tarih</th><th class="n">Takipçi</th><th class="n">Değişim</th></tr>${H2.map((x, i) => `<tr><td>${esc(new Date(x.date).toLocaleDateString('tr-TR'))}</td><td class="n">${wN(x.followers)}</td><td class="n">${i ? (x.followers - H2[i - 1].followers >= 0 ? '+' : '') + wN(x.followers - H2[i - 1].followers) : '—'}</td></tr>`).join('')}</table>${H2.length < 2 ? '<p class="muted" style="margin:4px 0 0">Büyüme, sonraki veri çekişlerinde görünür.</p>' : ''}` : ''}
+  </div>`;
 }
 async function watchDetail(id) {
   const w = await api('/watch-profiles/' + id); const md = w.meta_data; const W = canWatch(); const run = w.job?.state === 'running';
@@ -3137,7 +3199,7 @@ async function watchDetail(id) {
   const status = run ? `<div class="card wrun">${wJobLine(w.job)}<div class="muted" style="font-size:12px;margin-top:4px">Etiketlenen influencerlar tek tek tarandığı için 1–3 dakika sürebilir; sayfa kendiliğinden yenilenir.</div></div>`
     : w.job?.state === 'error' ? `<div class="warn">Veri çekilemedi: ${esc(w.job.error)}</div>` : w.last_error && !md ? `<div class="warn">Son deneme: ${esc(w.last_error)}</div>` : '';
   const warns = w.job?.state === 'done' && w.job.warnings?.length ? `<details class="muted" style="margin:6px 0"><summary>Uyarılar (${w.job.warnings.length})</summary><ul>${w.job.warnings.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '';
-  const body = md ? `${wEvalCard(w)}${wFormatsCard(w)}${wTaggedCard(w)}<h2 style="margin:22px 0 8px">Instagram verisi</h2>${mtAccountHtml({ ...md, handle: w.handle }, { note: 'Veri · ' + esc(new Date(md.fetched_at).toLocaleString('tr-TR')) })}`
+  const body = md ? `${wEvalCard(w)}${wStatsHtml(md)}${wTaggedCard(w)}<h2 style="margin:22px 0 8px">Profil ve paylaşımlar</h2>${mtAccountHtml({ ...md, handle: w.handle }, { note: 'Veri · ' + esc(new Date(md.fetched_at).toLocaleString('tr-TR')) })}`
     : `<div class="card"><p style="margin:0">Henüz veri yok. ${W ? '“Verisini çek”e bas: profil, son 30 paylaşım, markayı etiketleyen influencer içerikleri çekilir; puan ve yapay zekâ yorumu hazırlanır.' : ''}</p>${!w.meta ? '<p class="warn" style="margin:8px 0 0">Meta bağlantısı gerekli: Ayarlar › Entegrasyonlar › “Meta’ya bağlan”.</p>' : ''}</div>`;
   shell('watch', `${head}${status}${warns}${body}`);
   if (run) setTimeout(() => { if (location.hash === '#/watch/' + id) route(); }, 3500);

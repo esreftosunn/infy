@@ -145,6 +145,7 @@ export function registerMetaCreators(ctx) {
   // havuzunda değil). Bu durumda temel profil ve son paylaşımlar Instagram Business Discovery’den alınır (limited: true).
   const NOT_VISIBLE = /not visible/i;
   const BD_SETS = [
+    'username,name,biography,website,followers_count,follows_count,media_count,profile_picture_url,media.limit(50){id,media_type,media_product_type,permalink,timestamp,caption,like_count,comments_count,thumbnail_url,media_url}',
     'username,name,biography,website,followers_count,follows_count,media_count,profile_picture_url,media.limit(30){id,media_type,media_product_type,permalink,timestamp,caption,like_count,comments_count,thumbnail_url,media_url}',
     'username,name,biography,website,followers_count,follows_count,media_count,profile_picture_url,media.limit(30){id,media_type,media_product_type,permalink,timestamp,caption,like_count,comments_count,thumbnail_url}',
     'username,name,biography,followers_count,media_count,profile_picture_url,media.limit(30){id,media_type,permalink,timestamp,caption,like_count,comments_count}',
@@ -160,7 +161,7 @@ export function registerMetaCreators(ctx) {
     const avg = (k) => { const a = media.map((m) => m[k]).filter((x) => x != null); return a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null; };
     const fol = numOf(b.followers_count), al = avg('likes'), ac = avg('comments');
     return { handle: h, id: b.id || null, username: b.username || h, name: b.name || null, biography: b.biography || null, picture: b.profile_picture_url || null, portfolio_url: b.website || null,
-      followers: fol, media_count: numOf(b.media_count), media, avg_likes: al, avg_comments: ac, avg_views: null, interaction_rate: null, hook_rate: null,
+      followers: fol, follows: numOf(b.follows_count), media_count: numOf(b.media_count), media, avg_likes: al, avg_comments: ac, avg_views: null, interaction_rate: null, hook_rate: null,
       // takipçiye göre etkileşim: (ort. beğeni + yorum) ÷ takipçi (izlenme bu kaynakta yok)
       follower_er: fol && (al != null || ac != null) ? Math.round((((al || 0) + (ac || 0)) / fol) * 10000) / 100 : null,
       reels_count: media.filter(isReel).length, limited: true, source: 'business_discovery', badges: [], partners: [], recent: media.slice(0, 12),

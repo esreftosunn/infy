@@ -700,3 +700,16 @@ tr.qrow:hover td{background:#fdf3f8}
 .wpl li{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px}
 .wadd h3{font-size:15px}
 .wlist td{vertical-align:middle}
+/* Marka / profil inceleme › İstatistikler */
+.wstats h4{margin:0 0 6px;font-size:14px}
+.wchart{width:100%;height:auto;display:block}
+.wchart rect:hover{opacity:.75}
+.wleg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin-top:4px}
+.wleg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.wgrid{margin-top:16px;gap:22px}
+.wst{font-size:13px}
+.wst tr.wbest td{background:#f3fbf6}
+.wtop{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.wtop li{display:flex;gap:10px;align-items:flex-start;font-size:13px}
+.wtop .wcap{font-size:12px;color:#555;margin-top:2px;line-height:1.35;max-width:46ch}
+.mtkpi span.muted{display:block;font-size:11px;font-weight:400}
