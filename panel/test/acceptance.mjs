@@ -1200,6 +1200,8 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const listBuy = (await call('own', '/influencers/' + five[0])).d.prices.find((x) => x.item_type === 'reels').buy_price;
   assert.ok(listBuy > 1); assert.equal(cq.lines[0].unit_cost, listBuy); // PM'in gönderdiği alış (1) yok sayıldı, fiyat listesindeki güncel alış kullanıldı
   assert.ok(!('unit_cost' in (await call('pm', '/quotes/' + comp.d.id)).d.lines[0]));
+  assert.ok(!('influencer_pm' in (await call('pm', '/quotes/' + comp.d.id)).d.lines[0]), 'ödeme yöntemi alış görmeyen role gitmez'); assert.ok('influencer_pm' in (await call('own', '/quotes/' + comp.d.id)).d.lines[0]);
+  assert.ok('opportunity_id' in (await call('own', '/quotes')).d[0], 'liste gruplama için fırsat kimliği');
   const csl = (await call('own', '/shortlists/' + comp.d.shortlist_id)).d; assert.equal(csl.items.length, 2);
   // Bütçe revizyonu (taslakta) ve tekliften Canva sunumu
   await call('own', '/quotes/' + comp.d.id, { ...cq, lines: cq.lines.map((l) => ({ ...l, unit_price: l.item_type === 'story' ? 4000 : l.unit_price })) }, 'PUT');

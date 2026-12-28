@@ -1134,11 +1134,12 @@ R('DELETE', '/api/shortlists/:id/items/:iid', ({ u, ws, p }) => { need(u, 'short
 
 // Teklifler
 function quoteFull(u, q) {
-  const lines = all(`SELECT l.*, i.name influencer, i.photo_url influencer_photo, (SELECT a.handle FROM accounts a WHERE a.influencer_id=l.influencer_id ORDER BY CASE a.platform WHEN 'instagram' THEN 0 ELSE 1 END, a.id LIMIT 1) influencer_handle,
+  const lines = all(`SELECT l.*, i.name influencer, i.photo_url influencer_photo, i.payment_method influencer_pm, (SELECT a.handle FROM accounts a WHERE a.influencer_id=l.influencer_id ORDER BY CASE a.platform WHEN 'instagram' THEN 0 ELSE 1 END, a.id LIMIT 1) influencer_handle,
     (SELECT a.url FROM accounts a WHERE a.influencer_id=l.influencer_id ORDER BY CASE a.platform WHEN 'instagram' THEN 0 ELSE 1 END, a.id LIMIT 1) influencer_url FROM quote_lines l LEFT JOIN influencers i ON i.id=l.influencer_id WHERE quote_id=? ORDER BY l.id`, q.id);
   const t = quoteTotals(q, lines);
   if (!can(u, 'inf.cost')) delete t.cost; else { t.withholding = withholdingCost(lines); t.margin = r2(t.net - t.cost - t.withholding); }
-  return { ...q, lines: stripCost(u, lines), totals: t, brand: one('SELECT id,name FROM brands WHERE id=?', q.brand_id), campaign: one('SELECT id FROM campaigns WHERE quote_id=?', q.id),
+  // ödeme yöntemi yalnızca maliyet (stopaj) gösterimi için: alış görmeyen role gitmez
+  return { ...q, lines: can(u, 'inf.cost') ? lines : stripCost(u, lines).map(({ influencer_pm, ...l }) => l), totals: t, brand: one('SELECT id,name FROM brands WHERE id=?', q.brand_id), campaign: one('SELECT id FROM campaigns WHERE quote_id=?', q.id),
     shoot_plan: one("SELECT p.id, (SELECT COUNT(*) FROM shoots s WHERE s.plan_id=p.id AND s.date IS NULL AND s.status<>'iptal') undated FROM shoot_plans p WHERE p.quote_id=? AND p.ws=?", q.id, q.ws) || null,
     report: one('SELECT id, status FROM reports WHERE quote_id=? AND ws=?', q.id, q.ws) || null, proposals: all('SELECT id, version, created_at FROM proposals WHERE quote_id=? ORDER BY version DESC', q.id), versions: all('SELECT id,version,status,approved_at FROM quotes WHERE opportunity_id=? AND package_name=? ORDER BY version', q.opportunity_id, q.package_name), packages: all('SELECT id,package_name,version,status FROM quotes WHERE opportunity_id=? ORDER BY package_name,version', q.opportunity_id) };
 }
@@ -1215,7 +1216,7 @@ R('POST', '/api/quotes/compose', ({ u, ws, body }) => {
 });
 R('GET', '/api/quotes', ({ ws }) => all('SELECT q.*, b.name brand, b.logo_url FROM quotes q JOIN brands b ON b.id=q.brand_id WHERE q.ws=? ORDER BY q.id DESC', ws).map((q) => {
   const t = quoteTotals(q, all('SELECT qty, unit_price, unit_cost FROM quote_lines WHERE quote_id=?', q.id));
-  return { id: q.id, version: q.version, package_name: q.package_name, status: q.status, currency: q.currency, approved_at: q.approved_at, created_at: q.created_at, brand_id: q.brand_id, brand: q.brand, logo_url: q.logo_url,
+  return { id: q.id, version: q.version, package_name: q.package_name, status: q.status, currency: q.currency, approved_at: q.approved_at, created_at: q.created_at, brand_id: q.brand_id, brand: q.brand, logo_url: q.logo_url, opportunity_id: q.opportunity_id,
     net: t.net, total: t.total, target_budget: q.target_budget ?? null, influencers: one('SELECT COUNT(DISTINCT influencer_id) n FROM quote_lines WHERE quote_id=? AND influencer_id IS NOT NULL', q.id).n,
     proposals: all('SELECT id, version FROM proposals WHERE quote_id=? ORDER BY version DESC', q.id) };
 }));
