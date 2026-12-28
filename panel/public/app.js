@@ -82,7 +82,7 @@ async function boot() { ME = await api('/me'); if (ME.user.must_change_pw) retur
 function shell(active, html) {
   // İş akışına göre gruplanmış menü
   const G = [
-    ['Günlük iş', [['today', 'Bugün'], ['ask', 'Infy’ye sor'], ['tasks', 'Yapılacaklar'], ['calendar', 'İçerik takvimi'], ['mail', 'Mail']]],
+    ['Günlük iş', [['today', 'Bugün'], ...(can('agents.use') ? [['office', 'Sanal Yönetim']] : [['ask', 'Infy’ye sor']]), ['tasks', 'Yapılacaklar'], ['calendar', 'İçerik takvimi'], ['mail', 'Mail']]],
     ['Satış', [['brands', 'Markalar'], ['influencers', 'Influencer havuzu'], ['shortlists', 'Kısa listeler'], ['quotes', 'Teklifler'], ['watch', 'Marka / profil inceleme'], ['assistant', 'Infy Asistan']]],
     ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['posts', 'Paylaşım takvimi'], ['reports', 'Raporlar']]],
     ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('finance.r') ? [['cash', 'Kasa ve Bankalar'], ['receivables', 'Tahsilat takibi']] : []), ...(can('finance.r') && can('inf.cost') ? [['profit', 'Kârlılık']] : []), ...(can('finance.r') && can('inf.cost') ? [['ledger', 'Gelir / Gider']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
@@ -149,6 +149,7 @@ function navParent() {
   const { page, id } = ROUTE_PAGE;
   if ((page === 'brands' || page === 'influencers') && id) return [`#/${page}`, page === 'brands' ? 'Markalar' : 'Influencer havuzu'];
   if (page === 'watch' && id) return ['#/watch', 'Marka / profil inceleme'];
+  if (page === 'office' && id) return ['#/office', 'Sanal Yönetim'];
   return NAV_PARENT[page] || null;
 }
 try { history.scrollRestoration = 'manual'; } catch { /* eski tarayıcı */ }
@@ -214,7 +215,7 @@ async function route() {
   }
 }
 // Sayfa adı → çizim işlevi (işlevler aşağıda tanımlı; çağrı anında çözülür)
-const PAGES = () => ({ today, watch: watchPage, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, 'shoot-plan': shootPlanPage, legal: legalPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, receivables: receivablesPage, profit: profitPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage});
+const PAGES = () => ({ today, watch: watchPage, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, 'shoot-plan': shootPlanPage, legal: legalPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, receivables: receivablesPage, profit: profitPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage, office: officePage});
 
 const TSTAT_TR = { yapilacak: 'Yapılacak', yapiliyor: 'Yapılıyor', yapildi: 'Yapıldı' };
 function archiveCountdown(completedAt) {
@@ -4592,7 +4593,7 @@ function briefCardHtml(b) {
   return `<div class="card aicard brief" id="briefcard"><div class="row" style="margin-top:0"><h2 class="grow" style="margin:0">${ai ? esc(ai.baslik) : 'Sabah notu'}</h2>${b.ai_available ? `<button class="btn s" onclick="A.briefAI(this,true)">${ai ? 'Yenile' : 'Notu yaz'}</button>` : ''}</div>
   ${ai ? `<ol class="prio">${ai.oncelikler.map((x) => `<li><b>${esc(x.is)}</b><span class="muted"> — ${esc(x.neden)}</span></li>`).join('')}</ol>${ai.notlar?.length ? `<ul class="muted" style="margin:6px 0 0;padding-left:18px">${ai.notlar.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<p class="muted" style="margin:8px 0 0">${engineLabel(ai.engine, ai.model, 'Yapay zekâ')} · ${new Date(ai.at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}</p>`
     : b.ai_available ? '<p class="muted">Not hazırlanıyor…</p>' : `<p class="muted">${total ? `Bugün dikkat isteyen ${total} kayıt var; ayrıntılar aşağıda.` : 'Bugün sakin görünüyor.'} Claude’un sabah notu yazması için sunucuda ANTHROPIC_API_KEY tanımlı olmalı.</p>`}
-  <form class="row asknow" onsubmit="A.askFromToday(event)" style="margin-top:12px"><input name="q" class="grow" placeholder="Infy’ye sor: ör. Bu hafta kimin ödemesi var?" aria-label="Infy’ye soru"><button class="btn">Sor</button></form></div>`;
+  <form class="row asknow" onsubmit="A.askFromToday(event)" style="margin-top:12px"><input name="q" class="grow" placeholder="${can('agents.use') ? 'Sanal Yönetim’e ilet: ör. Bu hafta kimin ödemesi var?' : 'Infy’ye sor: ör. Bu hafta kimin ödemesi var?'}" aria-label="Infy’ye soru"><button class="btn">${can('agents.use') ? 'İlet' : 'Sor'}</button></form></div>`;
 }
 A.briefAI = async (btn, force) => {
   if (btn) { btn.disabled = true; btn.textContent = 'Yazılıyor…'; }
@@ -4600,7 +4601,7 @@ A.briefAI = async (btn, force) => {
   catch { const el = $('#briefcard p.muted'); if (el && el.textContent.includes('hazırlanıyor')) el.textContent = 'Not yazılamadı; “Notu yaz” ile tekrar dene.'; }
   finally { if (btn?.isConnected) { btn.disabled = false; btn.textContent = 'Yenile'; } }
 };
-A.askFromToday = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (!q) return; sessionStorage.askq = q; location.hash = '#/ask'; };
+A.askFromToday = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (!q) return; if (can('agents.use')) { sessionStorage.officeq = q; location.hash = '#/office'; return; } sessionStorage.askq = q; location.hash = '#/ask'; };
 
 let ASK = [];
 async function askPage() {
@@ -4666,5 +4667,294 @@ A.digestCopy = async () => { const d = window._digest; if (!d) return; try { awa
 // Mail ayıklama
 const TRI_CLS = { 'teklif talebi': 'ustunde', 'revize / geri bildirim': 'ortalama', onay: 'ortalama', 'ödeme / fatura': 'altinda' };
 A.mailTriage = async (btn, ids) => { btn.disabled = true; btn.textContent = 'Ayıklanıyor…'; try { const r = await api('/gmail/triage', { body: { thread_ids: ids } }); toast(r.processed ? `${r.processed} mail ayıklandı` : 'Yeni mail yok'); route(); } finally { if (btn.isConnected) btn.disabled = false; } };
+
+// ---------- Sanal Yönetim: toplantı masası, komut (yazı/ses), mevcut durum, onaylar, fatura sihirbazı, ajan profili ----------
+const canOffice = () => can('agents.use');
+const AG_ST = { musait: ['Müsait', 'ok'], calisiyor: ['Çalışıyor', 'run'], onay: ['Onayını bekliyor', 'wait'], bilgi: ['Senden bilgi bekliyor', 'ask'], sorun: ['Sorunla karşılaştı', 'err'] };
+const TASK_ST = { sirada: 'Sırada', calisiyor: 'Çalışıyor', bilgi_bekliyor: 'Bilgi bekliyor', onay_bekliyor: 'Onay bekliyor', tamam: 'Tamamlandı', hata: 'Hata', reddedildi: 'Reddedildi' };
+const CMD_ST = { analiz: 'CEO analiz ediyor', calisiyor: 'Ajanlar çalışıyor', denetim: 'CEO denetliyor', tamam: 'Tamamlandı', hata: 'Hata' };
+const AG_KAPSAM = { ozet: 'Genel özet', markalar: 'Markalar', finans: 'Finans özeti ve açık faturalar', odemeler: 'Influencer ödemeleri', teklifler: 'Teklifler', reddedilen: 'Reddedilen teklifler', kampanyalar: 'Kampanyalar', icerikler: 'Kampanya içerikleri', haklar: 'Kullanım hakları', influencerlar: 'Influencer havuzu', raporlar: 'Raporlar', gorevler: 'Yapılacaklar', cekimler: 'Çekim takvimi', sozlesmeler: 'Sözleşmeler', basvurular: 'Başvurular', izleme: 'Marka / profil inceleme', mailler: 'Ayıklanan mailler', sistem: 'Entegrasyon durumu ve işlem geçmişi', ajanlar: 'Ajan kullanım istatistikleri' };
+const TASLAK_TR = { mail: 'Mail', mesaj: 'Mesaj', metin: 'Metin', brief: 'Brief', senaryo: 'Senaryo', sozlesme: 'Sözleşme', diger: 'Taslak' };
+const usd = (n) => (n == null ? '—' : '$' + Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 3 : 2 }));
+const tok = (n) => (n == null ? '—' : n >= 1e6 ? (n / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' milyon' : n >= 1e3 ? (n / 1e3).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' bin' : String(n));
+const ago = (iso) => { if (!iso) return ''; const s = (Date.now() - Date.parse(iso)) / 1000; return s < 60 ? 'az önce' : s < 3600 ? Math.round(s / 60) + ' dk önce' : s < 86400 ? Math.round(s / 3600) + ' sa önce' : new Date(iso).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }); };
+let OF = null; // son /agents yanıtı
+const agOf = (k) => OF?.agents.find((a) => a.key === k) || { key: k, ad: k, unvan: '', emoji: '•' };
+const agChip = (k, st) => { const a = agOf(k); return `<a class="agchip ${st ? 'st-' + st : ''}" href="#/office/${esc(k)}" title="${esc(a.unvan)}"><span aria-hidden="true">${a.emoji}</span>${esc(a.ad)}</a>`; };
+
+function seatHtml(a) {
+  const [lbl, cls] = AG_ST[a.status] || AG_ST.musait;
+  return `<a class="seat st-${cls} ${a.key === 'ceo' ? 'ceo' : ''}" href="#/office/${esc(a.key)}" aria-label="${esc(a.ad)}, ${esc(a.unvan)}: ${lbl}">
+    <span class="sav" aria-hidden="true">${a.emoji}<i class="sdot"></i></span><span class="sname"><b>${esc(a.ad)}</b><small>${esc(a.unvan)}</small><em>${lbl}</em></span></a>`;
+}
+function tableTopHtml(r) {
+  const live = r.commands.find((c) => ['analiz', 'calisiyor', 'denetim'].includes(c.status));
+  const c = live || r.commands[0];
+  const budget = `<div class="tbudget">Bu ay ${usd(r.budget.month_usd)} / ${usd(r.budget.cap_usd)} yapay zekâ bütçesi</div>`;
+  if (!c) return `<div class="tidle"><b>Masa hazır.</b><span>Ne yapılacağını yaz ya da söyle; CEO ilgili ajana yönlendirsin.</span></div>${budget}`;
+  const tasks = c.tasks.filter((t) => t.agent !== 'ceo');
+  return `<div class="tagenda"><span class="tlbl">${live ? 'Gündemde' : 'Son komut'} · ${esc(CMD_ST[c.status] || c.status)}${live ? ' <i class="spin" aria-hidden="true"></i>' : ''}</span>
+    <p class="tcmd">“${esc(c.text.length > 160 ? c.text.slice(0, 157) + '…' : c.text)}”</p>
+    ${c.plan?.yanit ? `<p class="tceo">👑 ${esc(c.plan.yanit)}</p>` : ''}
+    ${tasks.length ? `<div class="tchips">${tasks.map((t) => agChip(t.agent, t.status === 'calisiyor' || t.status === 'sirada' ? 'run' : t.status === 'hata' ? 'err' : t.status === 'onay_bekliyor' || t.status === 'bilgi_bekliyor' ? 'wait' : 'ok')).join('')}</div>` : ''}
+    ${c.status === 'hata' && c.error ? `<p class="terr">${esc(c.error)}</p>` : ''}</div>${budget}`;
+}
+function tableHtml(r) {
+  const by = (p) => r.agents.filter((a) => a.seat.startsWith(p)).sort((a, b) => +a.seat.split('-')[1] - +b.seat.split('-')[1]);
+  const ceo = r.agents.find((a) => a.seat === 'bas');
+  return `<div class="otable">
+    <div class="ohead">${seatHtml(ceo)}</div>
+    <div class="oside l" aria-label="Masanın solu">${by('sol').map(seatHtml).join('')}</div>
+    <div class="oboard" id="oftop">${tableTopHtml(r)}</div>
+    <div class="oside r" aria-label="Masanın sağı">${by('sag').map(seatHtml).join('')}</div>
+    <div class="ofoot">${by('ayak').map(seatHtml).join('')}</div></div>`;
+}
+
+// Ajan çıktısı
+function agOutHtml(o) {
+  if (!o) return '';
+  const list = (t, xs) => (xs?.length ? `<b class="osub">${t}</b><ul>${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  return `${o.yanit ? `<div class="oyanit">${mdLite(o.yanit)}</div>` : ''}${list('Bulgular', o.bulgular)}${list('Öneriler', o.oneriler)}
+    ${o.hedefler?.length ? `<b class="osub">Hedefler</b><table class="otbl"><tbody>${o.hedefler.map((h) => `<tr><td>${esc(h.baslik)}</td><td><b>${esc(h.deger)}</b></td></tr>`).join('')}</tbody></table>` : ''}
+    ${o.eksik_bilgi?.length ? `<p class="muted" style="margin:6px 0"><b>Eksik bilgi:</b> ${o.eksik_bilgi.map(esc).join(' · ')}</p>` : ''}
+    ${o.baglantilar?.length ? `<div class="row" style="margin-top:6px">${o.baglantilar.map((b) => `<a class="pill" href="#/${LINK[b.tur]}/${+b.id}">${esc(b.ad)}</a>`).join('')}</div>` : ''}
+    ${o.oz_degerlendirme ? `<p class="muted oself">Öz değerlendirme: ✓ ${esc(o.oz_degerlendirme.guclu)}${o.oz_degerlendirme.eksik ? ` · △ ${esc(o.oz_degerlendirme.eksik)}` : ''}</p>` : ''}`;
+}
+function auditHtml(d) {
+  if (!d) return '';
+  const list = (t, xs, cls) => (xs?.length ? `<div class="${cls}"><b>${t}</b><ul>${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '');
+  return `<div class="oaudit"><div class="row" style="margin:0"><b class="grow">👑 CEO denetimi</b></div><p style="margin:4px 0 8px">${esc(d.genel)}</p>
+    ${list('Hatalar', d.hatalar, 'aerr')}${list('Tutarsızlıklar', d.tutarsizliklar, 'awarn')}
+    ${d.strateji ? `<b class="osub">Ortak strateji</b><div>${mdLite(d.strateji)}</div>` : ''}${list('Sonraki adımlar', d.sonraki_adimlar, '')}
+    ${d.ajan_notlari?.length ? `<div class="ascores">${d.ajan_notlari.map((n) => `<span title="${esc(n.not)}">${agChip(n.ajan)} <b>${n.puan}</b></span>`).join('')}</div>` : ''}</div>`;
+}
+function cmdRowHtml(c) {
+  const tasks = c.tasks.filter((t) => t.kind !== 'yonlendirme' && t.kind !== 'denetim');
+  const cost = c.tasks.reduce((s, t) => s + (t.cost_usd || 0), 0);
+  const live = ['analiz', 'calisiyor', 'denetim'].includes(c.status);
+  return `<details class="ocmd ${live ? 'live' : ''} ${c.status === 'hata' ? 'bad' : ''}" data-id="${c.id}" ontoggle="A.ofCmdOpen(this)">
+    <summary><span class="ocmdt">${c.source === 'ses' ? '🎤 ' : ''}${esc(c.text.length > 120 ? c.text.slice(0, 117) + '…' : c.text)}</span>
+      <span class="ocmdm">${tasks.map((t) => agChip(t.agent, t.status === 'calisiyor' || t.status === 'sirada' ? 'run' : t.status === 'hata' ? 'err' : t.status === 'tamam' ? 'ok' : t.status === 'reddedildi' ? '' : 'wait')).join('')}
+      <span class="muted">${esc(CMD_ST[c.status] || c.status)}${live ? ' <i class="spin" aria-hidden="true"></i>' : ''} · ${ago(c.created_at)}${cost ? ' · ' + usd(cost) : ''}</span></span></summary>
+    <div class="ocmdb">${c.review ? auditHtml(c.review) : c.error ? `<p class="terr">${esc(c.error)}</p>` : ''}<div class="ocmdx muted">Ayrıntılar yükleniyor…</div></div></details>`;
+}
+A.ofCmdOpen = async (el) => {
+  if (!el.open || el.dataset.loaded) return;
+  const d = await api('/agents/commands/' + el.dataset.id, { keep: true }); el.dataset.loaded = 1;
+  const box = el.querySelector('.ocmdx'); box.classList.remove('muted');
+  box.innerHTML = d.tasks.filter((t) => t.kind === 'is' || t.kind === 'fatura').map((t) => `<div class="otask"><div class="row" style="margin:0">${agChip(t.agent)}<b class="grow">${esc(t.title || '')}</b><span class="pill ${t.status === 'hata' ? 'bad' : ''}">${esc(TASK_ST[t.status] || t.status)}</span>${t.score != null ? `<span class="pill" title="${esc(t.ceo_note || '')}">CEO ${t.score}/100</span>` : ''}<span class="muted">${t.tokens ? tok(t.tokens) + ' token · ' + usd(t.cost_usd) : ''}</span></div>
+    ${t.kind === 'is' && typeof t.instruction === 'string' ? `<p class="muted" style="margin:4px 0">Talimat: ${esc(t.instruction)}</p>` : ''}
+    ${t.error ? `<p class="terr">${esc(t.error)} <button class="btn s" onclick="A.ofRetry(${t.id})">Tekrar dene</button></p>` : ''}${t.kind === 'is' ? agOutHtml(t.output) : t.output?.ozet ? `<p>${esc(t.output.ozet)}</p>` : ''}
+    ${t.ceo_note ? `<p class="oceonote">👑 ${esc(t.ceo_note)}</p>` : ''}</div>`).join('') || '<p class="muted">Ajan işi yok.</p>';
+};
+A.ofRetry = async (id) => { await api(`/agents/tasks/${id}/retry`, { body: {} }); toast('Yeniden çalışıyor'); ofPoll(true); };
+
+// Onay kartları
+function apprHtml(x) {
+  const p = x.payload || {}; const who = agChip(x.agent);
+  const btns = (extra = '') => `<div class="row oabtn">${extra}<button class="btn s" onclick="A.ofReject(${x.id},this)">Reddet</button></div>`;
+  if (x.kind === 'fatura') {
+    const pl = p.plan || {};
+    return `<article class="oappr inv" data-k="a${x.id}"><div class="row" style="margin:0">${who}<b class="grow">${esc(x.title)}</b><span class="pill">Fatura taslağı</span></div>
+      <table class="otbl"><tbody><tr><td>Paraşüt carisi</td><td>${esc(p.contact_name)}</td></tr><tr><td>Açıklama</td><td>${esc(p.description)}</td></tr><tr><td>Tarih / vade</td><td>${esc(p.issue_date)}${p.due_date ? ' → ' + esc(p.due_date) : ''}</td></tr>
+      <tr><td>KDV hariç</td><td>${money(pl.net, pl.currency)}</td></tr><tr><td>KDV %${pl.vat_rate}</td><td>${money(pl.vat, pl.currency)}</td></tr>
+      ${pl.withholding_rate ? `<tr><td>Tevkifat 3/10 (625 Ticari reklam)</td><td>−${money(pl.vat_withheld, pl.currency)}</td></tr>` : '<tr><td>Tevkifat</td><td>Yok</td></tr>'}
+      <tr class="tot"><td>Tahsil edilecek</td><td>${money(pl.payable, pl.currency)}</td></tr></tbody></table>
+      <details><summary class="muted">Kalemler (${(pl.items || []).length})</summary><table class="otbl"><tbody>${(pl.items || []).map((i) => `<tr><td>${esc(i.description)}</td><td>${i.quantity} × ${money(i.unit_price, pl.currency)}</td></tr>`).join('')}</tbody></table></details>
+      ${btns(`<button class="btn p s" onclick="A.ofApprove(${x.id},this)">Onayla ve Paraşüt’te kes</button>`)}</article>`;
+  }
+  if (x.kind === 'gorev') return `<article class="oappr" data-k="a${x.id}"><div class="row" style="margin:0">${who}<span class="pill">Görev önerisi</span></div><p style="margin:6px 0"><b>${esc(p.baslik || x.title)}</b></p>
+    ${btns(`<label class="muted" style="display:flex;gap:6px;align-items:center">Son tarih <input type="date" id="gd${x.id}" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(p.son_tarih || '') ? p.son_tarih : '')}"></label><button class="btn p s" onclick="A.ofApprove(${x.id},this)">Yapılacaklar’a ekle</button>`)}</article>`;
+  if (x.kind === 'soru') return `<article class="oappr ask" data-k="a${x.id}"><div class="row" style="margin:0">${who}<span class="pill">Soru</span></div><p style="margin:6px 0"><b>${esc(p.soru || x.title)}</b>${p.teklif_id ? ` <a href="#/quote/${+p.teklif_id}" class="muted">teklif #${+p.teklif_id}</a>` : ''}</p>
+    <form class="row" onsubmit="A.ofAnswer(event,${x.id})"><textarea name="a" class="grow" rows="2" placeholder="Cevabın…" required></textarea><button class="btn p s">Cevapla</button></form></article>`;
+  return `<article class="oappr" data-k="a${x.id}"><div class="row" style="margin:0">${who}<b class="grow">${esc(x.title)}</b><span class="pill">${esc(TASLAK_TR[p.tur] || 'Taslak')}</span></div>
+    ${p.alici ? `<p class="muted" style="margin:4px 0">Alıcı: ${esc(p.alici)}</p>` : ''}<details class="odraft"><summary>Metni göster</summary><pre>${esc(p.icerik)}</pre></details>
+    ${btns(`<button class="btn s" onclick="A.ofCopy(${x.id})">Kopyala</button><button class="btn p s" onclick="A.ofApprove(${x.id},this)">Onayla</button>`)}</article>`;
+}
+A.ofCopy = async (id) => { const x = [...(OF?.approvals || []), ...(window._agp?.approvals || [])].find((a) => a.id === id); try { await navigator.clipboard.writeText([x.payload.baslik, x.payload.icerik].filter(Boolean).join('\n\n')); toast('Kopyalandı — göndermeden önce kontrol et'); } catch { toast('Kopyalanamadı'); } };
+A.ofApprove = async (id, btn, force) => {
+  btn.disabled = true;
+  const body = { force: !!force }; const d = $('#gd' + id); if (d) body.due_date = d.value;
+  try { const r = await api(`/agents/approvals/${id}/approve`, { body }); toast(r.result?.invoice_no ? `Paraşüt’te fatura kesildi: ${r.result.invoice_no}` : r.result?.task_id ? 'Yapılacaklar’a eklendi' : 'Onaylandı'); if (r.result?.warning) toast(r.result.warning, 6000); ofReload(); }
+  catch (e) { btn.disabled = false; if (e.data?.duplicate && confirm(e.message)) return A.ofApprove(id, btn, true); }
+};
+A.ofReject = async (id, btn) => { const reason = prompt('Neden reddediyorsun? (ajan bundan ders çıkarır; boş bırakabilirsin)'); if (reason === null) return; btn.disabled = true; await api(`/agents/approvals/${id}/reject`, { body: { reason } }); toast('Reddedildi'); ofReload(); };
+A.ofAnswer = async (e, id) => { e.preventDefault(); const b = e.target.querySelector('button'); b.disabled = true; try { const r = await api(`/agents/approvals/${id}/answer`, { body: { answer: e.target.a.value } }); toast(r.follow_task ? 'Cevaplandı; ajan devam ediyor' : 'Cevaplandı'); ofReload(); } catch { b.disabled = false; } };
+
+// Finans Direktörü: fatura sihirbazı (marka → teklif → açıklama, tevkifat, cari → onaya sun)
+const INV = {};
+function invWizHtml(t) {
+  return `<article class="oappr inv wiz" data-k="w${t.id}" id="iw${t.id}"><div class="row" style="margin:0">${agChip('felix')}<b class="grow">Fatura kesmek için bilgi bekliyor</b><button class="btn s" onclick="A.invCancel(${t.id})">Vazgeç</button></div>
+    <div class="iwb muted">Teklifler yükleniyor…</div></article>`;
+}
+async function invLoad(taskId, q, brandId) {
+  const el = $(`#iw${taskId} .iwb`); if (!el) return;
+  const s = (INV[taskId] ||= {});
+  const r = await api(`/agents/invoice/${taskId}/options?` + new URLSearchParams({ ...(q != null ? { q } : {}), ...(brandId ? { brand_id: brandId } : {}) }), { keep: true });
+  s.opt = r; el.classList.remove('muted');
+  el.innerHTML = `<p style="margin:6px 0">Hangi firmaya, hangi teklife göre keselim?</p>
+    <form class="row" onsubmit="event.preventDefault();A.invSearch(${taskId},this.q.value)"><input name="q" class="grow" value="${esc(q ?? r.marka_arama)}" placeholder="Marka adı"><button class="btn s">Ara</button></form>
+    ${r.brands.length > 1 || (!r.brand_id && r.brands.length) ? `<div class="row">${r.brands.map((b) => `<button class="btn s ${b.id === r.brand_id ? 'p' : ''}" onclick="A.invBrand(${taskId},${b.id})">${esc(b.name)}</button>`).join('')}</div>` : ''}
+    ${!r.brands.length ? `<label class="muted">Marka bulunamadı; listeden seç <select onchange="A.invBrand(${taskId},this.value)"><option value="">Seç…</option>${r.all_brands.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>` : ''}
+    ${r.brand ? `<b class="osub">${esc(r.brand.name)} teklifleri</b>${r.quotes.length ? `<div class="iwq">${r.quotes.map((x) => `<label class="iwqr ${x.hata ? 'dis' : ''}"><input type="radio" name="iwq${taskId}" value="${x.id}" ${x.hata ? 'disabled' : ''} onchange="A.invQuote(${taskId},${x.id})">
+      <span class="grow"><b>${esc(x.paket || 'Teklif')}</b> v${x.surum}${x.son_surum ? '' : ' <span class="muted">(eski sürüm)</span>'} · <span class="muted">${esc(x.durum)} · ${esc(x.tarih)}</span>${x.faturali ? ` <span class="pill bad">Faturası kesilmiş</span>` : ''}${x.hata ? `<br><small class="muted">${esc(x.hata)}</small>` : ''}</span><b>${x.net != null ? money(x.net, x.para) : ''}</b></label>`).join('')}</div>` : '<p class="muted">Bu markanın teklifi yok.</p>'}` : ''}
+    <div class="iwp" id="iwp${taskId}"></div>`;
+}
+A.invSearch = (t, q) => invLoad(t, q);
+A.invBrand = (t, id) => id && invLoad(t, INV[t]?.opt?.marka_arama, +id);
+A.invQuote = async (t, qid) => { const s = INV[t]; s.quote = qid; s.wh = undefined; await invPreview(t); };
+async function invPreview(t) {
+  const s = INV[t]; const box = $('#iwp' + t); if (!box) return;
+  const vat = s.vat ?? '';
+  const r = await api(`/agents/invoice/${t}/preview?` + new URLSearchParams({ quote_id: s.quote, withholding: s.wh ? '30' : '0', vat_rate: vat }), { keep: true });
+  s.pv = r; const pl = r.plan; s.vat = pl.vat_rate;
+  const keep = (id, d) => $('#' + id)?.value ?? d;
+  box.innerHTML = `<table class="otbl"><tbody>${pl.items.map((i) => `<tr><td>${esc(i.description)}</td><td>${i.quantity} × ${money(i.unit_price, pl.currency)}</td></tr>`).join('')}
+    ${pl.discount ? `<tr><td>İndirim</td><td>−${money(pl.discount, pl.currency)}</td></tr>` : ''}</tbody></table>
+    ${r.previous.length ? `<div class="warn" style="margin:8px 0">Bu teklif için ${r.previous.length} fatura kesilmiş (son: ${new Date(r.previous[0].created_at).toLocaleDateString('tr-TR')}). Yeniden keseceksen onayda ayrıca sorulur.</div>` : ''}
+    <div class="form iwf">
+      <label>Fatura açıklaması<input id="iwd${t}" value="${esc(keep('iwd' + t, r.description))}" maxlength="250"></label>
+      <fieldset class="iwwh"><legend>Tevkifat var mı?</legend>
+        <label><input type="radio" name="iwh${t}" ${s.wh === true ? 'checked' : ''} onchange="A.invWh(${t},true)"> Var — 3/10, 625 Ticari reklam hizmetleri</label>
+        <label><input type="radio" name="iwh${t}" ${s.wh === false ? 'checked' : ''} onchange="A.invWh(${t},false)"> Yok</label></fieldset>
+      <label>KDV<select id="iwv${t}" onchange="A.invVat(${t},this.value)">${[20, 10, 1, 0].map((v) => `<option value="${v}" ${v === pl.vat_rate ? 'selected' : ''}>%${v}</option>`).join('')}</select></label>
+      <label>Fatura tarihi<input type="date" id="iwi${t}" value="${esc(keep('iwi' + t, new Date().toISOString().slice(0, 10)))}"></label>
+      <label>Vade<input type="date" id="iwu${t}" value="${esc(keep('iwu' + t, ''))}"></label>
+      <label>Paraşüt carisi${r.parasut.connected ? `<select id="iwc${t}"><option value="">Seç…</option>${r.parasut.contacts.map((c) => `<option value="${esc(c.external_id)}" ${c.external_id === (keep('iwc' + t, r.parasut.suggested_contact)) ? 'selected' : ''}>${esc(c.name)}${c.tax_number ? ' · ' + esc(c.tax_number) : ''}</option>`).join('')}</select>` : '<span class="warn" style="display:block">Paraşüt bağlı değil (Ayarlar › Entegrasyonlar).</span>'}</label>
+    </div>
+    <table class="otbl tots"><tbody><tr><td>KDV hariç</td><td>${money(pl.net, pl.currency)}</td></tr><tr><td>KDV %${pl.vat_rate}</td><td>${money(pl.vat, pl.currency)}</td></tr>
+      ${pl.withholding_rate ? `<tr><td>Tevkifat 3/10 (625)</td><td>−${money(pl.vat_withheld, pl.currency)}</td></tr>` : ''}<tr class="tot"><td>${pl.withholding_rate ? 'Tahsil edilecek' : 'Genel toplam'}</td><td>${money(pl.payable, pl.currency)}</td></tr></tbody></table>
+    <div class="row"><button class="btn p" onclick="A.invDraft(${t},this)">Taslağı onaya sun</button><span class="muted">Onaylamadan Paraşüt’e hiçbir şey gitmez.</span></div>`;
+}
+A.invWh = (t, v) => { INV[t].wh = v; invPreview(t); };
+A.invVat = (t, v) => { INV[t].vat = v; invPreview(t); };
+A.invDraft = async (t, btn) => {
+  const s = INV[t];
+  if (s.wh === undefined) return toast('Tevkifat var mı, yok mu seç');
+  btn.disabled = true;
+  try { await api(`/agents/invoice/${t}/draft`, { body: { quote_id: s.quote, description: $('#iwd' + t).value, withholding: s.wh, vat_rate: s.vat, issue_date: $('#iwi' + t).value, due_date: $('#iwu' + t).value, contact_external_id: $('#iwc' + t)?.value } }); toast('Taslak onayına sunuldu'); delete INV[t]; ofReload(); }
+  catch { btn.disabled = false; }
+};
+A.invCancel = async (t) => { if (!confirm('Bu fatura işi iptal edilsin mi?')) return; await api(`/agents/invoice/${t}/cancel`, { body: {} }); delete INV[t]; ofReload(); };
+A.invStart = async (marka) => { const r = await api('/agents/invoice/start', { body: { marka: marka || '' } }); location.hash = '#/office'; if (ROUTE_PAGE.page === 'office' && !ROUTE_PAGE.id) ofReload(); return r; };
+
+function pendingHtml(r) {
+  const n = r.approvals.length + r.waiting.length;
+  return `<h2 class="osec">Onay bekleyenler <span class="pill">${n}</span></h2>${n ? '' : '<p class="muted">Şu an onayını bekleyen bir şey yok.</p>'}
+    ${r.waiting.filter((t) => t.kind === 'fatura').map(invWizHtml).join('')}${r.approvals.map(apprHtml).join('')}`;
+}
+const pendSig = (r) => JSON.stringify([r.approvals.map((a) => a.id), r.waiting.map((w) => w.id)]);
+function recentHtml(r) {
+  return `<h2 class="osec">Son işlemler</h2>${r.commands.length ? r.commands.map(cmdRowHtml).join('') : '<p class="muted">Henüz komut yok.</p>'}
+    ${r.recent_decisions.length ? `<details class="odec"><summary class="muted">Son kararların (${r.recent_decisions.length})</summary><ul>${r.recent_decisions.map((d) => `<li>${agChip(d.agent)} ${esc(d.title)} — <b>${d.status === 'onaylandi' ? 'onaylandı' : 'reddedildi'}</b>${d.reason ? ` <span class="muted">(${esc(d.reason)})</span>` : ''} <span class="muted">${ago(d.decided_at)}</span></li>`).join('')}</ul></details>` : ''}`;
+}
+
+async function officePage(key) {
+  if (!canOffice()) return askPage();
+  if (key) return agentProfile(key);
+  const r = await api('/agents'); OF = r;
+  shell('office', `<div class="row"><h1 class="grow" style="margin:0">Sanal Yönetim</h1><a class="btn s" href="#/ask">Hızlı soru</a></div>
+  ${r.ai.configured ? '' : '<div class="warn" style="margin:8px 0">Yapay zekâ anahtarı tanımlı değil: ajanlar çalışmaz, yalnızca Finans Direktörü’nün fatura akışı kullanılabilir (Ayarlar › Entegrasyonlar › Infy Asistan).</div>'}
+  <form id="ofcmd" class="ofcmd" autocomplete="off"><label class="sr" for="ofq">Komut</label>
+    <textarea id="ofq" name="q" rows="2" placeholder="Ne yapılmasını istiyorsun? Örn. “Roastory’ye yeni sezon için kampanya stratejisi kur” ya da “Dufy’ye fatura keselim”"></textarea>
+    <button type="button" class="ofmic" id="ofmic" onclick="A.ofMic()" aria-label="Sesle anlat" title="Sesle anlat"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 1 0-7 0v6A3.5 3.5 0 0 0 12 15Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.91V20H8.5a1 1 0 1 0 0 2h7a1 1 0 1 0 0-2H13v-2.59a6 6 0 0 0 5-5.91Z"/></svg></button>
+    <button class="btn p">Masaya ilet</button></form>
+  <p class="muted ofhint" id="ofhint">CEO komutunu analiz edip ilgili ajana verir, işler bitince denetler. Taslaklar, görevler ve faturalar onayına düşer; hiçbir şey sen onaylamadan gönderilmez.</p>
+  <div id="oftable">${tableHtml(r)}</div>
+  <div class="ostatus"><section id="ofpend" data-sig="${esc(pendSig(r))}">${pendingHtml(r)}</section><section id="ofrecent">${recentHtml(r)}</section></div>`);
+  const f = $('#ofcmd'), ta = f.q;
+  ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); f.requestSubmit(); } };
+  f.onsubmit = async (e) => { e.preventDefault(); const q = ta.value.trim(); if (!q) return; const btn = f.querySelector('.btn.p'); btn.disabled = true;
+    try { if (OFMIC.on) A.ofMic(); await api('/agents/commands', { body: { text: q, source: OFMIC.used ? 'ses' : 'yazi' } }); ta.value = ''; OFMIC.used = false; toast('CEO’ya iletildi'); ofReload(); } finally { btn.disabled = false; } };
+  for (const t of r.waiting.filter((w) => w.kind === 'fatura')) invLoad(t.id);
+  if (sessionStorage.officeq) { ta.value = sessionStorage.officeq; delete sessionStorage.officeq; f.requestSubmit(); }
+  ofPoll();
+}
+// Yalnızca değişen bölümleri yeniler (yazılan komut ve açık fatura formu korunur)
+async function ofReload() {
+  if (ROUTE_PAGE.page !== 'office') return;
+  if (ROUTE_PAGE.id) return route();
+  const r = await api('/agents', { keep: true }); if (ROUTE_PAGE.page !== 'office' || ROUTE_PAGE.id) return; OF = r;
+  const tb = $('#oftable'); if (tb) tb.innerHTML = tableHtml(r);
+  const rc = $('#ofrecent'); if (rc) { const open = [...rc.querySelectorAll('details.ocmd[open]')].map((d) => d.dataset.id); rc.innerHTML = recentHtml(r); for (const id of open) { const d = rc.querySelector(`details.ocmd[data-id="${id}"]`); if (d) d.open = true; } }
+  const pd = $('#ofpend'); const sig = pendSig(r);
+  if (pd && pd.dataset.sig !== sig) { pd.dataset.sig = sig; pd.innerHTML = pendingHtml(r); for (const t of r.waiting.filter((w) => w.kind === 'fatura')) invLoad(t.id); }
+  ofPoll();
+}
+let OFT = null;
+function ofPoll(soon) {
+  clearTimeout(OFT);
+  const busy = OF?.commands.some((c) => ['analiz', 'calisiyor', 'denetim'].includes(c.status)) || OF?.agents.some((a) => a.status === 'calisiyor');
+  if (busy || soon) OFT = setTimeout(() => (ROUTE_PAGE.page === 'office' ? ofReload() : null), soon ? 800 : 3000);
+}
+
+// Mikrofon: tarayıcının konuşma tanıma özelliği; yoksa (ya da ağ hatasında) kayıt → sunucuda yazıya çevirme
+const OFMIC = { on: false, used: false, rec: null, mr: null };
+A.ofMic = async () => {
+  const btn = $('#ofmic'), ta = $('#ofq'); if (!btn) return;
+  const set = (on, msg) => { OFMIC.on = on; btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on ? 'true' : 'false'); const h = $('#ofhint'); if (h && msg) h.textContent = msg; };
+  if (OFMIC.on) { OFMIC.rec?.stop(); if (OFMIC.mr?.state === 'recording') OFMIC.mr.stop(); return set(false, 'Dinleme durdu. Metni kontrol edip “Masaya ilet”e bas.'); }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const viaServer = async () => {
+    if (!OF?.stt_server || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('Bu tarayıcı sesle yazdırmayı desteklemiyor. Chrome ya da Safari’de dene (ya da klavyedeki mikrofonu kullan).', 6000);
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return toast('Mikrofon izni verilmedi'); }
+    const chunks = []; const mr = new MediaRecorder(stream); OFMIC.mr = mr;
+    mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    mr.onstop = async () => { stream.getTracks().forEach((t) => t.stop()); set(false, 'Yazıya çevriliyor…');
+      const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
+      const audio = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
+      try { const r = await api('/agents/transcribe', { body: { audio } }); ta.value = (ta.value ? ta.value.trimEnd() + ' ' : '') + r.text; OFMIC.used = true; set(false, 'Metni kontrol edip “Masaya ilet”e bas.'); ta.focus(); } catch { set(false, 'Ses yazıya çevrilemedi.'); } };
+    mr.start(); set(true, 'Kaydediyorum… bitince mikrofona tekrar bas.');
+  };
+  if (!SR) return viaServer();
+  const rec = new SR(); OFMIC.rec = rec; rec.lang = 'tr-TR'; rec.continuous = true; rec.interimResults = true;
+  const base = ta.value ? ta.value.trimEnd() + ' ' : ''; let finalTxt = '';
+  rec.onresult = (e) => { let interim = ''; for (let i = e.resultIndex; i < e.results.length; i++) { const t = e.results[i][0].transcript; if (e.results[i].isFinal) finalTxt += t + ' '; else interim += t; } ta.value = base + finalTxt + interim; OFMIC.used = true; };
+  rec.onerror = (e) => { set(false); if (e.error === 'not-allowed') toast('Mikrofon izni verilmedi'); else if (['network', 'service-not-allowed', 'language-not-supported'].includes(e.error)) viaServer(); };
+  rec.onend = () => { if (OFMIC.on) set(false, 'Dinleme bitti. Metni kontrol edip “Masaya ilet”e bas.'); };
+  try { rec.start(); set(true, 'Dinliyorum… konuşman yazıya dökülüyor. Bitince mikrofona tekrar bas.'); } catch { viaServer(); }
+};
+
+// ---------- Ajan profili ----------
+async function agentProfile(key) {
+  const r = await api('/agents/' + encodeURIComponent(key)); window._agp = r;
+  if (!OF) OF = await api('/agents', { keep: true });
+  const a = r.agent, s = r.stats; const [lbl, cls] = AG_ST[a.status] || AG_ST.musait;
+  const side = a.seat === 'bas' ? 'Masanın başı' : a.seat.startsWith('sag') ? `Masanın sağı, ${a.seat.split('-')[1]}. sıra` : a.seat.startsWith('sol') ? `Masanın solu, ${a.seat.split('-')[1]}. sıra` : 'Masanın ayak tarafı';
+  const rate = s.approved + s.rejected ? Math.round(s.approved / (s.approved + s.rejected) * 100) : null;
+  const trend = s.score_recent != null && s.score_before != null ? (s.score_recent > s.score_before + 2 ? ` <span class="up" title="Önceki işlerine göre">▲ ${s.score_recent - s.score_before}</span>` : s.score_recent < s.score_before - 2 ? ` <span class="down" title="Önceki işlerine göre">▼ ${s.score_before - s.score_recent}</span>` : '') : '';
+  const kv = (k, v, sub) => `<div><span>${k}</span><b>${v}</b>${sub ? `<small class="muted">${sub}</small>` : ''}</div>`;
+  const items = (xs, empty) => (xs.length ? `<ul class="agl">${xs.map((x) => `<li>${esc(x.text)} <small class="muted">${esc(x.kaynak)} · ${ago(x.at)}</small></li>`).join('')}</ul>` : `<p class="muted">${empty}</p>`);
+  shell('office', `<div class="aghead st-${cls}"><span class="agav" aria-hidden="true">${a.emoji}<i class="sdot"></i></span><div class="grow"><h1>${esc(a.ad)} <small>${esc(a.unvan)}</small></h1><p class="muted">${esc(a.dept)} · ${side} · <b class="agst">${lbl}</b> · ${a.model === 'fast' ? 'Hızlı model' : 'Ana model'}</p></div>
+    ${a.key === 'felix' && can('finance.w') ? `<button class="btn" onclick="A.invStart('')">Fatura kes</button>` : ''}</div>
+  <div class="kpi mtkpi agkpi">${kv('Tamamlanan iş', numf(s.tasks), s.errors ? s.errors + ' hata' : '')}${kv('CEO puanı', s.avg_score != null ? s.avg_score + '/100' + trend : '—', s.score_recent != null ? 'son 5 iş: ' + s.score_recent : '')}${kv('Onay oranı', rate != null ? '%' + rate : '—', `${s.approved} onay · ${s.rejected} ret${s.pending ? ' · ' + s.pending + ' bekliyor' : ''}`)}
+    ${kv('Bu ay token', tok(s.month_tokens), s.month_tasks + ' iş')}${kv('Bu ay maliyet', usd(s.month_cost_usd), 'tahmini')}${kv('Toplam', tok(s.tokens_in + s.tokens_out) + ' token', usd(s.cost_usd))}</div>
+  ${a.key !== 'ceo' ? `<form class="ofcmd" onsubmit="A.agGive(event,'${esc(a.key)}')"><textarea name="q" rows="2" placeholder="${esc(a.ad)}’a doğrudan görev ver…" ${r.ai ? '' : 'disabled'}></textarea><button class="btn p" ${r.ai ? '' : 'disabled'}>Görevi ver</button></form>` : ''}
+  <div class="agcols">
+    <section><h2 class="osec">Mevcut işleri</h2>${r.current.length ? r.current.map((t) => `<div class="otask"><b>${esc(t.title || '')}</b> <span class="pill">${esc(TASK_ST[t.status] || t.status)}</span> <span class="muted">${ago(t.created_at)}</span>${t.status === 'bilgi_bekliyor' ? ' · <a href="#/office">Masada tamamla</a>' : ''}</div>`).join('') : '<p class="muted">Şu an üzerinde iş yok.</p>'}
+      ${r.approvals.length ? `<h2 class="osec">Onayını bekleyenler</h2>${r.approvals.map(apprHtml).join('')}` : ''}
+      <h2 class="osec">Geçmiş işleri</h2>${r.history.length ? r.history.map((t) => `<details class="ocmd" ontoggle="A.agTask(this,${t.id})"><summary><span class="ocmdt">${esc(t.title || '')}</span><span class="ocmdm"><span class="pill ${t.status === 'hata' ? 'bad' : ''}">${esc(TASK_ST[t.status] || t.status)}</span>${t.score != null ? `<span class="pill">CEO ${t.score}</span>` : ''}<span class="muted">${ago(t.created_at)}${t.tokens ? ' · ' + tok(t.tokens) + ' token · ' + usd(t.cost_usd) : ''}</span></span></summary><div class="ocmdb muted">Yükleniyor…</div></details>`).join('') : '<p class="muted">Henüz iş yapmadı.</p>'}
+      ${r.audits?.length ? `<h2 class="osec">Son denetimleri</h2>${r.audits.map((d) => `<details class="ocmd"><summary><span class="ocmdt">${esc(d.komut || '')}</span><span class="ocmdm muted">${ago(d.at)}</span></summary><div class="ocmdb">${auditHtml(d)}</div></details>`).join('')}` : ''}
+    </section>
+    <section>
+      <h2 class="osec">Geliştiği alanlar</h2>${items(r.guclu, 'İş yaptıkça burada görünür.')}
+      <h2 class="osec">Eksik kaldığı alanlar</h2>${items(r.eksik, 'CEO denetimi ve senin retlerinden çıkar.')}
+      <h2 class="osec">Öğrendiği kurallar</h2><p class="muted" style="margin-top:-4px">Her işte uygular. CEO denetimden, sen retlerinden ve buradan ekleyebilirsin.</p>
+      ${r.lessons.length ? `<ul class="agl">${r.lessons.map((l) => `<li>${esc(l.text)} <small class="muted">${l.source === 'ceo' ? 'CEO' : 'sen'}</small> <button class="btn s ghost" onclick="A.agLessonDel(${l.id})" aria-label="Kuralı sil">×</button></li>`).join('')}</ul>` : ''}
+      <form class="row" onsubmit="A.agLesson(event,'${esc(a.key)}')"><input name="t" class="grow" placeholder="Yeni kural: örn. Mail taslaklarını “Merhaba” ile başlat" maxlength="300"><button class="btn s">Ekle</button></form>
+      <h2 class="osec">Sorumlulukları</h2><ul class="agl">${a.sorumluluk.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      ${a.devraldi.length ? `<p class="muted"><b>Devraldığı işler:</b> ${a.devraldi.map(esc).join(' · ')}</p>` : ''}
+      <h2 class="osec">Erişebildiği veriler</h2><div class="row">${a.kapsam.map((k) => `<span class="pill">${esc(AG_KAPSAM[k] || k)}</span>`).join('')}${a.maliyet ? '<span class="pill">Alış ve maliyet</span>' : ''}</div>
+      <p class="muted" style="margin-top:8px"><b>Yetki:</b> analiz, liste, taslak ve rapor kendiliğinden; mail, mesaj, görev ve fatura senin onayınla; ödeme, imza, silme ve yetki değişikliği yalnızca sende.</p>
+    </section></div>`);
+  if (r.current.some((t) => t.status === 'calisiyor' || t.status === 'sirada')) { clearTimeout(OFT); OFT = setTimeout(() => ROUTE_PAGE.page === 'office' && ROUTE_PAGE.id === key && route(), 3500); }
+}
+A.agTask = async (el, id) => { if (!el.open || el.dataset.loaded) return; const t = await api('/agents/tasks/' + id, { keep: true }); el.dataset.loaded = 1; const b = el.querySelector('.ocmdb'); b.classList.remove('muted');
+  b.innerHTML = `${t.command ? `<p class="muted" style="margin:0 0 6px">Komut: “${esc(t.command.text)}”</p>` : ''}${t.kind === 'is' && typeof t.instruction === 'string' ? `<p class="muted">Talimat: ${esc(t.instruction)}</p>` : ''}${t.error ? `<p class="terr">${esc(t.error)}</p>` : ''}
+    ${t.kind === 'denetim' ? auditHtml(t.output) : t.kind === 'yonlendirme' ? `<p>${esc(t.output?.anlasilan || '')}</p><div class="row">${(t.output?.gorevler || []).map((g) => agChip(g.ajan)).join('')}</div>` : t.kind === 'is' ? agOutHtml(t.output) : `<p>${esc(t.output?.ozet || '')}</p>`}
+    ${t.ceo_note ? `<p class="oceonote">👑 ${esc(t.ceo_note)}</p>` : ''}${t.approvals.length ? `<p class="muted">${t.approvals.map((x) => `${esc(x.title)}: ${x.status === 'bekliyor' ? 'bekliyor' : x.status === 'onaylandi' ? 'onaylandı' : 'reddedildi'}`).join(' · ')}</p>` : ''}`; };
+A.agGive = async (e, key) => { e.preventDefault(); const q = e.target.q.value.trim(); if (!q) return; const b = e.target.querySelector('button'); b.disabled = true; try { await api('/agents/commands', { body: { text: q, agent: key } }); toast('Görev verildi'); route(); } finally { b.disabled = false; } };
+A.agLesson = async (e, key) => { e.preventDefault(); const t = e.target.t.value.trim(); if (!t) return; await api(`/agents/${key}/lessons`, { body: { text: t } }); toast('Kural eklendi'); route(); };
+A.agLessonDel = async (id) => { await api('/agents/lessons/' + id, { method: 'DELETE' }); route(); };
 
 boot().catch(() => {});

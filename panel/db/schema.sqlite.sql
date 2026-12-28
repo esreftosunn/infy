@@ -87,3 +87,11 @@ CREATE INDEX IF NOT EXISTS ix_meta_insights_acc ON meta_insights(account_id, id)
 CREATE TABLE IF NOT EXISTS watch_profiles(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, platform TEXT NOT NULL DEFAULT 'instagram', handle TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'marka', name TEXT, photo_url TEXT, meta_data TEXT, meta_at TEXT, last_error TEXT, created_by INTEGER, created_at TEXT, UNIQUE(ws, platform, handle));
 CREATE TABLE IF NOT EXISTS watch_insights(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, profile_id INTEGER NOT NULL, meta_at TEXT, content TEXT NOT NULL, engine TEXT, model TEXT, created_by INTEGER, created_at TEXT);
 CREATE INDEX IF NOT EXISTS ix_watch_insights ON watch_insights(profile_id, id);
+-- Sanal Yönetim (yapay zekâ ajan masası): komutlar, ajan işleri, onay kutusu, öğrenilen kurallar
+CREATE TABLE IF NOT EXISTS agent_commands(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, text TEXT NOT NULL, source TEXT, target TEXT, status TEXT NOT NULL DEFAULT 'analiz', plan TEXT, review TEXT, error TEXT, created_by INTEGER, created_at TEXT, finished_at TEXT);
+CREATE TABLE IF NOT EXISTS agent_tasks(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, command_id INTEGER, agent TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'is', title TEXT, instruction TEXT, status TEXT NOT NULL DEFAULT 'sirada', output TEXT, error TEXT, tokens_in INTEGER, tokens_out INTEGER, cost_usd REAL, engine TEXT, model TEXT, score INTEGER, ceo_note TEXT, parent_id INTEGER, created_by INTEGER, created_at TEXT, started_at TEXT, finished_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_agent_tasks_agent ON agent_tasks(ws, agent, id);
+CREATE INDEX IF NOT EXISTS ix_agent_tasks_cmd ON agent_tasks(command_id);
+CREATE TABLE IF NOT EXISTS agent_approvals(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, task_id INTEGER, agent TEXT NOT NULL, kind TEXT NOT NULL, title TEXT, payload TEXT, status TEXT NOT NULL DEFAULT 'bekliyor', result TEXT, reason TEXT, decided_by INTEGER, decided_at TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_agent_appr ON agent_approvals(ws, status, id);
+CREATE TABLE IF NOT EXISTS agent_lessons(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, agent TEXT NOT NULL, text TEXT NOT NULL, source TEXT, task_id INTEGER, created_by INTEGER, created_at TEXT);

@@ -10,6 +10,7 @@ import { addMonths } from '../lib/features.js';
 import { callClaude, sanitizeSchema, toClaudeMessages } from '../lib/ai.js';
 import { assertPublicHttps, sniffImage, cleanLink } from '../lib/security.js';
 import { payBreakdown, methodFromTaxStatus, extraCost } from '../lib/payment_methods.js';
+import { costOf, isInvoiceAsk, AGENTS } from '../lib/agents.js';
 import { parseLedgerWorkbook, money as ledMoney, xDate } from '../lib/ledger.js';
 // Sahte Claude Messages API — gerçek ağa çıkılmaz
 const claudeReqs = [];
@@ -23,7 +24,10 @@ const claudeMock = http.createServer((req, res) => {
     if (body.model === 'reddet') return j(200, { model: body.model, stop_reason: 'refusal', content: [{ type: 'text', text: '' }] });
     const req2 = body.output_config?.format?.schema?.required || [];
     let text = 'Merhaba, talebiniz için teşekkürler.';
-    if (req2.includes('summary')) text = JSON.stringify({ requested_contents: ['5 Instagram Reels', '3 Story'], budget: 'Belirtilmedi', deadline: 'Belirtilmedi', ad_usage_rights: '6 ay Meta', questions_for_brand: ['Bütçe aralığınız nedir?'], summary: 'Yeni sezon kampanyası.' });
+    if (req2.includes('anlasilan')) text = JSON.stringify({ anlasilan: 'Roastory için strateji', yanit: 'Aras’a verdim.', gorevler: [{ ajan: 'aras', baslik: 'Strateji', talimat: 'Strateji kur' }, { ajan: 'ceo', baslik: 'x', talimat: 'x' }], fatura: { istek: false, marka: '' } });
+    else if (req2.includes('oz_degerlendirme')) text = JSON.stringify({ ozet: 'Kış serisi öneriyorum.', yanit: 'Strateji:\n- Kış menüsü', bulgular: ['Son kampanya 60 gün önce'], oneriler: ['Mikro influencer'], taslaklar: [{ tur: 'mail', baslik: 'Yeni sezon önerisi', alici: 'Marka', icerik: 'Merhaba, öneri…' }], yapilacaklar: [{ baslik: 'Ön görüşme ayarla', son_tarih: '2027-01-05' }], sorular: [{ soru: 'Teklif neden reddedildi?', teklif_id: 0 }], hedefler: [{ baslik: 'Ocak hedefi', deger: '150.000 TL' }], baglantilar: [], eksik_bilgi: [], oz_degerlendirme: { guclu: 'Veriyi kullandım', eksik: 'Rakip verisi yok' } });
+    else if (req2.includes('ajan_notlari')) text = JSON.stringify({ genel: 'Tutarlı.', strateji: '- Kış serisi', tutarsizliklar: [], hatalar: [], sonraki_adimlar: ['Mail gönder'], ajan_notlari: [{ ajan: 'aras', puan: 70, not: 'Bütçe eksik', gelisim: 'Hedefe bütçe aralığı ekle.' }] });
+    else if (req2.includes('summary')) text = JSON.stringify({ requested_contents: ['5 Instagram Reels', '3 Story'], budget: 'Belirtilmedi', deadline: 'Belirtilmedi', ad_usage_rights: '6 ay Meta', questions_for_brand: ['Bütçe aralığınız nedir?'], summary: 'Yeni sezon kampanyası.' });
     else if (req2.includes('oncelikler')) text = JSON.stringify({ baslik: 'Günaydın, bugün 3 iş öne çıkıyor', oncelikler: [{ is: 'Geciken içerikleri takip et', neden: 'Teslim tarihi geçti' }], notlar: ['Raporlarda kaydetme verisi eksik'] });
     else if (req2.includes('cevap')) text = JSON.stringify({ cevap: 'En çok izlenen üretici Ali Kahve.\n- 2 video\n- 105.000 izlenme', baglantilar: [{ tur: 'influencer', id: 1, ad: 'Ali Kahve' }] });
     else if (req2.includes('genel_tema')) text = JSON.stringify({ genel_tema: 'Kış menüsü', fikirler: [{ uretici: 'Ali Kahve', icerik_turu: 'Reels', baslik: 'İlk yudum', kanca: 'Bu kahveyi denemeden kış bitmez', akis: ['Kapı', 'Sipariş', 'İlk yudum', 'Tepki'], cekim_listesi: ['Vitrin', 'Bar', 'Fincan yakın plan'], cta: 'Kaydet ve git', hashtagler: ['#kahve'] }] });
@@ -1563,6 +1567,33 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('pm', '/finance/insights?months=12')).d.comment, null, 'influencer ödemesi içeren yorum inf.cost olmayan role gösterilmez');
   const fq = (await call('own', '/assistant', { question: 'Nakit durumum nasıl?' })).d; assert.ok(fq.answer.length > 3); assert.equal(fq.engine, 'claude');
   const trg = await call('own', '/gmail/triage', { thread_ids: ['abcdef123'] }); assert.equal(trg.s, 400); assert.match(trg.d.error, /Gmail/); // Gmail bağlı değil
+  // Sanal Yönetim: CEO yönlendirir → ajan çalışır → CEO denetler → onay kutusu
+  assert.equal(AGENTS.length, 21); assert.ok(isInvoiceAsk('Dufy’ye fatura keselim') && !isInvoiceAsk('faturaları listele'));
+  assert.equal(costOf('claude-sonnet-5-5', 1e6, 1e5), 3); assert.equal(costOf('claude-haiku-5-5', 2e6, 0), 0.2); assert.equal(costOf('bilinmeyen', 10, 10), null);
+  assert.equal((await call('pm', '/agents')).s, 403, 'Sanal Yönetim yalnızca ajans sahibine açık');
+  claudeReqs.length = 0;
+  const cmd = await call('own', '/agents/commands', { text: 'Roastory için yeni sezon stratejisi kur' }); assert.equal(cmd.s, 200, JSON.stringify(cmd.d));
+  let cd; for (let k = 0; k < 60; k++) { cd = (await call('own', '/agents/commands/' + cmd.d.id)).d; if (['tamam', 'hata'].includes(cd.status)) break; await new Promise((r) => setTimeout(r, 200)); }
+  assert.equal(cd.status, 'tamam', JSON.stringify(cd));
+  assert.equal(cd.plan.gorevler.length, 1, 'CEO kendine görev veremez'); assert.equal(cd.review.ajan_notlari[0].puan, 70);
+  const at = cd.tasks.find((t) => t.agent === 'aras'); assert.equal(at.status, 'onay_bekliyor'); assert.equal(at.score, 70); assert.ok(at.tokens > 0 && at.cost_usd > 0);
+  assert.deepEqual(cd.tasks.map((t) => t.kind), ['yonlendirme', 'is', 'denetim']);
+  const arasIn = JSON.stringify(claudeReqs.find((q) => q.body.output_config?.format?.schema?.required?.includes('oz_degerlendirme')).body.messages);
+  assert.ok(arasIn.includes('PANEL VERİSİ') && !/buy_price|\\"maliyet\\"|brut_kar|unit_cost/.test(arasIn), 'Pazarlama Direktörü alış/maliyet görmez');
+  assert.equal(claudeReqs.find((q) => q.body.output_config?.format?.schema?.required?.includes('anlasilan')).body.model, 'claude-sonnet-5-5');
+  const ag = (await call('own', '/agents')).d; assert.equal(ag.approvals.length, 3); assert.equal(ag.agents.find((a) => a.key === 'aras').status, 'onay');
+  const apG = ag.approvals.find((a) => a.kind === 'gorev'), apT = ag.approvals.find((a) => a.kind === 'taslak'), apS = ag.approvals.find((a) => a.kind === 'soru');
+  const okG = await call('own', `/agents/approvals/${apG.id}/approve`, { due_date: '2027-01-06' }); assert.equal(okG.s, 200); assert.ok(okG.d.result.task_id);
+  assert.equal((await call('own', `/agents/approvals/${apG.id}/approve`, {})).s, 409, 'aynı öneri iki kez onaylanmaz');
+  assert.equal((await call('own', `/agents/approvals/${apT.id}/reject`, { reason: 'Çok resmi' })).s, 200);
+  assert.equal((await call('own', `/agents/approvals/${apS.id}/approve`, {})).s, 400);
+  const ans = await call('own', `/agents/approvals/${apS.id}/answer`, { answer: 'Bütçe yüksek bulundu' }); assert.equal(ans.s, 200); assert.ok(ans.d.follow_task);
+  for (let k = 0; k < 60; k++) { if ((await call('own', '/agents/tasks/' + ans.d.follow_task)).d.status !== 'calisiyor' && (await call('own', '/agents/tasks/' + ans.d.follow_task)).d.status !== 'sirada') break; await new Promise((r) => setTimeout(r, 200)); }
+  const prof = (await call('own', '/agents/aras')).d; assert.equal(prof.stats.rejected, 1); assert.ok(prof.lessons.some((l) => l.source === 'ceo') && prof.lessons.some((l) => l.source === 'kullanici'));
+  assert.ok(prof.eksik.some((x) => x.kaynak === 'senin reddin')); assert.ok(prof.guclu.length >= 1);
+  assert.ok(claudeReqs.at(-1).body.system.includes('Hedefe bütçe aralığı ekle.'), 'öğrenilen kural sonraki işte uygulanır');
+  assert.equal((await call('own', '/agents/ceo')).d.audits.length >= 1, true);
+  assert.equal((await call('own', '/agents/commands', { text: 'x', agent: 'ceo' })).s, 400);
   srv.kill(); await new Promise((r) => setTimeout(r, 300)); srv = await start();
   ok('Teklif + PDF sunum birleşti (tekliften PDF sürümleri, alış korunarak revize, listede bir arada); Claude bağlantısı: kişisel API anahtarı (okuma + görev ekleme, iptal), MCP sunucusu araçları; sabah notu (günde bir), finans yorumu ve serbest finans sorusu, panelde sor (rol yetkisine göre veri), içerik fikirleri, haftalık marka özeti (maliyetsiz)');
 }
@@ -1802,6 +1833,26 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     assert.equal(POSTED.length, 1, 'onaysız ikinci fatura Paraşüt’e gitmemeli');
     const again2 = await c6(`/campaigns/${cid}/parasut/invoice`, { contact_external_id: '7', force: true }); assert.equal(again2.s, 200); assert.equal(POSTED.length, 2);
     assert.equal((await c6(`/campaigns/${cid}/parasut/invoice`)).d.drafts.length, 2);
+    // Sanal Yönetim › Finans Direktörü: komuttan fatura (teklif seç, açıklama, tevkifat 3/10 – 625, taslak → onay → Paraşüt)
+    assert.equal((await c6('/agents/commands', { text: 'Strateji kur' })).s, 503, 'anahtarsız yalnız fatura akışı');
+    const fcmd = await c6('/agents/commands', { text: 'Cari 7 Gıda firmasına fatura keselim' }); assert.equal(fcmd.s, 200, JSON.stringify(fcmd.d));
+    await new Promise((r) => setTimeout(r, 300));
+    const fst = (await c6('/agents')).d; const wt = fst.waiting.find((w) => w.kind === 'fatura'); assert.ok(wt, 'fatura işi bilgi bekliyor'); assert.equal(fst.agents.find((a) => a.key === 'felix').status, 'bilgi');
+    const fo = (await c6(`/agents/invoice/${wt.id}/options`)).d; assert.equal(fo.brand_id, bid); const fq = fo.quotes.find((x) => x.id === qid); assert.equal(fq.net, 9900); assert.ok(fq.faturali >= 1);
+    const fpv = (await c6(`/agents/invoice/${wt.id}/preview?quote_id=${qid}&withholding=30`)).d;
+    assert.equal(fpv.plan.vat, 1980); assert.equal(fpv.plan.vat_withheld, 594); assert.equal(fpv.plan.payable, 11286); assert.equal(fpv.plan.withholding_code, '625'); assert.equal(fpv.parasut.suggested_contact, '7');
+    assert.ok(!JSON.stringify(fpv).match(/1777|555|GİZLİ|unit_cost/));
+    assert.equal((await c6(`/agents/invoice/${wt.id}/draft`, { quote_id: qid, description: 'Kış', contact_external_id: '7' })).s, 400, 'tevkifat sorulmalı');
+    assert.equal((await c6(`/agents/invoice/${wt.id}/draft`, { quote_id: qid, description: '', withholding: true, contact_external_id: '7' })).s, 400, 'açıklama sorulmalı');
+    const fdr = await c6(`/agents/invoice/${wt.id}/draft`, { quote_id: qid, description: 'Kış kampanyası influencer hizmeti', withholding: true, contact_external_id: '7', issue_date: '2026-12-29' }); assert.equal(fdr.s, 200, JSON.stringify(fdr.d));
+    const nPosted = POSTED.length;
+    const fdup = await c6(`/agents/approvals/${fdr.d.approval_id}/approve`, {}); assert.equal(fdup.s, 409); assert.equal(fdup.d.duplicate, true); assert.equal(POSTED.length, nPosted, 'onaysız fatura gitmez');
+    const fok = await c6(`/agents/approvals/${fdr.d.approval_id}/approve`, { force: true }); assert.equal(fok.s, 200, JSON.stringify(fok.d)); assert.equal(POSTED.length, nPosted + 1);
+    const fsent = POSTED.at(-1); assert.equal(fsent.data.attributes.description, 'Kış kampanyası influencer hizmeti');
+    assert.ok(fsent.data.relationships.details.data.every((x) => x.attributes.vat_withholding_rate === 30 && x.attributes.vat_rate === 20));
+    assert.ok(!JSON.stringify(fsent).match(/1777|555|GİZLİ|unit_cost|buy_price/));
+    assert.equal((await c6('/agents/tasks/' + wt.id)).d.status, 'tamam');
+    assert.equal((await c6(`/agents/approvals/${fdr.d.approval_id}/approve`, { force: true })).s, 409, 'aynı taslak ikinci kez kesilmez');
     // Paraşüt carilerini markalara aktarma (fatura geçmişiyle)
     const tdb3 = new DatabaseSync(PD + '/infy.db');
     tdb3.prepare("INSERT INTO parasut_contacts(ws,external_id,name,tax_number,contact_type,raw) VALUES(1,'99','ANADOLU SOFRASI GIDA SANAYİ VE TİCARET LİMİTED ŞİRKETİ','1234567890','company',?)").run(JSON.stringify({ attributes: { account_type: 'customer', tax_office: 'Kadıköy', address: 'Moda Cad. 1', district: 'Kadıköy', city: 'İstanbul', email: 'muhasebe@anadolu.test', phone: '0216 000 00 00' } }));
@@ -1825,7 +1876,7 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
     const bd = (await c6('/brands/' + b1)).d; assert.equal(bd.billing.invoices.length, 30); assert.equal(bd.billing.totals[0].gross, 36000); assert.equal(bd.legal_name, 'Cari 1');
     const bd99 = (await c6('/brands/' + b99)).d;
     assert.equal(bd99.tax_number, '1234567890'); assert.equal(bd99.tax_office, 'Kadıköy'); assert.match(bd99.billing_address, /Moda Cad\. 1, Kadıköy, İstanbul/); assert.equal(bd99.contacts[0].email, 'muhasebe@anadolu.test');
-    assert.equal((await c6('/finance')).d.campaigns.find((x) => x.id === cid).invoiced, 9900 * 2, 'fatura geçmişi aktarımı kampanya gelirini değiştirmemeli');
+    assert.equal((await c6('/finance')).d.campaigns.find((x) => x.id === cid).invoiced, 9900 * 3, 'fatura geçmişi aktarımı kampanya gelirini değiştirmemeli (2 kampanya + 1 Sanal Yönetim faturası)');
     // Sonradan gelen (markasız) fatura eşitlemede markaya bağlanır
     const tdb4 = new DatabaseSync(PD + '/infy.db'); tdb4.prepare("UPDATE parasut_invoices SET brand_id=NULL WHERE external_id='inv5'").run(); tdb4.close();
     assert.equal((await c6('/parasut/sync', {})).s, 200);

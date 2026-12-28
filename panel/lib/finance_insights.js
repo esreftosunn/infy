@@ -200,5 +200,6 @@ Muhasebe/vergi konusunda kesin hüküm verme; gerekiyorsa mali müşavire danı�
       JSON.stringify({ soru: String(question).slice(0, 1000), ozet: JSON.parse(aiInput(d)) }), 'finans_soru', ASK_SCHEMA);
     return { answer: res.data.cevap, range: `${d.period.from} → ${d.today}`, currency: 'TRY', basis: d.findings.map((f) => ({ bulgu: f.title })), engine: res.engine };
   };
+  ctx.financeAiInput = (u, ws) => aiInput(snapshot(u, ws, 12)); // Sanal Yönetim › Finans Direktörü
   return ctx;
 }

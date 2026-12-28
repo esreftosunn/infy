@@ -27,6 +27,7 @@ import { registerAssistant } from './lib/assistant.js';
 import { registerMetaCreators } from './lib/meta_creators.js';
 import { registerMetaInsight } from './lib/meta_insight.js';
 import { registerWatch } from './lib/watch.js';
+import { registerAgents } from './lib/agents.js';
 import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, CSP_SHARE, safeFetchImage, findPageImage } from './lib/security.js';
 import { registerShares } from './lib/shares.js';
 import { registerQuoteList } from './lib/quote_list.js';
@@ -2131,11 +2132,19 @@ const PARASUT_CUR = { TRY: 'TRL', TRL: 'TRL', USD: 'USD', EUR: 'EUR', GBP: 'GBP'
 function campaignInvoicePlan(c) {
   const q = c.quote_id ? one('SELECT id, version, package_name, currency, service_fee_pct, discount, vat_pct, payment_term FROM quotes WHERE id=?', c.quote_id) : null;
   if (!q) throw new HttpErr(400, 'Kampanyanın bağlı olduğu onaylı teklif bulunamadı');
+  return quoteInvoicePlan(q, { currency: c.currency });
+}
+// Teklif sürümünden fatura planı (yalnızca SATIŞ fiyatları). withholding: KDV tevkifat oranı yüzde olarak (30 = 3/10).
+const WITHHOLDING_RATES = [20, 30, 40, 50, 70, 90, 100];
+function quoteInvoicePlan(q, { currency: cur, vat_rate: vatOverride, withholding } = {}) {
   const lines = all(`SELECT l.qty, l.unit_price, l.item_type, i.name influencer FROM quote_lines l LEFT JOIN influencers i ON i.id=l.influencer_id
     WHERE l.quote_id=? AND l.qty > 0 AND l.unit_price > 0 ORDER BY l.id`, q.id);
   if (!lines.length) throw new HttpErr(400, 'Teklifte faturalanacak kalem yok');
   const t = quoteTotals(q, lines);
-  const vat_rate = Number.isFinite(q.vat_pct) && q.vat_pct >= 0 ? q.vat_pct : 20;
+  const vat_rate = Number.isFinite(vatOverride) ? vatOverride : Number.isFinite(q.vat_pct) && q.vat_pct >= 0 ? q.vat_pct : 20;
+  if (![0, 1, 10, 20].includes(vat_rate)) throw new HttpErr(400, 'Paraşüt yalnızca %0, %1, %10 ve %20 KDV oranlarını kabul eder');
+  const wh = withholding ? Number(withholding) : 0;
+  if (wh && !WITHHOLDING_RATES.includes(wh)) throw new HttpErr(400, 'Geçersiz tevkifat oranı');
   const items = lines.map((l) => ({ description: [l.influencer, ITEM_TR[l.item_type] || l.item_type].filter(Boolean).join(' – ').slice(0, 250), quantity: l.qty, unit_price: r2(l.unit_price) }));
   if (t.fee > 0) items.push({ description: `Ajans hizmet bedeli (%${q.service_fee_pct})`, quantity: 1, unit_price: t.fee });
   const base = r2(t.subtotal + t.fee);
@@ -2143,8 +2152,10 @@ function campaignInvoicePlan(c) {
   if (discount < 0 || discount >= base) throw new HttpErr(400, 'Teklifteki indirim tutarı geçersiz');
   const discount_pct = discount ? Math.round(discount / base * 100 * 1e6) / 1e6 : 0;
   const net = r2(base - discount), vat = r2(net * vat_rate / 100);
-  const currency = c.currency || q.currency || 'TRY';
-  return { quote: { id: q.id, version: q.version, package_name: q.package_name }, currency, parasut_currency: PARASUT_CUR[currency] || null, items, subtotal: base, discount, discount_pct, net, vat_rate, vat, total: r2(net + vat) };
+  const currency = cur || q.currency || 'TRY';
+  const vat_withheld = wh ? r2(vat * wh / 100) : 0;
+  return { quote: { id: q.id, version: q.version, package_name: q.package_name }, currency, parasut_currency: PARASUT_CUR[currency] || null, items, subtotal: base, discount, discount_pct, net, vat_rate, vat, total: r2(net + vat),
+    withholding_rate: wh || 0, withholding_code: wh === 30 ? '625' : null, vat_withheld, payable: r2(net + vat - vat_withheld) };
 }
 function parasutInvoiceInfo(ws, c) {
   const conn = one('SELECT company_id, last_sync_at FROM parasut_connections WHERE ws=?', ws);
@@ -2178,13 +2189,18 @@ R('POST', '/api/campaigns/:id/parasut/invoice', async ({ u, ws, p, body }) => {
   const prev = one('SELECT external_id, created_at FROM parasut_invoice_drafts WHERE ws=? AND campaign_id=? ORDER BY id DESC LIMIT 1', ws, c.id);
   if (prev && !body.force) throw new HttpErr(409, `Bu kampanya için ${new Date(prev.created_at).toLocaleDateString('tr-TR')} tarihinde Paraşüt’te fatura oluşturuldu. Yine de yeni bir fatura açılsın mı?`, { duplicate: true });
   const description = String(body.description || `${c.name}${plan.quote.package_name ? ' – ' + plan.quote.package_name : ''}`).slice(0, 250);
+  return postParasutSalesInvoice(u, ws, { plan, contact, description, issue_date, due_date, campaign_id: c.id, brand_id: c.brand_id });
+});
+// Paraşüt'te satış faturası açar (resmileştirme Paraşüt'te yapılır), panelde gelir kaydına ve teklif/kampanyaya bağlar.
+async function postParasutSalesInvoice(u, ws, { plan, contact, description, issue_date, due_date, campaign_id = null, brand_id = null }) {
+  if (!plan.parasut_currency) throw new HttpErr(400, `Paraşüt bu para birimini desteklemiyor: ${plan.currency}`);
   const { access, conn } = await getParasutAccessToken(ws);
   const cfg = parasutCfg();
   const payload = { data: { type: 'sales_invoices', attributes: { item_type: 'invoice', description, issue_date, ...(due_date ? { due_date } : {}), currency: plan.parasut_currency },
     relationships: {
       contact: { data: { id: contact.external_id, type: 'contacts' } },
       details: { data: plan.items.map((it) => ({ type: 'sales_invoice_details', attributes: { quantity: it.quantity, unit_price: it.unit_price, vat_rate: plan.vat_rate, description: it.description,
-        ...(plan.discount_pct ? { discount_type: 'percentage', discount_value: plan.discount_pct } : {}) } })) },
+        ...(plan.discount_pct ? { discount_type: 'percentage', discount_value: plan.discount_pct } : {}), ...(plan.withholding_rate ? { vat_withholding_rate: plan.withholding_rate } : {}) } })) },
     } } };
   const r = await fetch(`${cfg.apiBase}/${encodeURIComponent(conn.company_id)}/sales_invoices?include=contact`, {
     method: 'POST', headers: { Authorization: 'Bearer ' + access, Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -2207,14 +2223,14 @@ R('POST', '/api/campaigns/:id/parasut/invoice', async ({ u, ws, p, body }) => {
     run(`INSERT INTO parasut_invoices(ws,external_id,invoice_no,description,issue_date,due_date,currency,net_total,gross_total,remaining,contact_external_id,contact_name,raw,synced_at)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(ws,external_id) DO NOTHING`,
       ws, ext, invoice_no, description, issue_date, due_date, plan.currency, pnet, ptotal, inv.remaining, contact.external_id, contact.name, JSON.stringify(d.data), ts);
-    const link = linkParasutInvoice(u, ws, inv, c.id, c.brand_id, 1);
-    run('INSERT INTO parasut_invoice_drafts(ws,campaign_id,quote_id,external_id,net_total,currency,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)', ws, c.id, plan.quote.id, ext, pnet, plan.currency, u.id, ts);
+    const link = linkParasutInvoice(u, ws, inv, campaign_id, brand_id, 1);
+    run('INSERT INTO parasut_invoice_drafts(ws,campaign_id,quote_id,external_id,net_total,currency,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)', ws, campaign_id, plan.quote.id, ext, pnet, plan.currency, u.id, ts);
     db.exec('COMMIT');
-    audit(u, ws, 'paraşüt taslak fatura', 'finans', link.finance_entry_id, { campaign_id: c.id, quote_id: plan.quote.id, external_id: ext, net: pnet, items: plan.items.length });
+    audit(u, ws, 'paraşüt taslak fatura', 'finans', link.finance_entry_id, { campaign_id, quote_id: plan.quote.id, external_id: ext, net: pnet, items: plan.items.length, tevkifat: plan.withholding_rate || 0 });
     const warning = Math.abs(pnet - plan.net) > 0.05 ? `Paraşüt’teki KDV hariç tutar (${pnet}) tekliften (${plan.net}) farklı; Paraşüt’te kontrol edin.` : null;
-    return { ok: true, external_id: ext, finance_entry_id: link.finance_entry_id, net_total: pnet, total: ptotal, warning, parasut_url: `https://uygulama.parasut.com/${encodeURIComponent(conn.company_id)}/satislar` };
+    return { ok: true, invoice_no, external_id: ext, finance_entry_id: link.finance_entry_id, net_total: pnet, total: ptotal, warning, parasut_url: `https://uygulama.parasut.com/${encodeURIComponent(conn.company_id)}/satislar` };
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-});
+}
 
 // ---------- Web sitesi başvuruları (infy.com.tr → panel) ve bildirimler ----------
 // Site formları POST /api/public/apply/brand|influencer'a gönderir (CORS yalnızca izinli site kökenlerine açık, çerez kullanılmaz).
@@ -2615,7 +2631,8 @@ async function callOpenAIResponses(instructions, input, schemaName, schema) {
     const response = await client.responses.create(params);
     const outText = response.output_text || (response.output || []).flatMap((o) => o.content || []).filter((c) => c.type === 'output_text' || c.text).map((c) => c.text).join('') || '';
     if (!outText) throw new HttpErr(502, 'OpenAI boş yanıt döndürdü. Lütfen tekrar deneyin.');
-    return { model, data: schema ? JSON.parse(outText) : outText };
+    const usage = response.usage ? { input_tokens: response.usage.input_tokens ?? null, output_tokens: response.usage.output_tokens ?? null } : undefined;
+    return { model, data: schema ? JSON.parse(outText) : outText, usage };
   } catch (err) {
     if (err instanceof HttpErr) throw err;
     throw mapOpenAIError(err);
@@ -4138,6 +4155,7 @@ registerPerformance(FEAT); // FEAT.influencerPerformance
 const METACM = registerMetaCreators({ ...FEAT, encryptToken, decryptToken, safeFetchImage, sniffImage, UPLOADS_DIR, PORT });
 registerMetaInsight({ ...FEAT }); // Meta verisinden iş birliği değerlendirmesi (sinyaller + yapay zekâ yorumu)
 registerWatch({ ...FEAT, METACM, parseProfileLink, safeFetchImage }); // Satış › Marka / profil inceleme
+registerAgents({ ...FEAT, FININS, quoteInvoicePlan, postParasutSalesInvoice }); // Sanal Yönetim (ajan masası)
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
 // İçeriden rota çağırma (Excel/CSV yüklemeleri mevcut uçların doğrulama ve yetki kurallarını aynen kullanır)
