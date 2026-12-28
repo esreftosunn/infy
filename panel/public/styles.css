@@ -678,3 +678,25 @@ tr.dirty{background:#fde8f3}
 /* Teklif listesi: satırın tamamı tıklanabilir */
 tr.qrow{cursor:pointer}
 tr.qrow:hover td{background:#fdf3f8}
+
+/* Satış › Marka / profil inceleme */
+.wphoto{width:76px;height:76px;border-radius:50%;overflow:hidden;background:#fde8f3;display:grid;place-items:center;flex:none;border:2px solid #f6cfe3}
+.wphoto img{width:100%;height:100%;object-fit:cover}
+.wphoto span{font-size:30px;font-weight:700;color:#db0175}
+.wjob{display:inline-flex;align-items:center;gap:8px;color:#8a0049;font-weight:500}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid #f3c2dc;border-top-color:#db0175;animation:wspin .8s linear infinite;flex:none}
+@keyframes wspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.wrun{border-left:3px solid #db0175}
+.wsec{margin:10px 0}
+.wsec h4{margin:0 0 3px;font-size:13px;color:#8a0049}
+.wsec p{margin:0;line-height:1.5}
+.mtoneri ol{margin:4px 0 0;padding-left:20px}
+.mtreklam{background:#fff8e1;border-radius:8px;padding:8px 10px}
+.wtag td{vertical-align:top}
+.wtag tr.wposts td{padding-top:0;border-top:0}
+.wtag .wvy{max-width:320px;font-size:12px;margin-top:3px;line-height:1.35}
+.wpl{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}
+.wpl li{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px}
+.wadd h3{font-size:15px}
+.wlist td{vertical-align:middle}

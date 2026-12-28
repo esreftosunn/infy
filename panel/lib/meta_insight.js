@@ -8,6 +8,13 @@ const pick = (o, re) => Object.entries(o || {}).filter(([k]) => re.test(k)).redu
 const FOL = /^(follower|follower_count)$/i, NONFOL = /^(non_follower|non_follower_count)$/i;
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
 
+// Reklam etiketi: açıklamasında #reklam, #işbirliği (ve yazım çeşitleri), #sponsor, #tanıtım, #ad, #paidpartnership … geçen içerik reklamdır.
+// (Ticari Reklam Yönetmeliği md. 23/A “Reklam/Tanıtım” etiketi; Türkçe büyük/küçük harf ve i/ı/ş/ğ yazımı önemsiz)
+const AD_TAG = /(^|[\s(\[,.;:!?])#(reklam|reklamd[ıi]r|isbirligi|i[sş]birli[gğ]i|i[sş]_?birli[gğ]i|ortakl[ıi]k|sponsor|sponsorlu|sponsored|tanitim|tan[ıi]t[ıi]m|ad|ads|advert|advertisement|paidpartnership|partnership|collab|urunyerlestirme|[uü]r[uü]nyerle[sş]tirme)(?![\wçğıöşü])/i;
+const AD_WORD = /(^|[\s(\[])(reklam|i[sş]\s?birli[gğ]i|sponsorlu i[cç]erik|paid partnership)\s*[)\]]/i; // “(reklam)”, “[işbirliği]”
+const adNorm = (c) => String(c).replace(/[İı]/g, 'i').toLowerCase();
+export const isAdCaption = (c) => !!c && (AD_TAG.test(adNorm(c)) || AD_WORD.test(adNorm(c)));
+
 // Eşikler sektörde yaygın kullanılan kaba ölçülere göre seçildi; panelde “tahmin” olarak gösterilir.
 export function metaSignals(md, todayIso = new Date().toISOString().slice(0, 10)) {
   // Pazar yerinde görünmeyen hesap (Business Discovery verisi): erişim/izlenme/kitle yok, puan hesaplanmaz
@@ -57,12 +64,26 @@ export function metaSignals(md, todayIso = new Date().toISOString().slice(0, 10)
   }
   // 7) Reklam / iş birliği yoğunluğu
   const now = new Date(todayIso), d90 = (d) => d && (now - new Date(d)) / 864e5 <= 90;
-  const recent = (md.media || []).filter((x) => d90(x.date)).length, brandedRecent = (md.branded || []).filter((x) => d90(x.date)).length;
-  m.branded_90d = brandedRecent; m.posts_90d = recent; m.partnership_ads = (md.partnership_ads || []).length;
-  if (recent >= 5) { const sh = brandedRecent / recent; m.branded_share = r1(sh * 100);
-    if (sh >= 0.4) add('risk', 'adload', 'Çok sık reklam/iş birliği', `Son 90 günde ${recent} paylaşımın ${brandedRecent}’i markalı içerik (%${f(m.branded_share)}). Kitlede reklam yorgunluğu ve düşük güven olasılığı.`);
-    else if (sh >= 0.2) add('dikkat', 'adload', 'İş birliği sıklığı yüksek', `Son 90 günde paylaşımlarının %${f(m.branded_share)}’i markalı içerik.`);
-    else add('iyi', 'adload', 'Reklam yoğunluğu düşük', `Son 90 günde ${recent} paylaşımdan ${brandedRecent}’i markalı içerik.`); }
+  // Reklam = Meta’nın markalı içerik (ücretli ortaklık) listesi ∪ açıklamasında #reklam/#işbirliği … etiketi olan paylaşımlar
+  const rm = (md.media || []).filter((x) => d90(x.date)); const recent = rm.length;
+  const key = (x) => x.id || x.permalink; const brandedKeys = new Set((md.branded || []).map(key).filter(Boolean));
+  const brandedRecent = (md.branded || []).filter((x) => d90(x.date));
+  const tagAds = rm.filter((x) => x.ad || isAdCaption(x.caption));
+  const bKeys = new Set(brandedRecent.map(key).filter(Boolean)); const tagOnly = tagAds.filter((x) => !key(x) || !bKeys.has(key(x)));
+  const adsRecent = brandedRecent.length + tagOnly.length; const capKnown = rm.filter((x) => x.caption != null).length;
+  m.branded_90d = brandedRecent.length; m.hashtag_ads_90d = tagOnly.length; m.ads_90d = adsRecent; m.posts_90d = recent; m.captions_known = capKnown; m.partnership_ads = (md.partnership_ads || []).length;
+  if (recent >= 5) { const sh = Math.min(1, adsRecent / recent); m.ad_share = r1(sh * 100); m.branded_share = m.ad_share;
+    const why = `${adsRecent} reklam (${brandedRecent.length} Meta markalı içerik${tagOnly.length ? `, ${tagOnly.length} #reklam/#işbirliği etiketli` : ''})`;
+    if (sh >= 0.4) add('risk', 'adload', 'Çok sık reklam/iş birliği', `Son 90 günde ${recent} paylaşımın ${why}: %${f(m.ad_share)}. Kitlede reklam yorgunluğu ve düşük güven olasılığı.`);
+    else if (sh >= 0.2) add('dikkat', 'adload', 'Reklam sıklığı yüksek', `Son 90 günde ${recent} paylaşımın ${why}: %${f(m.ad_share)}.`);
+    else add('iyi', 'adload', 'Reklam yoğunluğu düşük', `Son 90 günde ${recent} paylaşımdan ${why}.`); }
+  // Reklam içerikleri organik içeriklere göre nasıl izleniyor
+  const allM = (md.media || []); const isAdM = (x) => x.ad || isAdCaption(x.caption) || brandedKeys.has(key(x));
+  const avgV = (a) => { const v = a.map((x) => num(x.views)).filter((x) => x != null); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : null; };
+  const adV = avgV(allM.filter(isAdM)), orgV = avgV(allM.filter((x) => !isAdM(x)));
+  if (adV != null && orgV) { m.ad_vs_organic_views_pct = r1((adV / orgV) * 100);
+    if (m.ad_vs_organic_views_pct < 50) add('dikkat', 'adperf', 'Reklam içerikleri az izleniyor', `Reklam içerikleri ortalama ${Math.round(adV).toLocaleString('tr-TR')} izlenme alıyor; organik içeriklerin %${f(m.ad_vs_organic_views_pct)}’i kadar. Kitle reklamlara ilgisiz kalıyor olabilir.`);
+    else if (m.ad_vs_organic_views_pct >= 90) add('iyi', 'adperf', 'Reklam içerikleri organik kadar izleniyor', `Reklam içerikleri organik içeriklerin %${f(m.ad_vs_organic_views_pct)}’i kadar izleniyor (ort. ${Math.round(adV).toLocaleString('tr-TR')}).`); }
   if (m.partnership_ads >= 10) add('bilgi', 'pads', 'Çok sayıda iş birliği reklamı', `Geçmişte ${m.partnership_ads} içeriği markalar tarafından reklam (partnership ads) olarak kullanılmış: reklam performansı kanıtlanmış olabilir.`);
   // 8) Kitle ülkesi
   const tr = (md.countries || []).find((c) => /^(türkiye|turkey|tr)$/i.test(String(c.name).trim()));
@@ -84,7 +105,7 @@ export function metaSignals(md, todayIso = new Date().toISOString().slice(0, 10)
 
 const SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['karar', 'baslik', 'bot_riski', 'bot_gerekce', 'reklam_yogunlugu', 'reklam_gerekce', 'is_birligi', 'guclu', 'riskler', 'oneri'],
+  required: ['karar', 'baslik', 'bot_riski', 'bot_gerekce', 'reklam_yogunlugu', 'reklam_gerekce', 'reklam_yorumu', 'is_birligi', 'guclu', 'riskler', 'oneri'],
   properties: {
     karar: { type: 'string', enum: ['verimli', 'dikkat', 'riskli'] },
     baslik: { type: 'string' },
@@ -92,6 +113,7 @@ const SCHEMA = {
     bot_gerekce: { type: 'string' },
     reklam_yogunlugu: { type: 'string', enum: ['dusuk', 'orta', 'yuksek'] },
     reklam_gerekce: { type: 'string' },
+    reklam_yorumu: { type: 'string' },
     is_birligi: { type: 'string' },
     guclu: { type: 'array', items: { type: 'string' } },
     riskler: { type: 'array', items: { type: 'string' } },
@@ -112,7 +134,10 @@ export function registerMetaInsight(ctx) {
     ort_reels_izlenme: md.avg_views, medyan_reels_izlenme: md.median_views, reels_sayisi_son_paylasimlarda: md.reels_count,
     donemler: md.periods, gunluk_izlenme_son14: (md.daily?.views || []).map((x) => x.value),
     kirilimlar: md.breakdowns, kitle: { cinsiyet: md.gender, yas: md.age, ulke: md.countries, sehir: md.cities },
-    son_paylasimlar: (md.media || []).slice(0, 20).map((x) => ({ tur: x.type, tarih: String(x.date || '').slice(0, 10), izlenme: x.views, begeni: x.likes, yorum: x.comments, paylasim: x.shares })),
+    son_paylasimlar: (md.media || []).slice(0, 20).map((x) => ({ tur: x.type, tarih: String(x.date || '').slice(0, 10), izlenme: x.views, begeni: x.likes, yorum: x.comments, paylasim: x.shares,
+      reklam: !!(x.ad || isAdCaption(x.caption) || (md.branded || []).some((b) => (b.id && b.id === x.id) || (b.permalink && b.permalink === x.permalink))), aciklama: x.caption ? String(x.caption).slice(0, 160) : undefined })),
+    reklam_icerikleri: [...(md.branded || []).map((x) => ({ kaynak: 'meta_markali', marka: x.brand, tur: x.type, tarih: String(x.date || '').slice(0, 10), izlenme: x.views, begeni: x.likes, yorum: x.comments, paylasim: x.shares })),
+      ...(md.media || []).filter((x) => (x.ad || isAdCaption(x.caption)) && !(md.branded || []).some((b) => (b.id && b.id === x.id) || (b.permalink && b.permalink === x.permalink))).map((x) => ({ kaynak: 'hashtag', tur: x.type, tarih: String(x.date || '').slice(0, 10), izlenme: x.views, begeni: x.likes, yorum: x.comments, paylasim: x.shares, aciklama: String(x.caption || '').slice(0, 120) }))],
     markali_icerik_sayisi: (md.branded || []).length, markali_icerik_tarihleri: (md.branded || []).map((x) => String(x.date || '').slice(0, 10)),
     is_birligi_reklam_sayisi: (md.partnership_ads || []).length, is_birligi_yaptigi_markalar: md.partners || [],
     takipci_gecmisi: (md.history || []).map((x) => ({ tarih: x.date, takipci: x.followers })),
@@ -123,7 +148,7 @@ export function registerMetaInsight(ctx) {
     const sig = metaSignals(md);
     const res = await callAI(`Sen Infy ajansının (İstanbul; kafe/restoran ağırlıklı influencer ajansı) influencer analistisin. Bir içerik üreticisinin Meta (Instagram üretici pazar yeri) verilerini değerlendirip ajans sahibine iş birliği kararı için kısa, net Türkçe yorum yaz.
 Kurallar: Yalnızca verilen sayıları kullan, yeni sayı uydurma. Meta bot/satın alma verisi VERMEZ: bot ve satın alınmış takipçi/izlenme konusunda kesin hüküm verme, “sinyal/olasılık” dili kullan ve hangi sayıya dayandığını söyle. "hesaplanmis" kodla bulunmuş sinyallerdir (puan ve karar dahil); onları tekrar sıralama, birlikte yorumla ve gerekirse kararı gerekçesiyle değiştir.
-Bot/satın alma sinyalleri: takipçiye göre çok düşük takipçi erişimi ve etkileşen hesap, yüksek izlenmeye rağmen çok düşük etkileşim/yorum, beklenmedik ülke dağılımı, ani takipçi/izlenme sıçramaları. Reklam/boost sinyalleri: erişimin çok büyük kısmının takipçi dışından gelmesi + tek günlük sıçramalar + iş birliği reklamı geçmişi. Reklam yoğunluğu: markalı içeriklerin son paylaşımlara oranı ve sıklığı.
+Bot/satın alma sinyalleri: takipçiye göre çok düşük takipçi erişimi ve etkileşen hesap, yüksek izlenmeye rağmen çok düşük etkileşim/yorum, beklenmedik ülke dağılımı, ani takipçi/izlenme sıçramaları. Reklam/boost sinyalleri: erişimin çok büyük kısmının takipçi dışından gelmesi + tek günlük sıçramalar + iş birliği reklamı geçmişi. REKLAM TANIMI: Meta’nın markalı içerik (ücretli ortaklık) listesindeki her paylaşım VE açıklamasında #reklam, #işbirliği (#isbirligi, #iş_birliği), #sponsor, #tanıtım, #ad, #paidpartnership gibi bir etiket ya da “(reklam)” ibaresi geçen her paylaşım reklamdır (son_paylasimlar[].reklam=true ve reklam_icerikleri). Reklam yoğunluğu: reklamların son paylaşımlara oranı ve sıklığı. reklam_yorumu: reklam içeriklerini ayrıca değerlendir — kaç reklam, hangi markalar/sektörler, organik içeriklere göre izlenme/etkileşim farkı, reklamların doğal mı yoksa zorlama mı göründüğü, markaya bu kişiyle reklam yaptırmanın verimi — 2-4 cümle; açıklaması bilinmeyen paylaşımlar olduğunu (yalnız son ~15 paylaşımın açıklaması gelir) gerektiğinde belirt.
 karar: verimli | dikkat | riskli. baslik: tek cümle sonuç. bot_gerekce ve reklam_gerekce: 1-2 cümle, sayıya dayanarak. is_birligi: bu kişiyle iş birliği şu an verimli mi, hangi içerik türüyle (Reels/Story/gönderi) ve hangi hedefle (erişim/etkileşim/satış) — 2-3 cümle. guclu ve riskler: en fazla 4’er kısa madde. oneri: teklif/brief için tek somut öneri (ör. performans garantisi, story ağırlığı, izlenme raporu isteme). Fiyat konuşma.`, aiInput(inf, md, sig), 'influencer_meta_yorumu', SCHEMA);
     const content = JSON.stringify(res.data);
     run('INSERT INTO meta_insights(ws, influencer_id, account_id, meta_at, content, engine, model, created_by, created_at) VALUES(?,?,?,?,?,?,?,?,?)', ws, inf.id, acc.id, md.fetched_at || null, content, res.engine, res.model || null, u.id, now());

@@ -83,3 +83,7 @@ CREATE TABLE IF NOT EXISTS parasut_invoice_payments(ws INTEGER NOT NULL, payment
 CREATE INDEX IF NOT EXISTS parasut_invoice_payments_tx ON parasut_invoice_payments(ws, tx_ext);
 CREATE TABLE IF NOT EXISTS meta_insights(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, influencer_id INTEGER NOT NULL, account_id INTEGER NOT NULL, meta_at TEXT, content TEXT NOT NULL, engine TEXT, model TEXT, created_by INTEGER, created_at TEXT);
 CREATE INDEX IF NOT EXISTS ix_meta_insights_acc ON meta_insights(account_id, id);
+-- Satış › Marka / profil inceleme (Instagram verisi + puan + yapay zekâ yorumu)
+CREATE TABLE IF NOT EXISTS watch_profiles(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, platform TEXT NOT NULL DEFAULT 'instagram', handle TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'marka', name TEXT, photo_url TEXT, meta_data TEXT, meta_at TEXT, last_error TEXT, created_by INTEGER, created_at TEXT, UNIQUE(ws, platform, handle));
+CREATE TABLE IF NOT EXISTS watch_insights(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, profile_id INTEGER NOT NULL, meta_at TEXT, content TEXT NOT NULL, engine TEXT, model TEXT, created_by INTEGER, created_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_watch_insights ON watch_insights(profile_id, id);

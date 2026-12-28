@@ -138,7 +138,7 @@ const metaMock = http.createServer((req, res) => {
     if (!sp.get('appsecret_proof')) return j(400, { error: { message: 'appsecret_proof gerekli', code: 100 } });
     const f = sp.get('fields') || ''; const h = sp.get('username');
     if (h === 'yasak') return j(403, { error: { message: 'Permissions error', code: 10 } });
-    if (h === 'gorunmez') return j(400, { error: { message: 'User not visible', code: 100 } });
+    if (h === 'gorunmez' || h === 'markax') return j(400, { error: { message: 'User not visible', code: 100 } });
     if (h) {
       if (f.startsWith('insights.')) return j(200, { data: [{ id: MC_CREATORS[h]?.id, insights: { data: mcInsights(h, f) } }] });
       return j(200, { data: MC_CREATORS[h] ? [MC_CREATORS[h]] : [] });
@@ -2224,6 +2224,12 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
     assert.equal(codes.adload, 'risk', '10 paylaşımın 5’i markalı'); assert.equal(codes.growth, 'dikkat'); assert.equal(codes.geo, 'iyi'); assert.equal(sg.verdict, 'riskli'); assert.equal(sg.metrics.follower_reach_pct, 3.4);
     const early = metaSignals({ followers: 1000, periods: { month: { engaged: 1 } }, breakdowns: { reach_follow: { follower_count: 1 } } }, '2026-12-03');
     assert.ok(!early.signals.some((x) => x.code === 'follower_reach') && early.signals.some((x) => x.code === 'early'), 'ay başında aylık sinyaller değerlendirilmez');
+    // #reklam / #işbirliği etiketli paylaşımlar reklam sayılır (Meta markalı içerik listesinde olmasa da)
+    const { isAdCaption } = await import('../lib/meta_insight.js');
+    for (const c of ['Harika kahve #reklam', '#İşbirliği @marka', '#ISBIRLIGI', '#sponsorlu içerik', '(reklam) yeni menü', '#tanıtım']) assert.ok(isAdCaption(c), c);
+    for (const c of ['#adana kebap', 'reklamcılık hakkında', '#reklamcilik', 'işbirliği yapalım mı?', null]) assert.ok(!isAdCaption(c), String(c));
+    const hs = metaSignals({ followers: 50000, media: Array.from({ length: 8 }, (_, n) => ({ id: 'h' + n, date: `2026-12-${String(10 + n).padStart(2, '0')}`, views: n < 4 ? 2000 : 10000, caption: n < 4 ? 'Lezzet durağı #işbirliği' : 'Günlük vlog' })) }, '2026-12-22');
+    const hc = Object.fromEntries(hs.signals.map((x) => [x.code, x])); assert.equal(hc.adload.level, 'risk', '8 paylaşımın 4’ü #işbirliği'); assert.equal(hs.metrics.hashtag_ads_90d, 4); assert.equal(hc.adperf.level, 'dikkat', 'reklamlar organiğin %20’si kadar izleniyor'); assert.equal(hs.metrics.ad_vs_organic_views_pct, 20);
   }
   assert.ok(!('meta_data' in (await call('own', '/influencers')).d.find((x) => x.id === mi).accounts[0]), 'liste ayrıntı taşımaz');
   await call('own', '/influencers/' + mi, { audience: 'Elle not', audience_source: 'Menajer' }, 'PUT');
@@ -2257,6 +2263,30 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   const ga = await call('own', '/meta/creators/add', { username: 'gorunmez' }); assert.equal(ga.s, 200); assert.equal(ga.d.from_preview, true);
   const gacc = (await call('own', '/influencers/' + ga.d.id)).d.accounts[0]; assert.equal(gacc.followers, 727, JSON.stringify(ga.d)); assert.equal(gacc.metric_source, 'Instagram (Meta)');
   assert.equal((await call('own', '/influencers/' + ga.d.id + '/meta-refresh', {})).s, 200, 'pazar yerinde görünmeyen hesap da güncellenir');
+
+  // Satış › Marka / profil inceleme: marka eklenir, veri arka planda çekilir (Business Discovery), havuzdaki influencerların markayı etiketleyen içerikleri bulunur, puanlanır
+  const dAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();
+  IGDATA.markax = { name: 'Marka X', followers: 20000, bio: 'Kahve markası', media: [
+    { id: 'mx1', media_type: 'VIDEO', media_product_type: 'REELS', permalink: 'https://www.instagram.com/reel/MX1/', timestamp: dAgo(2), caption: 'Yeni menü @yenifenomen ile #reklam', like_count: 300, comments_count: 20 },
+    { id: 'mx2', media_type: 'IMAGE', permalink: 'https://www.instagram.com/p/MX2/', timestamp: dAgo(5), caption: 'Kahve keyfi', like_count: 150, comments_count: 5 },
+    { id: 'mx3', media_type: 'VIDEO', media_product_type: 'REELS', permalink: 'https://www.instagram.com/reel/MX3/', timestamp: dAgo(9), caption: 'Sabah kahvesi', like_count: 260, comments_count: 12 }] };
+  const wa = await call('own', '/watch-profiles', { profile: 'https://www.instagram.com/markax/', kind: 'marka' }); assert.equal(wa.s, 200, JSON.stringify(wa.d)); assert.equal(wa.d.handle, 'markax');
+  assert.equal((await call('own', '/watch-profiles', { profile: '@MarkaX' })).s, 409, 'aynı hesap iki kez eklenmez');
+  assert.equal((await call('own', '/watch-profiles', { profile: 'bu bir hesap değil' })).s, 400); assert.equal((await call('own', '/watch-profiles', { profile: 'https://www.tiktok.com/@markax' })).s, 400, 'şimdilik yalnız Instagram');
+  assert.equal((await call('own', '/watch-profiles')).d.profiles.find((x) => x.id === wa.d.id).meta_at, null);
+  const wr = await call('own', `/watch-profiles/${wa.d.id}/refresh`, {}); assert.equal(wr.s, 200, JSON.stringify(wr.d)); assert.ok(wr.d.job);
+  let wd; for (let n = 0; n < 60; n++) { wd = (await call('own', '/watch-profiles/' + wa.d.id)).d; if (wd.job?.state !== 'running') break; await new Promise((r) => setTimeout(r, 250)); }
+  assert.equal(wd.job.state, 'done', JSON.stringify(wd.job)); assert.equal(wd.meta_data.limited, true); assert.equal(wd.meta_data.followers, 20000); assert.equal(wd.name, 'Marka X', 'ad Meta’dan doldurulur');
+  assert.equal(wd.meta_data.media[0].ad, true, '#reklam etiketli paylaşım reklam');
+  const tg = wd.meta_data.tagged; assert.ok(tg.influencers.some((x) => x.handle === 'metatest' && x.posts.length >= 1 && x.influencer_id === mi), 'havuzdaki influencerın markayı etiketleyen içeriği bulunur ' + JSON.stringify(tg).slice(0, 400));
+  assert.ok(tg.influencers.some((x) => x.handle === 'yenifenomen'), 'markanın paylaşımında bahsedilen hesap taranır ' + JSON.stringify({ e: tg.errors, c: tg.candidates, h: tg.influencers.map((x) => x.handle) }));
+  assert.ok(wd.signals.score >= 0 && ['guclu', 'gelistirilmeli', 'zayif'].includes(wd.signals.verdict)); assert.equal(wd.signals.metrics.posts_30d, 3); assert.equal(wd.signals.metrics.ad_posts, 1);
+  assert.ok(wd.signals.signals.some((x) => x.code === 'collab'));
+  assert.equal((await call('own', `/watch-profiles/${wa.d.id}/insight`, {})).s, 503, 'anahtarsız yapay zekâ yorumu 503');
+  assert.equal((await call('own', '/watch-profiles/' + wa.d.id, { kind: 'profil' }, 'PUT')).s, 200); assert.equal((await call('own', '/watch-profiles/' + wa.d.id)).d.kind, 'profil');
+  assert.equal((await call('own', '/watch-profiles/' + wa.d.id, { photo_url: '/uploads/yok.png' }, 'PUT')).s, 200);
+  const wl = (await call('own', '/watch-profiles')).d.profiles.find((x) => x.id === wa.d.id); assert.equal(wl.followers, 20000); assert.equal(typeof wl.score, 'number');
+  assert.equal((await call('own', '/watch-profiles/' + wa.d.id, null, 'DELETE')).s, 200); assert.equal((await call('own', '/watch-profiles/' + wa.d.id)).s, 404);
  assert.equal((await call('own', '/meta/creators/preview?username=yenifenomen')).d.in_pool, ad.d.id);
   assert.equal((await call('own', '/influencers/' + ad.d.id)).d.accounts[0].handle, 'yenifenomen');
   assert.equal((await call('own', '/meta/creators/add', { username: '@YeniFenomen' })).d.existed, true);

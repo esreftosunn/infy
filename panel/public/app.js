@@ -83,7 +83,7 @@ function shell(active, html) {
   // İş akışına göre gruplanmış menü
   const G = [
     ['Günlük iş', [['today', 'Bugün'], ['ask', 'Infy’ye sor'], ['tasks', 'Yapılacaklar'], ['calendar', 'İçerik takvimi'], ['mail', 'Mail']]],
-    ['Satış', [['brands', 'Markalar'], ['influencers', 'Influencer havuzu'], ['shortlists', 'Kısa listeler'], ['quotes', 'Teklifler'], ['assistant', 'Infy Asistan']]],
+    ['Satış', [['brands', 'Markalar'], ['influencers', 'Influencer havuzu'], ['shortlists', 'Kısa listeler'], ['quotes', 'Teklifler'], ['watch', 'Marka / profil inceleme'], ['assistant', 'Infy Asistan']]],
     ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['posts', 'Paylaşım takvimi'], ['reports', 'Raporlar']]],
     ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('finance.r') ? [['cash', 'Kasa ve Bankalar'], ['receivables', 'Tahsilat takibi']] : []), ...(can('finance.r') && can('inf.cost') ? [['profit', 'Kârlılık']] : []), ...(can('finance.r') && can('inf.cost') ? [['ledger', 'Gelir / Gider']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
     ['Hukuk', [...(can('brand.w') || can('inf.w') ? [['legal', 'Sözleşmeler']] : []), ['rights', 'Kullanım hakları']]],
@@ -148,6 +148,7 @@ const NAV_PARENT = { import: ['#/influencers', 'Influencer havuzu'], quote: ['#/
 function navParent() {
   const { page, id } = ROUTE_PAGE;
   if ((page === 'brands' || page === 'influencers') && id) return [`#/${page}`, page === 'brands' ? 'Markalar' : 'Influencer havuzu'];
+  if (page === 'watch' && id) return ['#/watch', 'Marka / profil inceleme'];
   return NAV_PARENT[page] || null;
 }
 try { history.scrollRestoration = 'manual'; } catch { /* eski tarayıcı */ }
@@ -213,7 +214,7 @@ async function route() {
   }
 }
 // Sayfa adı → çizim işlevi (işlevler aşağıda tanımlı; çağrı anında çözülür)
-const PAGES = () => ({ today, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, 'shoot-plan': shootPlanPage, legal: legalPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, receivables: receivablesPage, profit: profitPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage});
+const PAGES = () => ({ today, watch: watchPage, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, 'shoot-plan': shootPlanPage, legal: legalPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, receivables: receivablesPage, profit: profitPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage});
 
 const TSTAT_TR = { yapilacak: 'Yapılacak', yapiliyor: 'Yapılıyor', yapildi: 'Yapıldı' };
 function archiveCountdown(completedAt) {
@@ -3000,6 +3001,8 @@ function mtChart(d, key) { // günlük seri: tek dizi, ince çubuklar, üzerine 
     ${pts.map((p, n) => { const h = Math.max(1, H - pb - y(p.value)); const x = pl + n * bw + bw * 0.2; return `<g><rect x="${x}" y="${H - pb - h}" width="${bw * 0.6}" height="${h}" rx="3"/><rect x="${pl + n * bw}" y="${pt}" width="${bw}" height="${H - pt - pb}" class="hit"><title>${esc(mtDate(p.date))}: ${numf(p.value)}</title></rect>${n % 2 === 0 || pts.length < 8 ? `<text x="${x + bw * 0.3}" y="${H - 6}" text-anchor="middle">${esc(new Date(p.date).toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' }))}</text>` : ''}</g>`; }).join('')}
   </svg>`;
 }
+// Açıklamasında #reklam, #işbirliği, #sponsor, #tanıtım, #ad, #paidpartnership … ya da “(reklam)” geçen içerik reklamdır (sunucudaki isAdCaption ile aynı)
+const adTag = (c) => { if (!c) return false; const s = String(c).replace(/[İı]/g, 'i').toLowerCase(); return /(^|[\s(\[,.;:!?])#(reklam|reklamd[ıi]r|isbirligi|i[sş]birli[gğ]i|i[sş]_?birli[gğ]i|ortakl[ıi]k|sponsor|sponsorlu|sponsored|tanitim|tan[ıi]t[ıi]m|ad|ads|advert|advertisement|paidpartnership|partnership|collab|urunyerlestirme|[uü]r[uü]nyerle[sş]tirme)(?![\wçğıöşü])/.test(s) || /(^|[\s(\[])(reklam|i[sş]\s?birli[gğ]i|sponsorlu i[cç]erik|paid partnership)\s*[)\]]/.test(s); };
 function mtMediaTable(list, opts = {}) {
   if (!list?.length) return '<p class="muted">Meta bu bölüm için paylaşım döndürmedi.</p>';
   const st = (() => { try { return JSON.parse(sessionStorage.mtsort || '{}'); } catch { return {}; } })(); const by = st.by || 'date', only = opts.noFilter ? 'all' : st.only || 'reels';
@@ -3008,7 +3011,7 @@ function mtMediaTable(list, opts = {}) {
   const avg = (k) => { const v = rows.map((r) => r[k]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
   return `${opts.noFilter ? '' : `<div class="row" style="margin:0 0 8px"><div class="seg">${[['reels', 'Reels'], ['all', 'Tüm paylaşımlar']].map(([k, t]) => `<button class="btn s ${only === k ? 'p' : ''}" onclick="A.mtSort('only','${k}')">${t}</button>`).join('')}</div><span class="grow"></span><label class="muted">Sırala <select onchange="A.mtSort('by',this.value)">${[['date', 'Tarih (yeni)'], ['views', 'İzlenme'], ['er', 'Etkileşim oranı'], ['likes', 'Beğeni'], ['comments', 'Yorum'], ['shares', 'Paylaşım']].map(([k, t]) => `<option value="${k}" ${by === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>`}
   <div class="mtscroll"><table class="mtmedia"><tr><th></th><th>Tarih</th><th>Tür</th>${opts.brand ? '<th>Marka</th>' : ''}<th>Açıklama</th><th class="n">İzlenme</th><th class="n">Beğeni</th><th class="n">Yorum</th><th class="n">Paylaşım</th><th class="n">Etkileşim oranı</th><th></th></tr>
-  ${rows.map((m) => `<tr><td>${m.thumb ? `<img src="${esc(safeUrl(m.thumb))}" alt="" loading="lazy" referrerpolicy="no-referrer" class="mtthumb" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'mtthumb ph'}))">` : '<span class="mtthumb ph"></span>'}</td><td>${esc(mtDate(m.date))}</td><td>${esc(mtType(m.product_type || m.type))}</td>${opts.brand ? `<td>${m.brand ? esc('@' + String(m.brand).replace(/^@/, '')) : '—'}</td>` : ''}<td><div class="mtcap" ${m.caption ? `title="${esc(m.caption)}"` : ''}>${m.caption ? esc(m.caption) : '<span class="muted">—</span>'}</div></td><td class="n"><b>${numf(m.views)}</b></td><td class="n">${numf(m.likes)}</td><td class="n">${numf(m.comments)}</td><td class="n">${numf(m.shares)}</td><td class="n">${m.er != null ? pctTr(m.er) : '—'}</td><td>${m.permalink ? `<a href="${esc(safeUrl(m.permalink))}" target="_blank" rel="noopener">Aç ↗</a>` : ''}</td></tr>`).join('')}
+  ${rows.map((m) => `<tr><td>${m.thumb ? `<img src="${esc(safeUrl(m.thumb))}" alt="" loading="lazy" referrerpolicy="no-referrer" class="mtthumb" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'mtthumb ph'}))">` : '<span class="mtthumb ph"></span>'}</td><td>${esc(mtDate(m.date))}</td><td>${esc(mtType(m.product_type || m.type))}${m.ad || adTag(m.caption) ? ' <span class="pill w" title="Açıklamada #reklam / #işbirliği etiketi var">Reklam</span>' : ''}</td>${opts.brand ? `<td>${m.brand ? esc('@' + String(m.brand).replace(/^@/, '')) : '—'}</td>` : ''}<td><div class="mtcap" ${m.caption ? `title="${esc(m.caption)}"` : ''}>${m.caption ? esc(m.caption) : '<span class="muted">—</span>'}</div></td><td class="n"><b>${numf(m.views)}</b></td><td class="n">${numf(m.likes)}</td><td class="n">${numf(m.comments)}</td><td class="n">${numf(m.shares)}</td><td class="n">${m.er != null ? pctTr(m.er) : '—'}</td><td>${m.permalink ? `<a href="${esc(safeUrl(m.permalink))}" target="_blank" rel="noopener">Aç ↗</a>` : ''}</td></tr>`).join('')}
   ${rows.length > 1 && !opts.noAvg ? `<tr class="sum"><td></td><td colspan="${opts.brand ? 4 : 3}">Ortalama (${rows.length} paylaşım)</td>${['views', 'likes', 'comments', 'shares'].map((k, n) => { const a = avg(k); return `<td class="n">${a == null ? '—' : n ? numf(Math.round(a)) : `<b>${numf(Math.round(a))}</b>`}</td>`; }).join('')}<td class="n">${avg('er') != null ? pctTr(Math.round(avg('er') * 100) / 100) : '—'}</td><td></td></tr>` : ''}</table></div>`;
 }
 A.mtSort = (k, v) => { let st = {}; try { st = JSON.parse(sessionStorage.mtsort || '{}'); } catch {} st[k] = v; sessionStorage.mtsort = JSON.stringify(st); route(); };
@@ -3028,6 +3031,7 @@ function mtEvalCard(infId, mi, e) {
       <p><b>İş birliği:</b> ${esc(a.is_birligi)}</p>
       <p><b>Bot / satın alma:</b> ${esc(a.bot_gerekce)}</p>
       <p><b>Reklam yoğunluğu:</b> ${esc(a.reklam_gerekce)}</p>
+      ${a.reklam_yorumu ? `<p class="mtreklam"><b>Reklam içerikleri:</b> ${esc(a.reklam_yorumu)}</p>` : ''}
       <div class="grid2" style="margin-top:6px">${a.guclu?.length ? `<div><b>Güçlü yönler</b><ul>${a.guclu.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${a.riskler?.length ? `<div><b>Riskler</b><ul>${a.riskler.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>
       ${a.oneri ? `<p class="mtoneri"><b>Öneri:</b> ${esc(a.oneri)}</p>` : ''}
       <div class="muted" style="font-size:12px">Yapay zekâ yorumu · ${esc(new Date(a.created_at).toLocaleString('tr-TR'))}</div></div>` : mi?.preview ? '<p class="muted" style="margin:8px 0 0">Havuza eklediğinde yapay zekâ yorumu (bot/satın alma riski, reklam yoğunluğu, iş birliği uygunluğu) kendiliğinden hazırlanır.</p>' : mi?.ai ? '' : '<p class="muted" style="margin:8px 0 0">Yapay zekâ yorumu için Ayarlar › Entegrasyonlar › Infy Asistan kartına Claude API anahtarı girilmeli; aşağıdaki sinyaller anahtarsız da hesaplanır.</p>'}
@@ -3040,6 +3044,104 @@ A.mtAi = async (infId, accId, btn) => {
   catch (e) { toast(e.message || 'Yorum alınamadı', 8000); }
   delete sessionStorage.mtAiBusy; if (location.hash.startsWith(`#/influencer/${infId}`)) route();
 };
+// ---------- Satış › Marka / profil inceleme ----------
+const W_VERDICT = { guclu: ['Güçlü', 'g'], gelistirilmeli: ['Geliştirilmeli', 'w'], zayif: ['Zayıf', 'r'] };
+const W_VERIM = { yuksek: ['Yüksek verim', 'g'], orta: ['Orta', 'w'], dusuk: ['Düşük verim', 'r'], belirsiz: ['Belirsiz', ''] };
+const canWatch = () => can('brand.w') || can('inf.w');
+const igLink = (h) => `<a class="hl" href="https://www.instagram.com/${encodeURIComponent(h)}/" target="_blank" rel="noopener">@${esc(h)}</a>`;
+const wJobLine = (j) => (j?.state === 'running' ? `<span class="wjob"><span class="spin" aria-hidden="true"></span>${esc(j.step || 'Veri çekiliyor')}…</span>` : '');
+async function watchPage(id) {
+  if (id) return watchDetail(id);
+  const r = await api('/watch-profiles');
+  const running = r.profiles.some((p) => p.job?.state === 'running');
+  shell('watch', `<div class="row"><h1 class="grow">Marka / profil inceleme</h1></div>
+  <p class="muted" style="max-width:85ch;margin-top:-4px">Rakip, potansiyel müşteri ya da örnek aldığın marka ve profillerin Instagram hesaplarını ekle. “Verisini çek” son paylaşımları, etkileşimi ve markayı etiketleyen influencer içeriklerini çeker, puanlar${r.ai ? ' ve yapay zekâ ile yorumlar' : ''}.</p>
+  ${!r.meta ? '<div class="warn" style="margin-bottom:12px">Veri çekmek için Meta bağlantısı gerekli: Ayarlar › Entegrasyonlar › “Meta’ya bağlan”.</div>' : ''}
+  ${canWatch() ? `<form class="card wadd" onsubmit="A.wAdd(event)"><h3 style="margin:0 0 8px">Marka / profil ekle</h3><div class="row" style="gap:8px;flex-wrap:wrap"><input name="profile" placeholder="Instagram profil bağlantısı ya da @kullanıcı adı" required autocomplete="off" style="flex:1;min-width:240px"><select name="kind" aria-label="Tür"><option value="marka">Marka</option><option value="profil">Profil</option></select><button class="btn p">Ekle</button></div></form>` : ''}
+  <div class="card"><table class="wlist"><tr><th>Marka / profil</th><th>Tür</th><th class="n">Takipçi</th><th class="n">Puan</th><th>Son veri</th><th></th></tr>
+  ${r.profiles.map((p) => { const v = W_VERDICT[p.verdict]; return `<tr><td><div class="row" style="gap:10px;align-items:center;flex-wrap:nowrap">${avatar({ photo_url: p.photo_url, name: p.name || p.handle })}<div><a href="#/watch/${p.id}"><b>${esc(p.name || '@' + p.handle)}</b></a><div>${igLink(p.handle)}</div></div></div></td>
+    <td>${p.kind === 'profil' ? 'Profil' : 'Marka'}</td><td class="n">${p.followers != null ? numf(p.followers) : '—'}</td>
+    <td class="n">${p.score != null ? `<span class="pill ${v?.[1] || ''}" title="${esc(v?.[0] || '')}">${p.score}</span>` : '—'}</td>
+    <td>${p.job?.state === 'running' ? wJobLine(p.job) : p.meta_at ? `${esc(new Date(p.meta_at).toLocaleDateString('tr-TR'))}${p.ai_at ? ' <span class="pill" title="Yapay zekâ yorumu var">AI</span>' : ''}${p.limited ? ' <span class="muted" title="İzlenme/kitle verisi yok (Business Discovery)">· temel veri</span>' : ''}` : p.last_error ? `<span class="muted" title="${esc(p.last_error)}">Hata</span>` : '<span class="muted">Henüz yok</span>'}</td>
+    <td class="n" style="white-space:nowrap"><a class="btn s" href="#/watch/${p.id}">Gir</a>${canWatch() ? ` <button class="btn s p" onclick="A.wRefresh(${p.id},this)" ${p.job?.state === 'running' || !r.meta ? 'disabled' : ''}>Verisini çek</button> <button class="btn s" onclick="A.wDel(${p.id},${jsAttr(p.handle)})" aria-label="@${esc(p.handle)} sil">Sil</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="6" class="muted">Henüz marka ya da profil eklenmedi. Yukarıdan Instagram bağlantısı ya da @kullanıcı adı ile ekle.</td></tr>'}
+  </table></div>`);
+  if (running) setTimeout(() => { if (location.hash === '#/watch') route(); }, 4000);
+}
+A.wAdd = async (e) => {
+  e.preventDefault(); const f = e.target; const d = formData(f); const b = f.querySelector('button'); b.disabled = true;
+  try { const r = await api('/watch-profiles', { body: d }); toast(`@${r.handle} listeye eklendi`); f.reset(); route(); }
+  catch (er) { toast(er.message, 7000); } finally { b.disabled = false; }
+};
+A.wRefresh = async (id, btn) => {
+  if (btn) { btn.disabled = true; btn.textContent = 'Başlatılıyor…'; }
+  try { await api(`/watch-profiles/${id}/refresh`, { body: {} }); toast('Veri çekiliyor: profil, paylaşımlar ve etiketlenen influencerlar taranıyor; bitince puan ve yorum hazırlanır'); }
+  catch (er) { toast(er.message, 8000); }
+  route();
+};
+A.wDel = async (id, h) => {
+  if (!confirm(`@${h} inceleme listesinden silinsin mi? Çekilen veriler ve yapay zekâ yorumları da silinir.`)) return;
+  try { await api(`/watch-profiles/${id}`, { method: 'DELETE' }); toast(`@${h} silindi`); location.hash = '#/watch'; route(); } catch (er) { toast(er.message, 7000); }
+};
+A.wAi = async (id, btn) => {
+  if (btn) { btn.disabled = true; btn.textContent = 'Yorum hazırlanıyor… (30–60 sn)'; }
+  try { await api(`/watch-profiles/${id}/insight`, { body: {} }); toast('Yapay zekâ yorumu hazır'); } catch (er) { toast(er.message, 8000); }
+  if (location.hash === '#/watch/' + id) route();
+};
+A.wPhoto = async (id, inp) => { const f = inp.files?.[0]; if (!f) return; try { const url = await uploadImageFile(f); await api(`/watch-profiles/${id}`, { method: 'PUT', body: { photo_url: url } }); toast('Fotoğraf kaydedildi'); route(); } catch (er) { toast(er.message, 7000); } };
+A.wPhotoUrl = async (id, url) => { if (!url) return; try { const r = await api(`/watch-profiles/${id}`, { method: 'PUT', body: { photo_url: url } }); toast(r.warning || 'Fotoğraf kaydedildi'); route(); } catch (er) { toast(er.message, 7000); } };
+A.wSet = async (id, k, v) => { try { await api(`/watch-profiles/${id}`, { method: 'PUT', body: { [k]: v } }); toast('Kaydedildi'); } catch (er) { toast(er.message, 7000); } };
+function wEvalCard(w) {
+  const e = w.signals; if (!e) return ''; const a = w.ai; const v = W_VERDICT[a?.karar || e.verdict] || ['—', ''];
+  const aiBtn = w.ai_ready && canWatch() ? `<button class="btn s ${a ? '' : 'p'}" onclick="A.wAi(${w.id},this)" ${w.job?.state === 'running' ? 'disabled' : ''}>${a ? '↻ Yeniden yorumla' : 'Yapay zekâ ile yorumla'}</button>` : '';
+  const sec = (t, x) => (x ? `<div class="wsec"><h4>${t}</h4><p>${esc(x)}</p></div>` : '');
+  return `<div class="card mteval"><div class="row" style="align-items:center;gap:14px">
+    <div class="mtscore ${v[1]}" title="Kural tabanlı puan (0–100): paylaşım sıklığı, format, etkileşim, trend ve influencer iş birlikleri"><b>${e.score}</b><span>puan</span></div>
+    <div class="grow"><h3 style="margin:0">${a ? esc(a.baslik) : 'Değerlendirme'}</h3><div style="margin-top:4px"><span class="pill ${v[1]}">${v[0]}</span>${a ? ` <span class="muted" style="font-size:12px">yapay zekâ · ${esc(new Date(a.created_at).toLocaleString('tr-TR'))}</span>` : ''}</div></div>${aiBtn}</div>
+    ${a ? `<div class="mtai">${a.stale ? '<div class="warn" style="margin:8px 0">Veriler bu yorumdan sonra güncellendi; yeniden yorumlatabilirsin.</div>' : ''}
+      ${sec('Sosyal medya içerikleri', a.icerik_yorumu)}${sec('Tasarım dili (son paylaşımların görselleri)', a.tasarim_yorumu)}${sec('Reklam stratejisi', a.reklam_stratejisi)}${sec('Takipçi ve etkileşim', a.takipci_etkilesim)}${sec('Etiketlenen influencerlar', a.etiketlenenler_yorumu)}
+      <div class="grid2" style="margin-top:6px">${a.guclu?.length ? `<div><b>Güçlü yönler</b><ul>${a.guclu.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${a.riskler?.length ? `<div><b>Riskler</b><ul>${a.riskler.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>
+      ${a.oneriler?.length ? `<div class="mtoneri"><b>Infy’nin önerebilecekleri</b><ol>${a.oneriler.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>` : ''}</div>`
+    : w.ai_ready ? '<p class="muted" style="margin:8px 0 0">“Yapay zekâ ile yorumla”: içerik ve tasarım (son paylaşımların görselleriyle), reklam stratejisi, takipçi/etkileşim ve etiketlenen influencerların verimliliği.</p>' : '<p class="muted" style="margin:8px 0 0">Yapay zekâ yorumu için Claude API anahtarı gerekli (Ayarlar › Entegrasyonlar › Infy Asistan). Puan ve sinyaller anahtarsız da hesaplanır.</p>'}
+    <details ${a ? '' : 'open'} style="margin-top:8px"><summary>Sinyaller (${e.signals.length})</summary><ul class="mtsig">${e.signals.map((x) => `<li class="${MT_LVL[x.level]?.[1] || ''}"><span class="mtic">${MT_LVL[x.level]?.[2] || '•'}</span><div><b>${esc(x.title)}</b><div>${esc(x.text)}</div></div></li>`).join('')}</ul></details>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Meta’nın Reklam Kütüphanesi API’si Türkiye’de gösterilen ticari reklamları vermez; reklam stratejisi #reklam/#işbirliği etiketli içerikler, markalı içerikler ve influencer iş birliklerinden yorumlanır.</p></div>`;
+}
+function wTaggedCard(w) {
+  const T = w.meta_data?.tagged; if (!T) return '';
+  const ai = Object.fromEntries((w.ai?.influencerlar || []).map((x) => [String(x.hesap).replace(/^@/, '').toLowerCase(), x]));
+  const withPosts = T.influencers.filter((x) => x.posts?.length), none = T.influencers.filter((x) => !x.posts?.length);
+  const who = (x) => `${x.influencer_id ? `<a href="#/influencer/${x.influencer_id}/meta"><b>${esc(x.name || '@' + x.handle)}</b></a> <span class="pill" title="Influencer havuzunda kayıtlı">Havuzda</span>` : `<b>${esc(x.name || '@' + x.handle)}</b>`}<div>${igLink(x.handle)}</div>`;
+  return `<div class="card"><h3 style="margin:0">Etiketlenen influencerlar <span class="muted" style="font-weight:400">(${withPosts.length})</span></h3>
+  <p class="muted" style="margin:4px 0 10px">Markanın paylaşımlarında bahsedilen hesaplar ve havuzdaki influencerların kayıtlı Meta verisi tarandı (${T.candidates || 0} hesap · ${esc(new Date(T.scanned_at).toLocaleDateString('tr-TR'))}); son paylaşımlarında markayı @etiketleyen ya da markalı içerik olarak işaretleyen içerikler listelenir. Pazar yerinde görünmeyen hesaplarda izlenme yoktur.</p>
+  ${withPosts.length ? `<div class="mtscroll"><table class="wtag"><tr><th>Influencer</th><th class="n">Takipçi</th><th class="n">İçerik</th><th class="n">Ort. izlenme</th><th class="n">İzlenme / takipçi</th><th class="n">Ort. etkileşim</th><th class="n">Etkileşim / izlenme</th><th>Verim</th></tr>
+    ${withPosts.map((x) => { const y = ai[x.handle]; const vv = W_VERIM[y?.verim]; return `<tr><td>${who(x)}</td><td class="n">${numf(x.followers)}</td><td class="n">${x.posts.length}</td><td class="n">${x.avg_views != null ? numf(x.avg_views) : '—'}${x.normal_avg_views ? `<div class="muted" title="Hesabın normal ortalama Reels izlenmesi">normal ${numf(x.normal_avg_views)}</div>` : ''}</td><td class="n">${x.views_per_follower != null ? pctTr(x.views_per_follower) : '—'}</td><td class="n">${x.avg_engagement != null ? numf(x.avg_engagement) : '—'}${x.er_follower != null ? `<div class="muted">takipçinin ${pctTr(x.er_follower)}</div>` : ''}</td><td class="n">${x.er_views != null ? pctTr(x.er_views) : '—'}</td>
+      <td>${vv ? `<span class="pill ${vv[1]}">${vv[0]}</span>` : '<span class="muted">—</span>'}${y?.yorum ? `<div class="muted wvy">${esc(y.yorum)}</div>` : ''}</td></tr>
+      <tr class="wposts"><td colspan="8"><details><summary>İçerikler (${x.posts.length})</summary><ul class="wpl">${x.posts.map((p) => `<li>${p.thumb ? `<img src="${esc(safeUrl(p.thumb))}" alt="" loading="lazy" referrerpolicy="no-referrer" class="mtthumb" onerror="this.remove()">` : ''}<span>${esc(mtDate(p.date))} · ${esc(p.type)}${p.ad ? ' <span class="pill w">Reklam</span>' : ''}</span><span class="muted">${p.views != null ? numf(p.views) + ' izlenme · ' : ''}${numf(p.likes)} beğeni · ${numf(p.comments)} yorum${p.shares != null ? ' · ' + numf(p.shares) + ' paylaşım' : ''}</span>${p.permalink ? `<a href="${esc(safeUrl(p.permalink))}" target="_blank" rel="noopener">Aç ↗</a>` : ''}</li>`).join('')}</ul></details></td></tr>`; }).join('')}</table></div>`
+    : '<p class="muted">Markayı etiketleyen yakın tarihli influencer içeriği bulunamadı.</p>'}
+  ${none.length ? `<details style="margin-top:8px"><summary>Markanın paylaşımlarında bahsedilen, etiketli içeriği bulunamayan hesaplar (${none.length})</summary><p class="muted" style="margin:6px 0">${none.map((x) => igLink(x.handle) + (x.brand_posts?.length ? ` <span class="muted">(${x.brand_posts.length} marka paylaşımında)</span>` : '')).join(' · ')}</p></details>` : ''}
+  ${T.errors?.length ? `<details style="margin-top:6px"><summary>Taranamayan hesaplar (${T.errors.length})</summary><ul class="muted">${T.errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}</div>`;
+}
+function wFormatsCard(w) {
+  const F = w.signals?.metrics?.formats; if (!F || !Object.keys(F).length) return '';
+  return `<div class="card"><h3 style="margin:0 0 8px">Format performansı <span class="muted" style="font-weight:400">(son ${Object.values(F).reduce((a, x) => a + x.n, 0)} paylaşım)</span></h3><table><tr><th>Format</th><th class="n">Paylaşım</th><th class="n">Ort. etkileşim</th><th class="n">Ort. izlenme</th></tr>
+  ${Object.entries(F).sort((a, b) => b[1].n - a[1].n).map(([k, x]) => `<tr><td>${esc(k)}${w.signals.metrics.best_format === k ? ' <span class="pill g">en iyi</span>' : ''}</td><td class="n">${x.n}</td><td class="n">${x.avg_eng != null ? numf(x.avg_eng) : '—'}</td><td class="n">${x.avg_views != null ? numf(x.avg_views) : '—'}</td></tr>`).join('')}</table>
+  ${w.signals.metrics.ad_posts ? `<p class="muted" style="margin:8px 0 0">${w.signals.metrics.ad_posts} paylaşımın açıklamasında #reklam / #işbirliği etiketi var.</p>` : ''}</div>`;
+}
+async function watchDetail(id) {
+  const w = await api('/watch-profiles/' + id); const md = w.meta_data; const W = canWatch(); const run = w.job?.state === 'running';
+  const head = `<div class="row" style="gap:16px;align-items:center;flex-wrap:wrap">
+    <div class="wphoto">${w.photo_url ? `<img src="${esc(safeUrl(w.photo_url))}" alt="">` : `<span>${esc(String(w.name || w.handle).charAt(0).toUpperCase())}</span>`}</div>
+    <div class="grow"><h1 style="margin:0">${esc(w.name || '@' + w.handle)}</h1><div class="row" style="gap:8px;align-items:center;margin-top:4px">${igLink(w.handle)}${W ? `<select onchange="A.wSet(${w.id},'kind',this.value)" aria-label="Tür"><option value="marka" ${w.kind !== 'profil' ? 'selected' : ''}>Marka</option><option value="profil" ${w.kind === 'profil' ? 'selected' : ''}>Profil</option></select>` : `<span class="pill">${w.kind === 'profil' ? 'Profil' : 'Marka'}</span>`}${md?.followers != null ? `<span class="muted">${numf(md.followers)} takipçi</span>` : ''}</div></div>
+    ${W ? `<div class="row" style="gap:8px"><button class="btn p" onclick="A.wRefresh(${w.id},this)" ${run || !w.meta ? 'disabled' : ''}>${md ? '↻ Verisini çek' : 'Verisini çek'}</button><button class="btn" onclick="A.wDel(${w.id},${jsAttr(w.handle)})">Sil</button></div>` : ''}</div>
+    ${W ? `<details class="wph" style="margin-top:10px"><summary>Profil fotoğrafı</summary><div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center"><label class="btn s">Fotoğraf yükle<input type="file" accept="image/png,image/jpeg,image/webp" hidden onchange="A.wPhoto(${w.id},this)"></label>
+      <input id="wpu" placeholder="ya da görsel bağlantısı (https://…)" style="min-width:240px;flex:1"><button class="btn s" onclick="A.wPhotoUrl(${w.id},$('#wpu').value.trim())">Bağlantıdan al</button>${md?.picture ? `<button class="btn s" onclick="A.wPhotoUrl(${w.id},${jsAttr(md.picture)})">Instagram’daki fotoğrafı al</button>` : ''}${w.photo_url ? `<button class="btn s" onclick="A.wSet(${w.id},'photo_url','').then(route)">Kaldır</button>` : ''}</div></details>` : ''}`;
+  const status = run ? `<div class="card wrun">${wJobLine(w.job)}<div class="muted" style="font-size:12px;margin-top:4px">Etiketlenen influencerlar tek tek tarandığı için 1–3 dakika sürebilir; sayfa kendiliğinden yenilenir.</div></div>`
+    : w.job?.state === 'error' ? `<div class="warn">Veri çekilemedi: ${esc(w.job.error)}</div>` : w.last_error && !md ? `<div class="warn">Son deneme: ${esc(w.last_error)}</div>` : '';
+  const warns = w.job?.state === 'done' && w.job.warnings?.length ? `<details class="muted" style="margin:6px 0"><summary>Uyarılar (${w.job.warnings.length})</summary><ul>${w.job.warnings.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '';
+  const body = md ? `${wEvalCard(w)}${wFormatsCard(w)}${wTaggedCard(w)}<h2 style="margin:22px 0 8px">Instagram verisi</h2>${mtAccountHtml({ ...md, handle: w.handle }, { note: 'Veri · ' + esc(new Date(md.fetched_at).toLocaleString('tr-TR')) })}`
+    : `<div class="card"><p style="margin:0">Henüz veri yok. ${W ? '“Verisini çek”e bas: profil, son 30 paylaşım, markayı etiketleyen influencer içerikleri çekilir; puan ve yapay zekâ yorumu hazırlanır.' : ''}</p>${!w.meta ? '<p class="warn" style="margin:8px 0 0">Meta bağlantısı gerekli: Ayarlar › Entegrasyonlar › “Meta’ya bağlan”.</p>' : ''}</div>`;
+  shell('watch', `${head}${status}${warns}${body}`);
+  if (run) setTimeout(() => { if (location.hash === '#/watch/' + id) route(); }, 3500);
+}
 // Bir Instagram hesabının Meta verisi gövdesi (profil sekmesi ve havuza eklemeden önizleme ortak)
 function mtAccountHtml(d, o = {}) {
   const ck = sessionStorage.mtchart || 'views';
@@ -3055,7 +3157,7 @@ function mtAccountHtml(d, o = {}) {
         <div class="row" style="margin-top:8px;gap:6px">${(d.badges || []).map((b) => `<span class="pill g">${esc(badgeTxt(b))}</span>`).join('')}${d.partnership ? '<span class="pill">Marka iş birliği deneyimi var</span>' : ''}${d.creator_follows_brand ? '<span class="pill">Infy’i takip ediyor</span>' : ''}${d.brand_follows_creator ? '<span class="pill">Infy takip ediyor</span>' : ''}</div>
         <div class="muted" style="margin-top:6px">${[d.email ? `E-posta: <a href="mailto:${esc(d.email)}">${esc(d.email)}</a>` : '', d.portfolio_url ? `<a href="${esc(safeUrl(d.portfolio_url))}" target="_blank" rel="noopener">Portföy ↗</a>` : ''].filter(Boolean).join(' · ')}</div></div>
       <div style="text-align:right">${o.btn || ''}<div class="muted" ${o.msgId ? 'id="metaMsg"' : ''} style="margin-top:6px">${o.note || esc(new Date(d.fetched_at).toLocaleString('tr-TR')) + ' tarihinde alındı'}</div></div></div></div>
-    ${d.limited ? '<div class="warn" style="margin:10px 0">Bu hesap Meta üretici pazar yerinde Infy’e görünmüyor (hesap pazar yerinin aday havuzunda değil). Temel profil ve son paylaşımlar Instagram Business Discovery’den alındı; izlenme, erişim, hook oranı ve kitle dağılımı bu kaynakta yok. Hesap pazar yerine katıldığında “Meta’dan güncelle” tüm verileri getirir.</div>' : ''}
+    ${d.limited ? '<div class="warn" style="margin:10px 0">Bu hesap Meta üretici pazar yerinde Infy’e görünmüyor (hesap pazar yerinin aday havuzunda değil). Temel profil ve son paylaşımlar Instagram Business Discovery’den alındı; izlenme, erişim, hook oranı ve kitle dağılımı bu kaynakta yok. Hesap pazar yerine katıldığında yeniden veri çekmek tüm verileri getirir.</div>' : ''}
     ${o.evalHtml || ''}
     <div class="kpi mtkpi">${[['Takipçi', numf(d.followers)], ['Reels etkileşim oranı', pctTr(d.interaction_rate), 'son 90 gün'], ['Reels hook oranı', pctTr(d.hook_rate), 'son 90 gün · ilk saniyelerde kalan'], ['Ort. Reels izlenmesi', numf(d.avg_views), d.reels_count ? `son ${d.reels_count} Reels` : ''], ['Medyan izlenme', numf(d.median_views)], ['İzlenme / takipçi', d.views_per_follower != null ? pctTr(d.views_per_follower) : '—'], ...(d.follower_er != null ? [['Etkileşim / takipçi', pctTr(d.follower_er), '(ort. beğeni + yorum) ÷ takipçi']] : []), ...(d.media_count != null ? [['Toplam paylaşım', numf(d.media_count)]] : []), ['Ort. beğeni', numf(d.avg_likes)], ['Ort. yorum', numf(d.avg_comments)], ['Ort. paylaşım', numf(d.avg_shares)]].filter(([, v]) => !d.limited || (v && v !== '—')).map(([k, v, h]) => `<div>${k}<b>${v}</b>${h ? `<span class="muted">${esc(h)}</span>` : ''}</div>`).join('')}</div>
     ${d.limited ? '' : `<div class="grid2">
