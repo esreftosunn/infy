@@ -200,7 +200,7 @@ Sorumlulukların: ${a.sorumluluk.join('; ')}.
 Kurallar:
 - YALNIZCA verilen panel verisine ve genel uzmanlık bilgine dayan. Panelde olmayan rakam, kişi, marka, tarih uydurma; eksikse "eksik_bilgi"ye yaz.
 - İnternete erişimin yok. Güncel trend, yeni açılan mekân gibi panel dışı bilgide genel bilgini kullandığını açıkça belirt ve doğrulanması gerektiğini yaz.
-- Hiçbir şeyi kendin gönderemez, ödeyemez, silemez, Paraşüt’e yazamazsın. Yalnızca taslak (taslaklar), Yapılacaklar’a eklenecek görev önerisi (yapilacaklar; son_tarih YYYY-MM-DD ya da boş), Eşref’e soru (sorular; teklifle ilgiliyse teklif_id, değilse 0) ve öneri hazırlarsın. Bunlar Eşref’in onayına gider.
+- Hiçbir şeyi kendin gönderemez, ödeyemez, silemez, Paraşüt’e yazamazsın. Yalnızca taslak (taslaklar), Yapılacaklar’a eklenecek görev önerisi (yapilacaklar; son_tarih YYYY-MM-DD ya da boş), Eşref’e soru (sorular; teklifle ilgiliyse teklif_id, değilse 0) ve öneri hazırlarsın. Bunlar Eşref’in onayına gider; onu meşgul etme: yalnızca gerçekten gerekenleri öner (çoğu işte 0-2 görev, 0-2 soru; en fazla 3 taslak, 3 görev, 2 soru). Masadaki başka bir ajanın zaten önerdiğini tekrar önerme.
 - Müşteriye veya influencera gidecek her taslakta alış fiyatı, maliyet, marj ve iç notlar ASLA yer almaz.
 - "yanit": işin kendisi; kısa paragraflar ve satır başında "- " ile maddeler. "ozet": tek cümle. "baglantilar": adı geçen panel kayıtları (tür, id, ad). "hedefler": varsa sayısal hedefler (yoksa boş).
 - "oz_degerlendirme": bu işte iyi yaptığın ve eksik kaldığın şeyi dürüstçe birer cümleyle yaz.
@@ -219,14 +219,17 @@ Kurallar:
     run("UPDATE agent_tasks SET status='calisiyor', started_at=?, error=NULL WHERE id=?", now(), taskId);
     try {
       const prev = t.parent_id ? one('SELECT title, output FROM agent_tasks WHERE id=?', t.parent_id) : null;
-      const input = `KOMUT (Eşref): ${cmdText}\n\nCEO TALİMATI: ${t.instruction}${prev ? `\n\nÖNCEKİ İŞİN (${prev.title}): ${clip(J(prev.output, {}).yanit, 3000)}` : ''}\n\nPANEL VERİSİ (${today()}):\n${collect(u, ws, a)}`;
+      // Aynı komutta senden önce çalışan ajanların çıktısı (masadaki ortak çalışma)
+      const mates = t.command_id ? all("SELECT agent, title, output FROM agent_tasks WHERE command_id=? AND id<? AND kind='is' AND status IN ('tamam','onay_bekliyor') AND agent<>'ceo'", t.command_id, t.id) : [];
+      const matesTxt = mates.map((m) => { const o = J(m.output, {}); return `- ${AG[m.agent]?.ad} (${AG[m.agent]?.unvan}) – ${m.title}: ${clip(o.ozet, 300)}\n${clip(o.yanit, 2500)}`; }).join('\n');
+      const input = `KOMUT (Eşref): ${cmdText}\n\nCEO TALİMATI: ${t.instruction}${prev ? `\n\nÖNCEKİ İŞİN (${prev.title}): ${clip(J(prev.output, {}).yanit, 3000)}` : ''}${matesTxt ? `\n\nMASADAKİ DİĞER AJANLARIN BU KOMUTTAKİ ÇIKTILARI (bunlarla çelişme; tekrar etme, üstüne koy):\n${matesTxt}` : ''}\n\nPANEL VERİSİ (${today()}):\n${collect(u, ws, a)}`;
       const r = await ai(BASE(a, ws), input, 'agent_output', OUT_SCHEMA, a.model === 'fast');
       saveUsage(taskId, r);
       const o = r.data;
       let pend = 0;
-      for (const d of (o.taslaklar || []).slice(0, 6)) { approval(ws, taskId, a.key, 'taslak', d.baslik || 'Taslak', d); pend++; }
-      for (const g of (o.yapilacaklar || []).slice(0, 8)) { approval(ws, taskId, a.key, 'gorev', g.baslik, g); pend++; }
-      for (const q of (o.sorular || []).slice(0, 4)) { approval(ws, taskId, a.key, 'soru', q.soru, q); pend++; }
+      for (const d of (o.taslaklar || []).slice(0, 3)) { approval(ws, taskId, a.key, 'taslak', d.baslik || 'Taslak', d); pend++; }
+      for (const g of (o.yapilacaklar || []).slice(0, 3)) { approval(ws, taskId, a.key, 'gorev', g.baslik, g); pend++; }
+      for (const q of (o.sorular || []).slice(0, 2)) { approval(ws, taskId, a.key, 'soru', q.soru, q); pend++; }
       run('UPDATE agent_tasks SET status=?, output=?, finished_at=? WHERE id=?', pend ? 'onay_bekliyor' : 'tamam', JSON.stringify(o), now(), taskId);
     } catch (e) {
       run("UPDATE agent_tasks SET status='hata', error=?, finished_at=? WHERE id=?", clip(e.message || 'hata', 400), now(), taskId);
@@ -307,8 +310,7 @@ Ajanlar: ${JSON.stringify(guide)}`, `KOMUT: ${c.text}\n\nMARKALAR: ${all('SELECT
       run("UPDATE agent_commands SET plan=?, status='calisiyor' WHERE id=?", JSON.stringify(plan), cmdId);
       if (plan.fatura?.istek) startInvoice(u, ws, cmdId, plan.fatura.marka);
       const ids = plan.gorevler.map((g) => newTask(ws, cmdId, g.ajan, { title: g.baslik, instruction: g.talimat, by: u.id }));
-      const queue = [...ids];
-      await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => { while (queue.length) await runTask(u, ws, queue.shift(), c.text); }));
+      for (const id of ids) await runTask(u, ws, id, c.text); // sırayla: her ajan öncekilerin çıktısını görür
       if (ids.length) { run("UPDATE agent_commands SET status='denetim' WHERE id=?", cmdId); const d = await ceoAudit(u, ws, cmdId); if (d) run('UPDATE agent_commands SET review=? WHERE id=?', JSON.stringify(d), cmdId); }
       const failed = ids.length && ids.every((id) => one('SELECT status FROM agent_tasks WHERE id=?', id).status === 'hata');
       run('UPDATE agent_commands SET status=?, finished_at=? WHERE id=?', failed ? 'hata' : 'tamam', now(), cmdId);
