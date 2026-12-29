@@ -111,7 +111,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!cols('shoot_plans').has('quote_id')) db.exec('ALTER TABLE shoot_plans ADD COLUMN quote_id INTEGER'); // onaylanan tekliften açılan taslak plan
   if (!cols('shoot_plans').has('proposal_group')) db.exec('ALTER TABLE shoot_plans ADD COLUMN proposal_group TEXT'); // onaylanan PDF sunumdan açılan taslak plan
   { const qc = cols('quotes'); for (const c of ['pres_campaign', 'pres_location', 'pres_maps_url', 'pres_price_mode']) if (!qc.has(c)) db.exec(`ALTER TABLE quotes ADD COLUMN ${c} TEXT`); }
-  { const qc = cols('quotes'); if (!qc.has('rejected_at')) db.exec('ALTER TABLE quotes ADD COLUMN rejected_at TEXT'); if (!qc.has('target_budget')) db.exec('ALTER TABLE quotes ADD COLUMN target_budget REAL'); if (!qc.has('revised_to')) db.exec('ALTER TABLE quotes ADD COLUMN revised_to INTEGER'); }
+  { const qc = cols('quotes'); if (!qc.has('rejected_at')) db.exec('ALTER TABLE quotes ADD COLUMN rejected_at TEXT'); if (!qc.has('target_budget')) db.exec('ALTER TABLE quotes ADD COLUMN target_budget REAL'); if (!qc.has('revised_to')) db.exec('ALTER TABLE quotes ADD COLUMN revised_to INTEGER'); if (!qc.has('inf_sort')) db.exec('ALTER TABLE quotes ADD COLUMN inf_sort TEXT'); }
   // Onaylı sürümden eski bekleyen kopyalar (eski “Yeni sürüm” düğmesiyle açılanlar) kapatılır
   db.exec("UPDATE quotes SET status='revize edildi', revised_to=(SELECT a.id FROM quotes a WHERE a.opportunity_id=quotes.opportunity_id AND a.package_name=quotes.package_name AND a.status='onaylandı' AND a.version>quotes.version ORDER BY a.version DESC LIMIT 1) WHERE status IN ('taslak','gönderildi','Fiyat teyidi bekliyor') AND EXISTS (SELECT 1 FROM quotes a WHERE a.opportunity_id=quotes.opportunity_id AND a.package_name=quotes.package_name AND a.status='onaylandı' AND a.version>quotes.version)"); // teklif sunum listesi
   const ucols = cols('users');
@@ -1265,6 +1265,43 @@ R('PUT', '/api/quotes/:id', ({ u, ws, p, body }) => {
   if (Array.isArray(body.lines)) writeQuoteLines(u, ws, q.id, body.lines, Object.fromEntries(all('SELECT * FROM quote_lines WHERE quote_id=?', q.id).map((l) => [l.id, l])));
   audit(u, ws, 'güncelle', 'teklif', q.id); return { ok: true };
 });
+// Teklifteki influencer sırası (quotes.inf_sort): satırlar bu sıraya göre yeniden yazılır; teklif sayfası, teklif linki, 16:9 liste,
+// PDF sunum, sade çıktı ve Canva satır sırasını (ORDER BY id) izlediği için hepsi aynı sırayı kullanır. Boş = eklenme sırası.
+const INF_SORT = { alpha: 'Alfabetik (A–Z)', followers: 'Takipçi (çoktan aza)', sales: 'Satış bütçesi (çoktan aza)', views: 'Ort. izlenme (çoktan aza)', er: 'Etkileşim oranı (yüksekten düşüğe)' };
+const ITEM_ORDER = ['reels', 'story', 'post', 'carousel', 'tiktok', 'youtube', 'shorts', 'collab', 'etkinlik', 'reklam_hakki', 'munhasirlik'];
+function sortQuoteLines(quoteId, mode) {
+  if (!INF_SORT[mode]) return false;
+  const lines = all('SELECT * FROM quote_lines WHERE quote_id=? ORDER BY id', quoteId); if (lines.length < 2) return false;
+  const ids = [...new Set(lines.map((l) => l.influencer_id).filter(Boolean))];
+  const info = new Map(ids.map((iid) => {
+    const i = one('SELECT name FROM influencers WHERE id=?', iid) || {};
+    const a = one("SELECT followers, avg_views, er FROM accounts WHERE influencer_id=? ORDER BY (platform='instagram') DESC, followers DESC LIMIT 1", iid) || {};
+    const sales = lines.filter((l) => l.influencer_id === iid).reduce((x, l) => x + (+l.qty || 0) * (+l.unit_price || 0), 0);
+    return [iid, { name: String(i.name || ''), followers: a.followers ?? -1, views: a.avg_views ?? -1, er: a.er ?? -1, sales }];
+  }));
+  const first = new Map(); lines.forEach((l, k) => { if (!first.has(l.influencer_id)) first.set(l.influencer_id, k); });
+  const key = (iid) => info.get(iid);
+  const cmpInf = (a, b) => {
+    if (!a !== !b) return a ? -1 : 1; // üreticisiz kalemler sonda
+    if (!a) return 0;
+    const x = key(a), y = key(b);
+    const c = mode === 'alpha' ? x.name.localeCompare(y.name, 'tr', { sensitivity: 'base' }) : (y[mode] - x[mode]);
+    return c || x.name.localeCompare(y.name, 'tr') || first.get(a) - first.get(b);
+  };
+  const sorted = [...lines].sort((l1, l2) => cmpInf(l1.influencer_id, l2.influencer_id) || ((ITEM_ORDER.indexOf(l1.item_type) + 99) % 99) - ((ITEM_ORDER.indexOf(l2.item_type) + 99) % 99) || l1.id - l2.id);
+  if (sorted.every((l, k) => l.id === lines[k].id)) return false;
+  const cols = Object.keys(lines[0]).filter((c) => c !== 'id');
+  run('DELETE FROM quote_lines WHERE quote_id=?', quoteId);
+  for (const l of sorted) run(`INSERT INTO quote_lines(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`, ...cols.map((c) => l[c]));
+  return true;
+}
+R('PUT', '/api/quotes/:id/sort', ({ u, ws, p, body }) => {
+  need(u, 'quote.w'); const q = owned('quotes', p.id, ws);
+  const mode = INF_SORT[body?.mode] ? body.mode : null;
+  run('UPDATE quotes SET inf_sort=? WHERE id=?', mode, q.id);
+  const changed = mode ? sortQuoteLines(q.id, mode) : false;
+  audit(u, ws, 'influencer sırası', 'teklif', q.id, { mode }); return { ok: true, mode, changed, modes: INF_SORT };
+});
 // Teklif satırlarını yazar: alış yalnız inf.cost ile istemciden; yoksa eski kalemin (oldById, sonra aynı influencer + tür) ya da fiyat listesinin alışı
 function writeQuoteLines(u, ws, quoteId, lines, oldById = {}) {
   for (const l of lines) if (l.influencer_id && !one('SELECT 1 FROM influencers WHERE id=? AND ws=?', +l.influencer_id, ws)) throw new HttpErr(400, 'Influencer bulunamadı');
@@ -1274,12 +1311,13 @@ function writeQuoteLines(u, ws, quoteId, lines, oldById = {}) {
     const cost = can(u, 'inf.cost') && l.unit_cost != null && l.unit_cost !== '' ? num(l.unit_cost) : oldById[l.id]?.unit_cost ?? byKey.get(`${l.influencer_id || 0}|${l.item_type}`) ?? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? AND buy_price IS NOT NULL ORDER BY created_at DESC', l.influencer_id, l.item_type)?.buy_price;
     run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) VALUES(?,?,?,?,?,?,?)', quoteId, l.influencer_id || null, l.item_type, num(l.qty) || 1, num(l.unit_price) || 0, cost || 0, l.client_note || '');
   }
+  const ms = one('SELECT inf_sort FROM quotes WHERE id=?', quoteId)?.inf_sort; if (ms) sortQuoteLines(quoteId, ms); // seçili sıralama korunur
 }
 R('POST', '/api/quotes/:id/version', ({ u, ws, p, body }) => {
   need(u, 'quote.w'); const q = owned('quotes', p.id, ws);
   const pkg = body.package_name || q.package_name;
   const v = (one('SELECT MAX(version) v FROM quotes WHERE opportunity_id=? AND package_name=?', q.opportunity_id, pkg).v || 0) + 1;
-  const id = run('INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at,target_budget) SELECT ws,brand_id,opportunity_id,shortlist_id,?,?,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,\'taslak\',?,?,target_budget FROM quotes WHERE id=?', pkg, v, u.id, now(), q.id).lastInsertRowid;
+  const id = run('INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at,target_budget,inf_sort) SELECT ws,brand_id,opportunity_id,shortlist_id,?,?,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,\'taslak\',?,?,target_budget,inf_sort FROM quotes WHERE id=?', pkg, v, u.id, now(), q.id).lastInsertRowid;
   run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) SELECT ?,influencer_id,item_type,qty,unit_price,unit_cost,client_note FROM quote_lines WHERE quote_id=?', id, q.id);
   audit(u, ws, 'yeni sürüm', 'teklif', id, { from: q.id, version: v }); return { id };
 });
@@ -1333,9 +1371,9 @@ function reviseApprovedQuote(u, ws, q, body, { existing = null } = {}) {
     } else {
     v = (one('SELECT MAX(version) v FROM quotes WHERE opportunity_id=? AND package_name=?', q.opportunity_id, q.package_name).v || 0) + 1;
     const pick = (k, f = (x) => x) => (body[k] !== undefined ? f(body[k]) : q[k]);
-    id = Number(run(`INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at,target_budget,approved_at,approved_by,sent_at,pres_campaign,pres_location,pres_maps_url,pres_price_mode)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'onaylandı',?,?,?,?,?,?,?,?,?,?)`, ws, q.brand_id, q.opportunity_id, q.shortlist_id, q.package_name, v, pick('currency'), pick('service_fee_pct', (x) => num(x) || 0), pick('discount', (x) => num(x) || 0), pick('vat_pct', (x) => num(x) ?? 20),
-      pick('payment_term'), pick('valid_until'), pick('ad_usage_months', num), pick('client_notes', (x) => x || ''), pick('internal_notes', (x) => x || ''), u.id, now(), body.target_budget !== undefined ? targetBudget(body.target_budget) : q.target_budget, now(), u.id, q.sent_at, q.pres_campaign, q.pres_location, q.pres_maps_url, q.pres_price_mode).lastInsertRowid);
+    id = Number(run(`INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at,target_budget,approved_at,approved_by,sent_at,pres_campaign,pres_location,pres_maps_url,pres_price_mode,inf_sort)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'onaylandı',?,?,?,?,?,?,?,?,?,?,?)`, ws, q.brand_id, q.opportunity_id, q.shortlist_id, q.package_name, v, pick('currency'), pick('service_fee_pct', (x) => num(x) || 0), pick('discount', (x) => num(x) || 0), pick('vat_pct', (x) => num(x) ?? 20),
+      pick('payment_term'), pick('valid_until'), pick('ad_usage_months', num), pick('client_notes', (x) => x || ''), pick('internal_notes', (x) => x || ''), u.id, now(), body.target_budget !== undefined ? targetBudget(body.target_budget) : q.target_budget, now(), u.id, q.sent_at, q.pres_campaign, q.pres_location, q.pres_maps_url, q.pres_price_mode, q.inf_sort || null).lastInsertRowid);
     writeQuoteLines(u, ws, id, body.lines.filter((l) => (num(l.qty) || 0) > 0), oldById);
     }
     run("UPDATE quotes SET status='revize edildi', revised_to=? WHERE id=?", id, q.id);

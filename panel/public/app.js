@@ -2160,6 +2160,13 @@ A.pStatus = async (id, sel) => {
   if (v === 'onaylandi' && !confirm('Sunum onaylansın mı?\n\nSunumdaki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluşur. Bağımsız sunum kampanya açmaz.')) { sel.value = old; sel.disabled = false; return; }
   try { const r = await api(`/proposals/${id}/status`, { body: { status: v } }); if (v === 'onaylandi') approvedToast(r); else toast(QST_TR[v]); route(); } catch (e) { sel.value = old; sel.disabled = false; throw e; }
 };
+const Q_SORT = { '': 'Eklenme sırası', alpha: 'Alfabetik (A–Z)', followers: 'Takipçi sayısı', sales: 'Satış bütçesi', views: 'Ortalama izlenme', er: 'Etkileşim oranı' };
+A.qSort = async (id, sel) => {
+  if (window.QE_DIRTY && !confirm('Tabloda kaydedilmemiş değişiklik var; sıralama sayfayı yeniler ve bu değişiklikler kaybolur. Devam edilsin mi?')) { sel.value = sel.dataset.old ?? ''; return; }
+  sel.disabled = true;
+  try { const r = await api(`/quotes/${id}/sort`, { method: 'PUT', body: { mode: sel.value } }); window.QE_DIRTY = false; toast(r.mode ? `Influencerlar sıralandı: ${Q_SORT[r.mode]}` : 'Eklenme sırası'); route(); }
+  finally { if (sel.isConnected) sel.disabled = false; }
+};
 const QL_MODES = { satir_toplam: 'Influencer başına fiyat + toplam', satir: 'Yalnızca influencer başına fiyat', toplam: 'Yalnızca toplam bütçe' };
 async function quote(id) {
   const [q, qInteg, qDesigns, qShares, qWebShares] = await Promise.all([api('/quotes/' + id), api('/integrations'), api(`/quotes/${id}/canva/designs`), api(`/shares?kind=quote_list&ref_id=${id}`).catch(() => []), api(`/shares?kind=quote_web&ref_id=${id}`).catch(() => [])]); if (q.status === 'revize edildi' && q.revised_to) { location.replace('#/quote/' + q.revised_to); return; } // tek teklif: eski sürüm adresi güncel teklife gider
@@ -2189,6 +2196,7 @@ async function quote(id) {
   <div class="qcbud" style="margin:10px 0"><label for="qTB"><b>Toplu satış bütçesi</b> <span class="muted">(KDV hariç, markanın ödeyeceği toplam)</span></label>
     <div class="row" style="margin:4px 0 0"><input id="qTB" name="target_budget" type="number" min="0" step="1000" value="${q.target_budget ?? ''}" placeholder="ör. 250000" style="max-width:220px" ${dis}>${ed ? `<button type="button" class="btn s" onclick="A.qFit()">Satırlara dağıt</button>` : ''}<span class="muted" id="qTBd">${tbDiffHtml(T.net, +q.target_budget || 0, c)}</span></div>
     ${ed ? '<div class="muted" style="margin-top:4px">“Satırlara dağıt” birim satış fiyatlarını bu toplama göre ayarlar (satış fiyatı yoksa alışa orantılı); sonra “Kaydet ve hesapla”.</div>' : ''}</div>
+  <div class="row qsortbar" style="margin:8px 0 4px;align-items:center;gap:8px"><label for="qSort" style="margin:0"><b>Influencer sırası</b></label><select id="qSort" ${can('quote.w') ? '' : 'disabled'} onchange="A.qSort(${q.id},this)" style="width:auto">${Object.entries(Q_SORT).map(([k, v]) => `<option value="${k}" ${(q.inf_sort || '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select><span class="muted">Teklif linki, sunum listesi, PDF sunum ve Canva da bu sırayla oluşur.</span></div>
   ${qMatrixHtml(q, ed, sc, c)}
   <div class="row"><label class="grow">Müşteri notu<textarea name="client_notes" ${dis}>${esc(q.client_notes || '')}</textarea></label><label class="grow">İç not (dışa aktarılmaz)<textarea name="internal_notes" ${dis}>${esc(q.internal_notes || '')}</textarea></label></div>
   ${rev ? `<div class="row"><button class="btn p">Kaydet</button><span class="muted">Onaylı teklif: kaydedince kampanya, influencer ödemeleri, çekim planı, rapor ve markaya gönderilen teklif linki de güncellenir.</span></div>` : ed ? '<button class="btn p">Kaydet ve hesapla</button>' : ''}</form>
@@ -2201,7 +2209,7 @@ async function quote(id) {
   $('#qlf').onsubmit = async (e) => { e.preventDefault(); await qlSave(id); toast('Sunum ayarları kaydedildi'); };
   $('#qlMode').onchange = () => { $('#qlPrev').href = `/api/quotes/${id}/list/preview?mode=${$('#qlMode').value}`; A.cvRefresh(); };
   $('#qlPrev').href = `/api/quotes/${id}/list/preview?mode=${$('#qlMode').value}`;
-  qMatrixTotals(c); if (ed) $('#qe').oninput = () => qTbUpdate(c);
+  qMatrixTotals(c); window.QE_DIRTY = false; $('#qSort').dataset.old = q.inf_sort || ''; if (ed) $('#qe').oninput = (e) => { if (e.target.id === 'qSort') return; window.QE_DIRTY = true; qTbUpdate(c); };
   $('#qe').onsubmit = async (e) => {
     e.preventDefault();
     { const tb = +($('#qTB')?.value || 0), net = qPageNet(); if (ed && tb && Math.abs(net - tb) > 1 && confirm(`Toplu satış bütçesi ${money(tb, c)}, satırların KDV hariç toplamı ${money(net, c)}. Satış fiyatları toplu bütçeye göre dağıtılıp öyle kaydedilsin mi? (İptal: satır fiyatlarıyla kaydedilir)`)) A.qFit(true); }

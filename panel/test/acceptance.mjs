@@ -555,6 +555,20 @@ ok('Çekim takvimi: ekle/düzenle/sil, toplu çekim planı (satır satır, payla
     for (const c of costs) { const sells = (qd2.lines || []).map((l) => l.unit_price); if (!sells.includes(c)) assert.ok(!wv.includes(fmtq(c)), 'alış fiyatı linkte yok: ' + c); }
     assert.ok(wv2.includes('Toplu satış bütçesi') && !wv2.includes('<small>KDV hariç</small></div>') && wv2.includes('Özel koşul') && !wv2.includes('Proje boyunca'), 'toplu görünümde influencer fiyatı yok, toplu bütçe ve kendi koşulları');
     assert.ok(!/<script/i.test(wv)); }
+  { // Influencer sırası: satırlar seçilen ölçüte göre yeniden yazılır; teklif linki ve sunum listesi aynı sırayı izler, kayıtta korunur
+    const names = async () => { const L = (await call('own', '/quotes/' + qid)).d.lines; return [...new Set(L.filter((l) => l.influencer_id).map((l) => l.influencer_id))]; };
+    const infAll = (await call('own', '/influencers')).d; const nm = (id) => infAll.find((x) => x.id === id).name; const fol = (id) => Math.max(...infAll.find((x) => x.id === id).accounts.map((a) => a.followers || 0));
+    assert.equal((await call('irp', `/quotes/${qid}/sort`, { mode: 'alpha' }, 'PUT')).s, 403);
+    assert.equal((await call('own', `/quotes/${qid}/sort`, { mode: 'followers' }, 'PUT')).s, 200);
+    const byF = await names(); for (let k = 1; k < byF.length; k++) assert.ok(fol(byF[k - 1]) >= fol(byF[k]), 'takipçiye göre azalan');
+    const wl2 = (await call('own', '/shares', { kind: 'quote_web', ref_id: qid, opts: { title: 'Sıra testi', valid_until: '2027-01-20', mode: 'satir', terms: ['x'] } })).d;
+    const page = (await getRaw(`${ROOT}/s/${wl2.token}`)).b.toString(); const pos = byF.map((id) => page.indexOf(`>${nm(id)}<`)); assert.ok(pos.every((x, k) => x > 0 && (k === 0 || x > pos[k - 1])), 'teklif linki aynı sırada: ' + pos);
+    const list = await call('own', `/quotes/${qid}/list/preview?mode=satir`).then((r) => r.d); const lp = byF.map((id) => list.indexOf(nm(id))); assert.ok(lp.every((x, k) => x > 0 && (k === 0 || x > lp[k - 1])), 'sunum listesi aynı sırada');
+    assert.equal((await call('own', `/quotes/${qid}/sort`, { mode: 'alpha' }, 'PUT')).d.mode, 'alpha');
+    const byA = await names(); assert.deepEqual(byA.map(nm), [...byA.map(nm)].sort((a, b) => a.localeCompare(b, 'tr', { sensitivity: 'base' })));
+    assert.equal((await call('own', '/quotes/' + qid)).d.inf_sort, 'alpha');
+    assert.equal((await call('own', `/quotes/${qid}/sort`, { mode: '' }, 'PUT')).d.mode, null); assert.deepEqual(await names(), byA, 'eklenme sırasına dönünce mevcut sıra kalır');
+  }
   // Hukuk: metin ve Word şablonu, panel verisiyle doldurma, alış ücreti yalnızca inf.cost
   const { trWords, docxFields } = await import('../lib/legal.js'); const { writeZip, readZip } = await import('../lib/zip.js');
   assert.equal(trWords(20500), 'yirmi bin beş yüz'); assert.equal(trWords(1000), 'bin'); assert.equal(trWords(1250000), 'bir milyon iki yüz elli bin'); assert.equal(trWords(111), 'yüz on bir');
