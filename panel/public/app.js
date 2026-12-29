@@ -2140,7 +2140,7 @@ function qStatusSel(id, s, sub = '') {
 }
 A.qStatus = async (id, sel) => {
   const v = sel.value, old = sel.dataset.old;
-  if (v === 'onaylandi' && !confirm('Teklif onaylansın mı?\n\nKampanya açılır, teklifteki influencer maliyetleri Finans › Influencer ödemelerine “bekliyor” olarak düşer; teklifteki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluşur.')) { sel.value = old; return; }
+  if (v === 'onaylandi' && !confirm('Teklif onaylansın mı?\n\nKampanya açılır, teklifteki influencer maliyetleri Finans › Influencer ödemelerine “bekliyor” olarak düşer; teklifteki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluşur.\n\nBu paketin önceki bir sürümü onaylıysa bu sürüm onun yerine geçer: kampanya, ödemeler, çekim planı, rapor ve teklif linkleri güncellenir.')) { sel.value = old; return; }
   if (old === 'onaylandi' && !confirm('Onay geri alınsın mı? (Kampanya açıldıysa önce kampanyanın silinmesi gerekir.)')) { sel.value = old; return; }
   sel.disabled = true;
   try {
@@ -2381,9 +2381,10 @@ A.dupLine = (b) => { const tr = b.closest('tr'); const n = tr.cloneNode(true); n
 A.qv = async (id) => { const r = await api(`/quotes/${id}/version`, { body: {} }); location.hash = '#/quote/' + r.id; };
 A.qalt = async (id) => { const n = prompt('Alternatif paket adı', 'Paket B'); if (n) { const r = await api(`/quotes/${id}/version`, { body: { package_name: n } }); location.hash = '#/quote/' + r.id; } };
 A.qsend = async (id) => { await api(`/quotes/${id}/send`, { body: {} }); route(); };
-A.qok = async (id) => { if (confirm('Bu teklif sürümü onaylanacak.\n\nKampanya açılır, teklifteki influencer maliyetleri Finans › Influencer ödemelerine düşer; teklifteki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluşur. Emin misiniz?')) { const r = await api(`/quotes/${id}/approve`, { body: {} }); approvedToast(r); route(); } };
+A.qok = async (id) => { if (confirm('Bu teklif sürümü onaylanacak.\n\nKampanya açılır, teklifteki influencer maliyetleri Finans › Influencer ödemelerine düşer; teklifteki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluşur. Bu paketin önceki bir sürümü onaylıysa bu sürüm onun yerine geçer: kampanya, ödemeler, çekim planı, rapor ve teklif linkleri bu sürüme göre güncellenir. Emin misiniz?')) { const r = await api(`/quotes/${id}/approve`, { body: {} }); approvedToast(r); route(); } };
 // Onay sonucu: kampanya, influencer ödemeleri, taslak çekim planı ve taslak rapor
 function approvedToast(r) {
+  if (r.replaced) { toast(`Onaylandı · v${r.replaced.version} yerine geçti${r.added?.length ? ` · eklenen: ${r.added.join(', ')}` : ''}${r.removed?.length ? ` · çıkarılan: ${r.removed.join(', ')}` : ''}${r.payables ? ` · ödeme: ${r.payables.created} yeni, ${r.payables.updated} güncellendi, ${r.payables.cancelled} iptal` : ''}`, 12000); if (r.warnings?.length) setTimeout(() => alert('Dikkat:\n\n• ' + r.warnings.join('\n• ')), 300); return; }
   toast(`Onaylandı${r.campaign_created ? ' · kampanya açıldı' : ''}${r.payables?.created ? ` · ${r.payables.created} influencer ödemesi eklendi` : ''}${r.shoot_plan?.created ? ` · taslak çekim planı (${r.shoot_plan.n} influencer)` : ''}${r.report?.created ? ` · taslak rapor (${r.report.n} influencer)` : ''}`, 7000);
   if (r.draft_warnings?.length) toast('⚠ ' + r.draft_warnings.join(' · '), 10000);
 }

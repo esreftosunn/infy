@@ -1355,6 +1355,18 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('own', '/campaigns/' + cmp)).d.quote_id, rv2.d.id); assert.equal(((await call('own', '/quotes/' + rv2.d.id)).d.lines.find((l) => l.influencer_id === five[0])).unit_cost, 25000, 'alış girilmezse önceki sürümün alışı korunur');
   assert.equal((await call('own', '/campaigns/' + cmp)).d.deliverables.filter((d) => d.influencer_id === five[0] && d.type === 'story').length, 0, 'çıkarılan taslak içerikler silinir');
 }
+{ // Onaylı sürümden sonra açılan bekleyen sürüm onaylanınca onun yerine geçer (409 değil)
+  const brR = (await call('own', '/brands', { name: 'Sürüm Test Markası' })).d; assert.ok(brR.id, JSON.stringify(brR));
+  const c1 = (await call('own', '/quotes/compose', { brand_id: brR.id, influencer_ids: [five[1], five[2]], package_name: 'Sürüm Paketi', lines: [{ influencer_id: five[1], item_type: 'reels', qty: 1, unit_price: 10000, unit_cost: 6000 }, { influencer_id: five[2], item_type: 'reels', qty: 1, unit_price: 10000, unit_cost: 6000 }] })).d;
+  const a1 = (await call('own', `/quotes/${c1.id}/approve`, {})).d;
+  const v2 = (await call('own', `/quotes/${c1.id}/version`, {})).d.id;
+  assert.equal((await call('own', '/quotes/' + v2, { currency: 'TRY', vat_pct: 20, service_fee_pct: 0, discount: 0, payment_term: '30 gün', valid_until: '2027-02-01', ad_usage_months: '', client_notes: '', internal_notes: '', lines: [{ influencer_id: five[1], item_type: 'reels', qty: 1, unit_price: 12000, unit_cost: 5000 }] }, 'PUT')).s, 200);
+  const a2 = await call('own', `/quotes/${v2}/status`, { status: 'onaylandı' }); assert.equal(a2.s, 200, JSON.stringify(a2.d)); assert.equal(a2.d.replaced.id, c1.id);
+  assert.equal((await call('own', '/quotes/' + c1.id)).d.status, 'revize edildi'); const n2 = (await call('own', '/quotes/' + v2)).d; assert.equal(n2.status, 'onaylandı'); assert.equal(n2.campaign.id, a1.campaign_id);
+  assert.equal((await call('own', '/campaigns/' + a1.campaign_id)).d.budget, 12000);
+  const ps = ((await call('own', '/payables')).d.rows || (await call('own', '/payables')).d).filter((x) => x.campaign_id === a1.campaign_id);
+  assert.equal(ps.find((x) => x.influencer_id === five[1]).amount, 5000); assert.equal(ps.find((x) => x.influencer_id === five[2]).status, 'iptal');
+}
 ok('Onaylı teklif revizyonu: yeni sürüm onaylı, eski sürüm korunur; kampanya, içerikler (yayındaki kalır), influencer ödemeleri (bekleyen güncellenir/iptal/yeni), taslak çekim planı, taslak rapor ve teklif linki güncellendi; yetki ve eski sürüm engelleri');
 // 20. Raporlar: Instagram video linkleri, herkese açık veri, sıralamalar, geçmiş karşılaştırma, yapay zekâ yorumu
 {

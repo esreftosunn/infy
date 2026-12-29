@@ -1287,7 +1287,12 @@ R('POST', '/api/quotes/:id/send', ({ u, ws, p }) => { need(u, 'quote.w'); const 
 function approveQuote(u, ws, q) {
   if (q.status === 'onaylandı') throw new HttpErr(409, 'Bu teklif sürümü zaten onaylı');
   if (q.status === 'revize edildi') throw new HttpErr(409, 'Bu sürüm revize edildi; güncel sürüm zaten onaylı');
-  const other = one("SELECT id,version,package_name FROM quotes WHERE opportunity_id=? AND status='onaylandı' AND id<>?", q.opportunity_id, q.id);
+  const other = one("SELECT * FROM quotes WHERE opportunity_id=? AND status='onaylandı' AND id<>?", q.opportunity_id, q.id);
+  // Aynı paketin onaylı eski sürümü varsa bu sürüm onun yerine geçer: kampanya, içerikler, ödemeler, çekim planı, rapor ve teklif linkleri buna taşınır
+  if (other && other.package_name === q.package_name && other.version < q.version) {
+    const r = reviseApprovedQuote(u, ws, other, {}, { existing: q });
+    return { ok: true, replaced: { id: other.id, version: other.version }, campaign_id: r.campaign_id || null, campaign_created: false, ...r, draft_warnings: r.warnings };
+  }
   if (other) throw new HttpErr(409, `Bu fırsatta zaten onaylı teklif var (${other.package_name} v${other.version})`);
   run("UPDATE quotes SET status='onaylandı', approved_at=?, approved_by=?, rejected_at=NULL WHERE id=?", now(), u.id, q.id);
   run("UPDATE opportunities SET stage='kazanıldı', approved_quote_id=? WHERE id=?", q.id, q.opportunity_id);
@@ -1302,21 +1307,30 @@ function approveQuote(u, ws, q) {
 // Kampanya, kampanya içerikleri, influencer ödemeleri, taslak çekim planı, taslak rapor ve markaya gönderilen teklif linkleri yeni sürüme taşınır/güncellenir.
 // Yayına girmiş içerik, ödenmiş ödeme, tarihli çekim ve verisi girilmiş rapor satırı silinmez; uyarı döner.
 const DELIV_TYPES = ['reels', 'story', 'post', 'tiktok', 'youtube', 'collab', 'etkinlik'];
-function reviseApprovedQuote(u, ws, q, body) {
+function reviseApprovedQuote(u, ws, q, body, { existing = null } = {}) {
   if (q.status !== 'onaylandı') throw new HttpErr(409, 'Yalnızca onaylı teklif revize edilir; bekleyen teklifte doğrudan düzenleyin');
-  const newer = one('SELECT id, version FROM quotes WHERE opportunity_id=? AND package_name=? AND version>?', q.opportunity_id, q.package_name, q.version);
+  // existing: onaylı sürümden sonra açılmış bekleyen sürüm “onaylandı” yapılıyor → yeni sürüm açılmaz, o sürüm onaylı olur
+  const newer = one('SELECT id, version FROM quotes WHERE opportunity_id=? AND package_name=? AND version>? AND id<>? ORDER BY version DESC', q.opportunity_id, q.package_name, existing ? existing.version : q.version, existing?.id || 0);
   if (newer) throw new HttpErr(409, `Bu teklifin daha yeni sürümü var (v${newer.version}); onu revize edin`);
-  if (!Array.isArray(body.lines) || !body.lines.some((l) => (num(l.qty) || 0) > 0)) throw new HttpErr(400, 'Teklifte en az bir satır olmalı');
+  if (existing) { body = {}; if (!one('SELECT 1 FROM quote_lines WHERE quote_id=? AND qty>0', existing.id)) throw new HttpErr(400, 'Teklifte satır yok'); }
+  else if (!Array.isArray(body.lines) || !body.lines.some((l) => (num(l.qty) || 0) > 0)) throw new HttpErr(400, 'Teklifte en az bir satır olmalı');
   const oldLines = all('SELECT * FROM quote_lines WHERE quote_id=?', q.id); const oldById = Object.fromEntries(oldLines.map((l) => [l.id, l]));
   const warnings = []; const res = { warnings };
   run('BEGIN');
   try {
-    const v = (one('SELECT MAX(version) v FROM quotes WHERE opportunity_id=? AND package_name=?', q.opportunity_id, q.package_name).v || 0) + 1;
+    let v, id;
+    if (existing) {
+      v = existing.version; id = existing.id;
+      run("UPDATE quotes SET status='onaylandı', approved_at=?, approved_by=?, rejected_at=NULL, sent_at=COALESCE(sent_at, ?), pres_campaign=COALESCE(pres_campaign, ?), pres_location=COALESCE(pres_location, ?), pres_maps_url=COALESCE(pres_maps_url, ?), pres_price_mode=COALESCE(pres_price_mode, ?) WHERE id=?",
+        now(), u.id, q.sent_at, q.pres_campaign, q.pres_location, q.pres_maps_url, q.pres_price_mode, id);
+    } else {
+    v = (one('SELECT MAX(version) v FROM quotes WHERE opportunity_id=? AND package_name=?', q.opportunity_id, q.package_name).v || 0) + 1;
     const pick = (k, f = (x) => x) => (body[k] !== undefined ? f(body[k]) : q[k]);
-    const id = Number(run(`INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at,target_budget,approved_at,approved_by,sent_at,pres_campaign,pres_location,pres_maps_url,pres_price_mode)
+    id = Number(run(`INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at,target_budget,approved_at,approved_by,sent_at,pres_campaign,pres_location,pres_maps_url,pres_price_mode)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'onaylandı',?,?,?,?,?,?,?,?,?,?)`, ws, q.brand_id, q.opportunity_id, q.shortlist_id, q.package_name, v, pick('currency'), pick('service_fee_pct', (x) => num(x) || 0), pick('discount', (x) => num(x) || 0), pick('vat_pct', (x) => num(x) ?? 20),
       pick('payment_term'), pick('valid_until'), pick('ad_usage_months', num), pick('client_notes', (x) => x || ''), pick('internal_notes', (x) => x || ''), u.id, now(), body.target_budget !== undefined ? targetBudget(body.target_budget) : q.target_budget, now(), u.id, q.sent_at, q.pres_campaign, q.pres_location, q.pres_maps_url, q.pres_price_mode).lastInsertRowid);
     writeQuoteLines(u, ws, id, body.lines.filter((l) => (num(l.qty) || 0) > 0), oldById);
+    }
     run("UPDATE quotes SET status='revize edildi', revised_to=? WHERE id=?", id, q.id);
     run('UPDATE opportunities SET approved_quote_id=? WHERE id=? AND approved_quote_id=?', id, q.opportunity_id, q.id);
     // markaya gönderilen teklif linkleri yeni sürümü göstersin
@@ -1366,7 +1380,7 @@ function reviseApprovedQuote(u, ws, q, body) {
     if (plan) { run('UPDATE shoot_plans SET quote_id=? WHERE id=?', id, plan.id); const r = SHOOTS.syncPlanInfluencers?.(u, ws, plan.id, { add: added, remove: removed }); res.shoot_plan = r; for (const k of r?.kept || []) warnings.push(`${nameOf(k.influencer_id)} çekimi planda kaldı (${k.date || 'tarihsiz'}, ${k.status}); gerekirse çekim planından sil`); }
     const rep = one('SELECT id FROM reports WHERE ws=? AND quote_id=?', ws, q.id);
     if (rep) { run('UPDATE reports SET quote_id=? WHERE id=?', id, rep.id); const r = REPORTS.syncFromQuote?.(u, ws, rep.id, { add: added, remove: removed }); res.report = r; if (r?.kept) warnings.push(`Rapordan çıkarılan influencerların ${r.kept} veri girilmiş satırı silinmedi`); if (r?.skipped?.length) warnings.push(`Instagram hesabı olmayan influencer rapora eklenmedi: ${r.skipped.join(', ')}`); }
-    audit(u, ws, 'onaylı teklifi revize et', 'teklif', id, { from: q.id, version: v, added: added.length, removed: removed.length, net_before: res.net_before, net_after: res.net_after, campaign_id: res.campaign_id || null });
+    audit(u, ws, existing ? 'onayla (önceki onaylı sürümün yerine)' : 'onaylı teklifi revize et', 'teklif', id, { from: q.id, version: v, added: added.length, removed: removed.length, net_before: res.net_before, net_after: res.net_after, campaign_id: res.campaign_id || null });
     run('COMMIT');
   } catch (e) { run('ROLLBACK'); throw e; }
   return res;
