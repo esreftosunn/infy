@@ -1362,7 +1362,10 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const v2 = (await call('own', `/quotes/${c1.id}/version`, {})).d.id;
   assert.equal((await call('own', '/quotes/' + v2, { currency: 'TRY', vat_pct: 20, service_fee_pct: 0, discount: 0, payment_term: '30 gün', valid_until: '2027-02-01', ad_usage_months: '', client_notes: '', internal_notes: '', lines: [{ influencer_id: five[1], item_type: 'reels', qty: 1, unit_price: 12000, unit_cost: 5000 }] }, 'PUT')).s, 200);
   const a2 = await call('own', `/quotes/${v2}/status`, { status: 'onaylandı' }); assert.equal(a2.s, 200, JSON.stringify(a2.d)); assert.equal(a2.d.replaced.id, c1.id);
-  assert.equal((await call('own', '/quotes/' + c1.id)).d.status, 'revize edildi'); const n2 = (await call('own', '/quotes/' + v2)).d; assert.equal(n2.status, 'onaylandı'); assert.equal(n2.campaign.id, a1.campaign_id);
+  assert.equal((await call('own', '/quotes/' + c1.id)).d.status, 'revize edildi');
+  { const v3 = (await call('own', `/quotes/${v2}/version`, {})).d.id; const v4 = (await call('own', `/quotes/${v3}/version`, {})).d.id; assert.equal((await call('own', `/quotes/${v4}/approve`, {})).s, 200);
+    assert.equal((await call('own', '/quotes/' + v3)).d.status, 'revize edildi', 'eski bekleyen kopya kapanır'); assert.equal((await call('own', '/quotes/' + v3)).d.revised_to, v4); }
+  const n2 = (await call('own', '/quotes/' + v2)).d; assert.equal(n2.status, 'revize edildi'); assert.ok(n2.revised_to); const n4 = (await call('own', '/quotes/' + n2.revised_to)).d; assert.equal(n4.status, 'onaylandı'); assert.equal(n4.campaign.id, a1.campaign_id);
   assert.equal((await call('own', '/campaigns/' + a1.campaign_id)).d.budget, 12000);
   const ps = ((await call('own', '/payables')).d.rows || (await call('own', '/payables')).d).filter((x) => x.campaign_id === a1.campaign_id);
   assert.equal(ps.find((x) => x.influencer_id === five[1]).amount, 5000); assert.equal(ps.find((x) => x.influencer_id === five[2]).status, 'iptal');

@@ -111,7 +111,9 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!cols('shoot_plans').has('quote_id')) db.exec('ALTER TABLE shoot_plans ADD COLUMN quote_id INTEGER'); // onaylanan tekliften açılan taslak plan
   if (!cols('shoot_plans').has('proposal_group')) db.exec('ALTER TABLE shoot_plans ADD COLUMN proposal_group TEXT'); // onaylanan PDF sunumdan açılan taslak plan
   { const qc = cols('quotes'); for (const c of ['pres_campaign', 'pres_location', 'pres_maps_url', 'pres_price_mode']) if (!qc.has(c)) db.exec(`ALTER TABLE quotes ADD COLUMN ${c} TEXT`); }
-  { const qc = cols('quotes'); if (!qc.has('rejected_at')) db.exec('ALTER TABLE quotes ADD COLUMN rejected_at TEXT'); if (!qc.has('target_budget')) db.exec('ALTER TABLE quotes ADD COLUMN target_budget REAL'); if (!qc.has('revised_to')) db.exec('ALTER TABLE quotes ADD COLUMN revised_to INTEGER'); } // teklif sunum listesi
+  { const qc = cols('quotes'); if (!qc.has('rejected_at')) db.exec('ALTER TABLE quotes ADD COLUMN rejected_at TEXT'); if (!qc.has('target_budget')) db.exec('ALTER TABLE quotes ADD COLUMN target_budget REAL'); if (!qc.has('revised_to')) db.exec('ALTER TABLE quotes ADD COLUMN revised_to INTEGER'); }
+  // Onaylı sürümden eski bekleyen kopyalar (eski “Yeni sürüm” düğmesiyle açılanlar) kapatılır
+  db.exec("UPDATE quotes SET status='revize edildi', revised_to=(SELECT a.id FROM quotes a WHERE a.opportunity_id=quotes.opportunity_id AND a.package_name=quotes.package_name AND a.status='onaylandı' AND a.version>quotes.version ORDER BY a.version DESC LIMIT 1) WHERE status IN ('taslak','gönderildi','Fiyat teyidi bekliyor') AND EXISTS (SELECT 1 FROM quotes a WHERE a.opportunity_id=quotes.opportunity_id AND a.package_name=quotes.package_name AND a.status='onaylandı' AND a.version>quotes.version)"); // teklif sunum listesi
   const ucols = cols('users');
   if (!ucols.has('must_change_pw')) db.exec('ALTER TABLE users ADD COLUMN must_change_pw INTEGER DEFAULT 0');
   if (!ucols.has('pw_changed_at')) db.exec('ALTER TABLE users ADD COLUMN pw_changed_at TEXT');
@@ -1284,6 +1286,10 @@ R('POST', '/api/quotes/:id/version', ({ u, ws, p, body }) => {
 R('POST', '/api/quotes/:id/send', ({ u, ws, p }) => { need(u, 'quote.w'); const q = owned('quotes', p.id, ws); if (['taslak', 'Fiyat teyidi bekliyor'].includes(q.status)) run("UPDATE quotes SET status='gönderildi', sent_at=? WHERE id=?", now(), q.id); audit(u, ws, 'gönder', 'teklif', q.id); return { ok: true }; });
 // Teklif durumu (arayüzde üç durum): Bekliyor (taslak/gönderildi/fiyat teyidi), Onaylandı, Reddedildi. Her teklif "bekliyor" başlar.
 // Onaylanınca: kampanya yoksa açılır ve teklifteki influencer alışlarından "Influencer ödemeleri" kayıtları oluşur (FEAT.genQuotePayables).
+// Bir sürüm onaylanınca aynı paketin daha eski bekleyen kopyaları kapanır (listede/sayfada “Bekliyor” olarak kalmasın)
+function closeOlderDrafts(q, approvedId, version) {
+  run("UPDATE quotes SET status='revize edildi', revised_to=? WHERE opportunity_id=? AND package_name=? AND version<? AND id<>? AND status IN ('taslak','gönderildi','Fiyat teyidi bekliyor')", approvedId, q.opportunity_id, q.package_name, version, approvedId);
+}
 function approveQuote(u, ws, q) {
   if (q.status === 'onaylandı') throw new HttpErr(409, 'Bu teklif sürümü zaten onaylı');
   if (q.status === 'revize edildi') throw new HttpErr(409, 'Bu sürüm revize edildi; güncel sürüm zaten onaylı');
@@ -1295,6 +1301,7 @@ function approveQuote(u, ws, q) {
   }
   if (other) throw new HttpErr(409, `Bu fırsatta zaten onaylı teklif var (${other.package_name} v${other.version})`);
   run("UPDATE quotes SET status='onaylandı', approved_at=?, approved_by=?, rejected_at=NULL WHERE id=?", now(), u.id, q.id);
+  closeOlderDrafts(q, q.id, q.version);
   run("UPDATE opportunities SET stage='kazanıldı', approved_quote_id=? WHERE id=?", q.id, q.opportunity_id);
   audit(u, ws, 'onayla', 'teklif', q.id, { version: q.version, package: q.package_name });
   const fresh = one('SELECT * FROM quotes WHERE id=?', q.id);
@@ -1332,6 +1339,7 @@ function reviseApprovedQuote(u, ws, q, body, { existing = null } = {}) {
     writeQuoteLines(u, ws, id, body.lines.filter((l) => (num(l.qty) || 0) > 0), oldById);
     }
     run("UPDATE quotes SET status='revize edildi', revised_to=? WHERE id=?", id, q.id);
+    closeOlderDrafts(q, id, v);
     run('UPDATE opportunities SET approved_quote_id=? WHERE id=? AND approved_quote_id=?', id, q.opportunity_id, q.id);
     // markaya gönderilen teklif linkleri yeni sürümü göstersin
     run("UPDATE doc_shares SET ref_id=? WHERE ws=? AND kind IN ('quote_web','quote_list') AND ref_id=? AND revoked=0", id, ws, q.id);
