@@ -193,8 +193,8 @@ export function registerReports(ctx) {
       if (prev) {
         const src = J(prev.sources, {});
         for (const k of RMETRICS) if (c.vals[k] !== prev[k]) src[k] = c.vals[k] == null ? undefined : 'elle';
-        run(`UPDATE report_posts SET sort=?, url=?, shortcode=?, platform=?, influencer_id=?, handle=?, views=?, likes=?, comments=?, saves=?, shares=?, story_views=?, followers=COALESCE(?, followers), sources=?, fetched_at=CASE WHEN shortcode IS ? THEN fetched_at ELSE NULL END WHERE id=?`,
-          i, c.url, c.shortcode, c.platform, c.influencer_id, c.handle, c.vals.views, c.vals.likes, c.vals.comments, c.vals.saves, c.vals.shares, c.vals.story_views, c.followers, JSON.stringify(src), c.shortcode, prev.id);
+        run(`UPDATE report_posts SET sort=?, url=?, shortcode=?, platform=?, influencer_id=?, handle=?, views=?, likes=?, comments=?, saves=?, shares=?, story_views=?, followers=COALESCE(?, followers), sources=?, fetched_at=CASE WHEN shortcode IS ? THEN fetched_at ELSE NULL END, fetch_error=CASE WHEN shortcode IS ? AND handle IS ? AND influencer_id IS ? THEN fetch_error ELSE NULL END WHERE id=?`,
+          i, c.url, c.shortcode, c.platform, c.influencer_id, c.handle, c.vals.views, c.vals.likes, c.vals.comments, c.vals.saves, c.vals.shares, c.vals.story_views, c.followers, JSON.stringify(src), c.shortcode, c.shortcode, c.handle, c.influencer_id, prev.id);
         keep.add(prev.id);
       } else {
         const src = Object.fromEntries(RMETRICS.filter((k) => c.vals[k] != null).map((k) => [k, 'elle']));

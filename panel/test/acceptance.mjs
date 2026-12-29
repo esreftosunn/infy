@@ -1391,6 +1391,10 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal(v.comparison.find((x) => x.influencer_id === five[1]).same_brand.status.key, 'yok'); // bu markayla ilk iş
   assert.equal(v.brand_comparison.past_posts, 1); assert.equal(v.brand_comparison.delta_views, 375); // 47.500 / 10.000
   // Kaydetme/gönderme elle; değiştirilen değer "elle" olur, yeni satır eklenir, silinen satır kalkar
+  { // hesabı bulunamayan videoda hesap değiştirilince eski hata temizlenir (kayıt sonrası arayüz yeniden çeker); diğer satırın hatası kalır
+    const rows = v.posts.map((p) => ({ id: p.id, url: p.url, influencer_id: p.influencer_id, handle: p.shortcode === 'GGG666gg' ? 'baskahesap' : p.handle, ...Object.fromEntries(['views', 'likes', 'comments', 'saves', 'shares'].map((k) => [k, p[k]])) }));
+    const v2 = (await call('pm', '/reports/' + rep.d.id, { posts: rows }, 'PUT')).d; const P2 = Object.fromEntries(v2.posts.map((p) => [p.shortcode, p]));
+    assert.equal(P2.GGG666gg.handle, 'baskahesap'); assert.equal(P2.GGG666gg.fetch_error, null); assert.match(P2.HID444dd.fetch_error, /gizlenmiş/); }
   const edited = v.posts.filter((p) => p.shortcode !== 'GGG666gg').map((p) => ({ id: p.id, url: p.url, influencer_id: p.influencer_id, handle: p.handle, ...Object.fromEntries(['views', 'likes', 'comments', 'saves', 'shares'].map((k) => [k, p[k]])), ...(p.shortcode === 'AAA111aa' ? { saves: 900, shares: 450 } : {}) }));
   edited.push({ url: 'https://www.instagram.com/reel/NEW777hh/', influencer_id: five[1] });
   v = (await call('pm', '/reports/' + rep.d.id, { posts: edited }, 'PUT')).d;

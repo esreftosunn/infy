@@ -4512,9 +4512,10 @@ A.rSave = async (btn) => {
   const bad = [...document.querySelectorAll('.rpt tr[data-id]')].findIndex((tr) => { const v = tr.querySelector('[name=url]')?.value.trim(); const pr = v ? igParse(v) : undefined; return pr && !pr.code; });
   if (bad >= 0) return toast(`${bad + 1}. satır: profil bağlantısı değil, videonun bağlantısını yapıştır`);
   btn.disabled = true;
-  try { const before = new Set(RV.posts.map((p) => p.shortcode)); const v = await api('/reports/' + RV.id, { method: 'PUT', body: { posts: rCollect() } }); toast('Kaydedildi');
-    const fresh = v.posts.filter((p) => p.shortcode && !before.has(p.shortcode)).map((p) => p.id);
-    if (fresh.length && v.ig.configured) { const f = await api(`/reports/${RV.id}/fetch`, { body: { post_ids: fresh } }); toast(`${f.updated} yeni videonun verisi çekildi`); }
+  try { const before = new Set(RV.posts.map((p) => p.shortcode)); const acc0 = new Map(RV.posts.map((p) => [p.id, `${p.handle || ''}|${p.influencer_id || ''}`])); const v = await api('/reports/' + RV.id, { method: 'PUT', body: { posts: rCollect() } }); toast('Kaydedildi');
+    // yeni video ya da hesabı değiştirilen (ör. “hesap bulunamadı” satırında üretici seçildi) video: verisi hemen çekilir
+    const fresh = v.posts.filter((p) => p.shortcode && (!before.has(p.shortcode) || (acc0.has(p.id) && acc0.get(p.id) !== `${p.handle || ''}|${p.influencer_id || ''}`))).map((p) => p.id);
+    if (fresh.length && v.ig.configured) { const f = await api(`/reports/${RV.id}/fetch`, { body: { post_ids: fresh } }); toast(`${f.updated} videonun verisi çekildi${f.errors?.length ? ` · ${f.errors.length} hata` : ''}`); }
     route();
   } finally { if (btn.isConnected) btn.disabled = false; }
 };
