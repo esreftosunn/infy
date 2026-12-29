@@ -37,7 +37,7 @@ export function registerShares(ctx) {
     def.check(u, ws, refId);
     const opts = def.opts ? def.opts(body.opts || {}) : {};
     const doc = def.render(ws, refId, opts); // belge üretilemiyorsa (ör. plan boş) bağlantı açılmaz
-    out.canvaAuto?.(u, ws, { kind: body.kind, refId, title: doc.title, html: doc.html }); // Canva bağlıysa arka planda düzenlenebilir kopya
+    if (def.canva !== false) out.canvaAuto?.(u, ws, { kind: body.kind, refId, title: doc.title, html: doc.html }); // Canva bağlıysa arka planda düzenlenebilir kopya (def.canva=false olan türlerde yok)
     const key = JSON.stringify(opts);
     const ex = active(ws, body.kind, refId).find((s) => (s.opts || '{}') === key);
     def.onShare?.(u, ws, refId);

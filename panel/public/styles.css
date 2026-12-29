@@ -852,3 +852,8 @@ i.spin{display:inline-block;vertical-align:-2px}
 /* Yeni sürüm çubuğu */
 .uinew{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:12px;background:#26101f;color:#fff;padding:10px 12px 10px 16px;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.3);max-width:calc(100vw - 24px)}
 @media (max-width:900px){.uinew{bottom:calc(76px + env(safe-area-inset-bottom))}}
+/* Teklif linki penceresi: etiket üstte, alan tam genişlik */
+.qwdlg label{display:flex;flex-direction:column;gap:4px;margin:10px 0 0;font-weight:600;font-size:14px}
+.qwdlg label input,.qwdlg label select,.qwdlg label textarea{width:100%;box-sizing:border-box;font-weight:400}
+.qwdlg .row{align-items:flex-end;gap:12px}.qwdlg .row label{flex:1;min-width:0}
+.qwdlg textarea{min-height:190px;line-height:1.45}

@@ -118,7 +118,7 @@ ${terms.length ? `<section class="terms"><h2>Koşullar</h2><ul>${terms.map((x) =
   }
 
   ctx.shareKind?.('quote_web', {
-    label: 'teklif linki', opts: cleanOpts,
+    label: 'teklif linki', opts: cleanOpts, canva: false, // web sayfası; Canva kopyası açılmaz
     check: (u, ws, id, read) => { if (!read) need(u, 'quote.w'); owned('quotes', id, ws); },
     render,
   });

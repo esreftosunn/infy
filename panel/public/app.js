@@ -2293,7 +2293,7 @@ A.qwShare = async (id) => {
   const d = await api(`/quotes/${id}/web/defaults`);
   document.querySelector('.dlgwrap')?.remove();
   const w = document.createElement('div'); w.className = 'dlgwrap';
-  w.innerHTML = `<form class="dlg" role="dialog" aria-modal="true" aria-labelledby="qwT" style="max-width:640px"><h3 id="qwT" style="margin-top:0">Teklif linki gönder</h3>
+  w.innerHTML = `<form class="dlg qwdlg" role="dialog" aria-modal="true" aria-labelledby="qwT" style="max-width:640px"><h3 id="qwT" style="margin-top:0">Teklif linki gönder</h3>
     <p class="muted" style="margin-top:0">Marka bağlantıyı tarayıcıda açar: marka ve Infy logosu, başlık, son geçerlilik, her influencer için Instagram bağlantısı, takipçi, ort. Reels izlenme, etkileşim oranı, yaş/cinsiyet dağılımı ve fiyat, en altta koşullar. Alış fiyatı ve iç not yer almaz.</p>
     <label>Teklif başlığı<input name="title" value="${esc(d.title)}" maxlength="160" required></label>
     <div class="row"><label class="grow">Son teklif geçerlilik<input type="date" name="valid_until" value="${esc(d.valid_until)}" required></label>
