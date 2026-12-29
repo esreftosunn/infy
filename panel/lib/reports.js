@@ -596,5 +596,24 @@ ${v.notes_method.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></
     return { id, created: true, n: rows.length, skipped };
   }
 
-  return { igStatus, historyPosts, overview, draftFromQuote };
+  // Onaylı teklif revize edilince taslak rapora yeni influencerlar elle satır olarak eklenir; çıkarılanların verisiz, bağlantısız satırları silinir
+  function syncFromQuote(u, ws, reportId, { add = [], remove = [] }) {
+    const r = one('SELECT * FROM reports WHERE id=? AND ws=?', reportId, ws); if (!r) return null;
+    const out = { added: 0, removed: 0, kept: 0, skipped: [] };
+    let sort = (one('SELECT MAX(sort) m FROM report_posts WHERE report_id=?', r.id)?.m ?? -1) + 1;
+    for (const iid of add) {
+      if (one('SELECT 1 FROM report_posts WHERE report_id=? AND influencer_id=?', r.id, iid)) continue;
+      let c; try { c = cleanPost({ influencer_id: iid }, ws); } catch { out.skipped.push(one('SELECT name FROM influencers WHERE id=?', iid)?.name || '#' + iid); continue; }
+      run('INSERT INTO report_posts(report_id,sort,url,shortcode,platform,influencer_id,handle,sources,created_at) VALUES(?,?,?,?,?,?,?,?,?)', r.id, sort++, c.url, null, c.platform, c.influencer_id, c.handle, '{}', now()); out.added++;
+    }
+    for (const iid of remove) {
+      for (const p of all('SELECT * FROM report_posts WHERE report_id=? AND influencer_id=?', r.id, iid)) {
+        const empty = !p.shortcode && RMETRICS.every((k) => p[k] == null);
+        if (empty) { run('DELETE FROM report_posts WHERE id=?', p.id); out.removed++; } else out.kept++;
+      }
+    }
+    if (out.added || out.removed) { run('UPDATE reports SET updated_at=? WHERE id=?', now(), r.id); audit(u, ws, 'teklif revizyonuyla güncelle', 'rapor', r.id, out); }
+    return out;
+  }
+  return { igStatus, historyPosts, overview, draftFromQuote, syncFromQuote };
 }

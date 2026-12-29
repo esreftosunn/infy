@@ -1320,6 +1320,42 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('own', `/campaigns/${camp}/canva/autofill`, {})).s, 400);
   ok('Canva: OAuth + PKCE (s256, 127.0.0.1 dönüşü, tek kullanımlık state), şifreli token, şablon alanları otomatik eşlendi, 5 üretici 3 tasarıma bölündü, fotoğraf bir kez yüklendi, alış fiyatı gönderilmedi, süresi dolan token yenilendi, PDF kampanya dosyalarına eklendi; Teklifler ekranından marka+üretici seçimiyle bütçeli teklif (alış fiyatı sunucudan) ve tekliften Canva sunumu oluşturuldu; marka logosu yüklendi, güvensiz adresler reddedildi, logo Canva şablonuna taşındı');
 }
+// Onaylı teklifi revize et: influencer/bütçe sonradan değişir; yeni sürüm onaylı, kampanya + içerik + ödemeler + çekim planı + rapor + teklif linki güncellenir
+{
+  const brR = (await call('own', '/brands')).d.at(-1);
+  const cR = await call('own', '/quotes/compose', { brand_id: brR.id, influencer_ids: [five[3], five[4]], package_name: 'Revize Paketi', vat_pct: 20,
+    lines: [{ influencer_id: five[3], item_type: 'reels', qty: 1, unit_price: 30000, unit_cost: 20000 }, { influencer_id: five[4], item_type: 'reels', qty: 2, unit_price: 20000, unit_cost: 12000 }] });
+  assert.equal(cR.s, 200, JSON.stringify(cR.d)); const q1 = cR.d.id;
+  assert.equal((await call('own', `/quotes/${q1}/revise`, { lines: [] })).s, 409, 'bekleyen teklif revize edilmez (doğrudan düzenlenir)');
+  const ap = (await call('own', `/quotes/${q1}/approve`, {})).d; const cmp = ap.campaign_id; assert.ok(cmp && ap.shoot_plan?.id && ap.report?.id);
+  const wsh = (await call('own', '/shares', { kind: 'quote_web', ref_id: q1, opts: { title: 'Revize testi', valid_until: '2027-02-01', mode: 'satir', terms: ['x'] } })).d;
+  let cd = (await call('own', '/campaigns/' + cmp)).d; const d4 = cd.deliverables.filter((d) => d.influencer_id === five[4]); assert.equal(d4.length, 2);
+  assert.equal((await call('own', '/deliverables/' + d4[0].id, { status: 'yayinda', link: 'https://www.instagram.com/reel/YAYIN1/' }, 'PUT')).s, 200); // biri yayında: silinmez
+  assert.equal((await call('fin', `/quotes/${q1}/revise`, { lines: [] })).s, 403);
+  // five[4] çıkar, five[0] ekle, five[3] alış/satış değişti
+  const rv = await call('own', `/quotes/${q1}/revise`, { target_budget: 80000, lines: [{ influencer_id: five[3], item_type: 'reels', qty: 1, unit_price: 35000, unit_cost: 22000 }, { influencer_id: five[0], item_type: 'reels', qty: 1, unit_price: 45000, unit_cost: 25000 }, { influencer_id: five[0], item_type: 'story', qty: 2, unit_price: 0, unit_cost: 0 }] });
+  assert.equal(rv.s, 200, JSON.stringify(rv.d)); const q2 = rv.d.id; assert.equal(rv.d.version, 2); assert.equal(rv.d.net_after, 80000); assert.equal(rv.d.net_before, 70000);
+  assert.ok(rv.d.warnings.some((w) => /yayınlandığı/.test(w)), JSON.stringify(rv.d.warnings));
+  const o1 = (await call('own', '/quotes/' + q1)).d, n2 = (await call('own', '/quotes/' + q2)).d;
+  assert.equal(o1.status, 'revize edildi'); assert.equal(o1.revised_to, q2); assert.equal(o1.lines.length, 2, 'eski sürüm korunur');
+  assert.equal(n2.status, 'onaylandı'); assert.equal(n2.campaign.id, cmp); assert.equal(n2.target_budget, 80000); assert.equal(n2.shoot_plan.id, ap.shoot_plan.id); assert.equal(n2.report.id, ap.report.id);
+  cd = (await call('own', '/campaigns/' + cmp)).d; assert.equal(cd.quote_id, q2); assert.equal(cd.budget, 80000);
+  assert.equal(cd.deliverables.filter((d) => d.influencer_id === five[4]).length, 1, 'yayındaki içerik kaldı, taslak silindi');
+  assert.equal(cd.deliverables.filter((d) => d.influencer_id === five[0] && d.type === 'reels').length, 1); assert.equal(cd.deliverables.filter((d) => d.influencer_id === five[0] && d.type === 'story').length, 2);
+  const pays = ((await call('own', '/payables')).d.rows || (await call('own', '/payables')).d).filter((x) => x.campaign_id === cmp && x.source === 'teklif');
+  assert.equal(pays.find((x) => x.influencer_id === five[3]).amount, 22000); assert.equal(pays.find((x) => x.influencer_id === five[4]).status, 'iptal'); assert.equal(pays.find((x) => x.influencer_id === five[0]).amount, 25000);
+  const sp = (await call('own', '/shoot-plans/' + ap.shoot_plan.id)).d; const spInf = new Set(sp.rows.concat(sp.undated || []).map((r) => r.influencer_id));
+  assert.ok(spInf.has(five[0]) && !spInf.has(five[4]) && spInf.has(five[3]), 'çekim planı eşitlendi');
+  const rp = (await call('own', '/reports/' + ap.report.id)).d; assert.ok(rp.posts.some((x) => x.influencer_id === five[0]) && !rp.posts.some((x) => x.influencer_id === five[4]));
+  assert.ok((await call('own', `/shares?kind=quote_web&ref_id=${q2}`)).d.some((x) => x.token === wsh.token), 'teklif linki yeni sürüme taşındı');
+  const wv = await fetch(`http://localhost:${PORT}/s/${wsh.token}`).then((r) => r.text()); assert.ok(wv.includes("35.000") && wv.includes("45.000"), "link yeni fiyatı gösterir");
+  assert.equal((await call('own', `/quotes/${q1}/revise`, { lines: [{ influencer_id: five[3], item_type: 'reels', qty: 1, unit_price: 1 }] })).s, 409, 'eski sürüm tekrar revize edilmez');
+  assert.equal((await call('own', `/quotes/${q1}/status`, { status: 'bekliyor' })).s, 409); assert.equal((await call('own', `/quotes/${q1}/approve`, {})).s, 409);
+  const rv2 = await call('own', `/quotes/${q2}/revise`, { lines: [{ influencer_id: five[3], item_type: 'reels', qty: 1, unit_price: 35000 }, { influencer_id: five[0], item_type: 'reels', qty: 1, unit_price: 50000 }] }); assert.equal(rv2.s, 200);
+  assert.equal((await call('own', '/campaigns/' + cmp)).d.quote_id, rv2.d.id); assert.equal(((await call('own', '/quotes/' + rv2.d.id)).d.lines.find((l) => l.influencer_id === five[0])).unit_cost, 25000, 'alış girilmezse önceki sürümün alışı korunur');
+  assert.equal((await call('own', '/campaigns/' + cmp)).d.deliverables.filter((d) => d.influencer_id === five[0] && d.type === 'story').length, 0, 'çıkarılan taslak içerikler silinir');
+}
+ok('Onaylı teklif revizyonu: yeni sürüm onaylı, eski sürüm korunur; kampanya, içerikler (yayındaki kalır), influencer ödemeleri (bekleyen güncellenir/iptal/yeni), taslak çekim planı, taslak rapor ve teklif linki güncellendi; yetki ve eski sürüm engelleri');
 // 20. Raporlar: Instagram video linkleri, herkese açık veri, sıralamalar, geçmiş karşılaştırma, yapay zekâ yorumu
 {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');

@@ -857,3 +857,4 @@ i.spin{display:inline-block;vertical-align:-2px}
 .qwdlg label input,.qwdlg label select,.qwdlg label textarea{width:100%;box-sizing:border-box;font-weight:400}
 .qwdlg .row{align-items:flex-end;gap:12px}.qwdlg .row label{flex:1;min-width:0}
 .qwdlg textarea{min-height:190px;line-height:1.45}
+.qst.revize{background:#eee9f0;color:#5d4a57;border-color:#d8ccd5}

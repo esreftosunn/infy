@@ -2130,13 +2130,13 @@ async function quotes(_id, _sub, qs = {}) {
 // Satıra tıklayınca teklif (ya da bağımsız sunum) açılır; onay kutusu, durum seçimi ve bağlantılar kendi işini yapar
 A.qRowOpen = (e, tr) => { if (e.target.closest('a,button,input,select,label,textarea')) return; location.hash = tr.dataset.href; };
 // Teklif durumu: Bekliyor (taslak / gönderildi / fiyat teyidi) · Onaylandı · Reddedildi
-const qst = (s) => s === 'onaylandı' ? 'onaylandi' : s === 'reddedildi' ? 'reddedildi' : 'bekliyor';
-const QST_TR = { bekliyor: 'Bekliyor', onaylandi: 'Onaylandı', reddedildi: 'Reddedildi' };
+const qst = (s) => s === 'onaylandı' ? 'onaylandi' : s === 'reddedildi' ? 'reddedildi' : s === 'revize edildi' ? 'revize' : 'bekliyor';
+const QST_TR = { bekliyor: 'Bekliyor', onaylandi: 'Onaylandı', reddedildi: 'Reddedildi', revize: 'Revize edildi' };
 const qStatusPill = (s) => `<span class="qst ${qst(s)}">${QST_TR[qst(s)]}</span>`;
 function qStatusSel(id, s, sub = '') {
-  const k = qst(s); const W = can('quote.w') || can('quote.approve');
+  const k = qst(s); const W = (can('quote.w') || can('quote.approve')) && k !== 'revize';
   if (!W) return qStatusPill(s) + (sub ? `<div class="muted">${sub}</div>` : '');
-  return `<select class="qst ${k}" aria-label="Teklif durumu" data-old="${k}" onchange="A.qStatus(${id},this)">${Object.entries(QST_TR).filter(([v]) => v !== 'onaylandi' || can('quote.approve') || k === 'onaylandi').map(([v, l]) => `<option value="${v}" ${v === k ? 'selected' : ''}>${l}</option>`).join('')}</select>${sub ? `<div class="muted">${sub}</div>` : ''}`;
+  return `<select class="qst ${k}" aria-label="Teklif durumu" data-old="${k}" onchange="A.qStatus(${id},this)">${Object.entries(QST_TR).filter(([v]) => v !== 'revize' && (v !== 'onaylandi' || can('quote.approve') || k === 'onaylandi')).map(([v, l]) => `<option value="${v}" ${v === k ? 'selected' : ''}>${l}</option>`).join('')}</select>${sub ? `<div class="muted">${sub}</div>` : ''}`;
 }
 A.qStatus = async (id, sel) => {
   const v = sel.value, old = sel.dataset.old;
@@ -2161,10 +2161,12 @@ A.pStatus = async (id, sel) => {
 };
 const QL_MODES = { satir_toplam: 'Influencer başına fiyat + toplam', satir: 'Yalnızca influencer başına fiyat', toplam: 'Yalnızca toplam bütçe' };
 async function quote(id) {
-  const [q, qInteg, qDesigns, qShares, qWebShares] = await Promise.all([api('/quotes/' + id), api('/integrations'), api(`/quotes/${id}/canva/designs`), api(`/shares?kind=quote_list&ref_id=${id}`).catch(() => []), api(`/shares?kind=quote_web&ref_id=${id}`).catch(() => [])]); const ed = ['taslak', 'Fiyat teyidi bekliyor'].includes(q.status) && can('quote.w'); const sc = can('inf.cost'); const T = q.totals; const c = q.currency;
+  const [q, qInteg, qDesigns, qShares, qWebShares] = await Promise.all([api('/quotes/' + id), api('/integrations'), api(`/quotes/${id}/canva/designs`), api(`/shares?kind=quote_list&ref_id=${id}`).catch(() => []), api(`/shares?kind=quote_web&ref_id=${id}`).catch(() => [])]); const canRev = q.status === 'onaylandı' && can('quote.w') && can('quote.approve') && !q.versions.some((v) => v.version > q.version); const rev = canRev && sessionStorage.qRev === String(id); const ed = (['taslak', 'Fiyat teyidi bekliyor'].includes(q.status) && can('quote.w')) || rev; const sc = can('inf.cost'); const T = q.totals; const c = q.currency;
   const dis = ed ? '' : 'disabled';
   shell('quotes', `<div class="row"><h1 class="grow">Teklif — <a href="#/brand/${q.brand.id}">${esc(q.brand.name)}</a> · ${esc(q.package_name)} v${q.version} ${qStatusSel(q.id, q.status)}</h1>
   ${q.proposals?.length ? `<a class="btn" href="/api/proposals/${q.proposals[0].id}/preview" target="_blank" rel="noopener" title="Bu teklifin Infy PDF sunumu (v${q.proposals[0].version}) yeni sekmede">PDF teklif ↗</a>` : can('quote.w') ? `<button class="btn" onclick="A.quoteToProposal(${q.id},this)" title="Bu tekliften Infy PDF sunumu oluşturur">PDF teklif oluştur</button>` : ''}${can('quote.w') ? `<button class="btn" onclick="A.openQuoteCheck(${q.id})">Teklifi kontrol et</button>${can('inf.w') ? `<button class="btn" onclick="A.qMeta(${q.id},this)" title="Bu teklifteki influencerların takipçi, izlenme, etkileşim ve yaş/cinsiyet verisini Meta’dan şimdi günceller; gönderilmiş teklif linkleri de güncel veriyi gösterir">↻ Meta’dan güncelle</button>` : ''}<button class="btn p" onclick="A.qwShare(${q.id})" title="Markanın tarayıcıda açacağı teklif sayfası: influencer istatistikleri, yaş/cinsiyet, fiyatlar ve koşullar">Teklif linki gönder</button><button class="btn" onclick="A.qlShare(${q.id})">PDF olarak gönder</button>` : ''}<button class="btn p" onclick="A.qlDown(${q.id})">İndir</button></div>
+  ${q.status === 'revize edildi' ? `<div class="warn" style="margin:10px 0">Bu sürüm sonradan revize edildi; kampanya, ödemeler, çekim planı, rapor ve markaya gönderilen linkler güncel sürümde.${q.revised_to ? ` <a class="btn s p" href="#/quote/${q.revised_to}">Güncel sürüme git</a>` : ''}</div>` : ''}
+  ${rev ? `<div class="warn qrevbar" style="margin:10px 0"><b>Onaylı teklifi düzenliyorsun.</b> Kaydedince v${q.version + 1} onaylı olarak açılır, v${q.version} “revize edildi” olarak saklanır. Kampanya içerikleri, influencer ödemeleri (bekleyenler), taslak çekim planı, taslak rapor ve markaya gönderilen teklif linkleri yeni sürüme göre güncellenir; yayınlanmış içerik, ödenmiş ödeme ve tarihli çekim silinmez, uyarı verilir. <button type="button" class="btn s" onclick="A.qRevCancel()">Vazgeç</button></div>` : canRev ? `<div class="row" style="margin:10px 0 0"><span class="muted grow">Onaylı teklif. Sonradan influencer ya da bütçe değiştiyse düzenleyebilirsin; kampanya ve bağlı kayıtlar da güncellenir.</span><button class="btn" onclick="A.qRevStart(${q.id})">✎ Onaylı teklifi düzenle</button></div>` : ''}
   <div id="qcheck"></div>
   <form class="card" id="qlf" style="margin:12px 0"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Teklif sunum listesi</h3><a class="btn s" href="/api/quotes/${q.id}/list/preview" target="_blank" rel="noopener" id="qlPrev">Önizle</a><a class="btn s" target="_blank" rel="noopener" href="/api/quotes/${q.id}/export">Sade müşteri çıktısı</a></div>
     <p class="muted" style="margin:6px 0">Markaya gidecek 16:9 liste: Infy ve marka logosu, kampanya, konum, influencerlar (fotoğraf, hesap, takipçi, içerikler) ve seçtiğin fiyat görünümü. Alış fiyatı ve iç not hiçbir görünümde yer almaz. “PDF olarak gönder” markanın yalnızca bu teklifi göreceği özel bağlantı oluşturur; “İndir” PDF’i indirir.</p>
@@ -2189,7 +2191,7 @@ async function quote(id) {
     ${ed ? '<div class="muted" style="margin-top:4px">“Satırlara dağıt” birim satış fiyatlarını bu toplama göre ayarlar (satış fiyatı yoksa alışa orantılı); sonra “Kaydet ve hesapla”.</div>' : ''}</div>
   ${qMatrixHtml(q, ed, sc, c)}
   <div class="row"><label class="grow">Müşteri notu<textarea name="client_notes" ${dis}>${esc(q.client_notes || '')}</textarea></label><label class="grow">İç not (dışa aktarılmaz)<textarea name="internal_notes" ${dis}>${esc(q.internal_notes || '')}</textarea></label></div>
-  ${ed ? '<button class="btn p">Kaydet ve hesapla</button>' : ''}</form>
+  ${rev ? `<div class="row"><button class="btn p">Revizyonu kaydet (v${q.version + 1})</button><button type="button" class="btn" onclick="A.qRevCancel()">Vazgeç</button></div>` : ed ? '<button class="btn p">Kaydet ve hesapla</button>' : ''}</form>
   <div class="kpi" style="margin-top:12px"><div>Ara toplam<b>${money(T.subtotal, c)}</b></div><div>Hizmet bedeli<b>${money(T.fee, c)}</b></div><div>İndirim<b>${money(T.discount, c)}</b></div><div>KDV hariç toplam<b>${money(T.net, c)}</b></div><div>KDV<b>${money(T.vat, c)}</b></div><div>Genel toplam<b>${money(T.total, c)}</b></div>${sc ? `<div>Influencer maliyeti (iç)<b>${money(T.cost, c)}</b></div>${T.withholding ? `<div>Stopaj (iç)<b>${money(T.withholding, c)}</b><span class="muted">istisna/gider pusulası</span></div>` : ''}<div>Ajans marjı (iç)<b>${money(T.margin, c)}</b></div>` : ''}</div>
   <div class="row" style="margin-top:12px">${can('quote.w') ? `<button class="btn" onclick="A.qv(${q.id})">Yeni sürüm</button><button class="btn" onclick="A.qalt(${q.id})">Alternatif paket</button>` : ''}${q.status === 'taslak' && can('quote.w') ? `<button class="btn" onclick="A.qsend(${q.id})">Gönderildi işaretle</button>` : ''}
   ${q.status !== 'onaylandı' && can('quote.approve') ? `<button class="btn p" onclick="A.qok(${q.id})">Teklifi onayla</button>` : ''}${q.status !== 'onaylandı' && q.status !== 'reddedildi' && can('quote.w') ? `<button class="btn" onclick="A.qrej(${q.id})">Reddedildi</button>` : ''}
@@ -2206,6 +2208,7 @@ async function quote(id) {
     const f = formData(e.target);
     for (const k of Object.keys(f)) if (/^(qty|unit_price|unit_cost|row_note)$/.test(k)) delete f[k];
     f.lines = qCollectLines();
+    if (rev) return A.qRevSave(q, f);
     await api('/quotes/' + id, { method: 'PUT', body: f }); toast('Teklif kaydedildi'); route();
   };
 }
@@ -2240,7 +2243,7 @@ function qMatrixHtml(q, ed, sc, c) {
   return `<div class="scroll"><table id="ql" class="qmx" data-cur="${c}"><thead><tr><th>Üretici</th>${types.map((t) => `<th class="n" data-type="${t}">${ITEMS[t]}<div class="muted qsub">adet × birim satış${sc ? ' · alış' : ''}</div></th>`).join('')}<th class="n">Toplam</th><th>Müşteri notu</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>
   ${rows.map((r) => `<tr data-row="1" data-inf="${r.inf ?? ''}" data-pm="${esc(r.pm || '')}"><td>${who(r)}${sc && PAYM[r.pm] ? `<div class="muted" style="font-size:12px">${esc(PAYM[r.pm].short)}</div>` : ''}</td>${types.map((t) => qCellHtml(t, r.cells[t], ed, sc, c, r.pm)).join('')}<td class="n qrt"></td><td>${ed ? `<input name="row_note" value="${esc(r.notes.join(' · '))}" aria-label="Müşteri notu">` : `<span class="muted">${esc(r.notes.join(' · ')) || '—'}</span>`}</td>${ed ? `<td><button type="button" class="btn s" onclick="A.qRowDel(this)" title="Bu üreticinin tüm kalemlerini kaldır">×</button></td>` : ''}</tr>`).join('')}
   </tbody><tfoot><tr class="sum"><td>Toplam</td>${types.map((t) => `<td class="n qft" data-type="${t}"></td>`).join('')}<td class="n qgt"></td><td></td>${ed ? '<td></td>' : ''}</tr></tfoot></table></div>
-  ${ed && addable.length ? `<div class="row" style="margin:6px 0 0"><select id="qAddType" aria-label="Eklenecek içerik türü">${addable.map((k) => `<option value="${k}">${ITEMS[k]}</option>`).join('')}</select><button type="button" class="btn s" onclick="A.qAddType()">+ İçerik türü sütunu</button></div>` : ''}`;
+  ${ed ? `<div class="row" style="margin:6px 0 0"><button type="button" class="btn s" onclick="A.qAddInf()">+ Influencer ekle</button>${addable.length ? `<span id="qAddTypeW" class="row" style="margin:0;gap:6px"><select id="qAddType" aria-label="Eklenecek içerik türü">${addable.map((k) => `<option value="${k}">${ITEMS[k]}</option>`).join('')}</select><button type="button" class="btn s" onclick="A.qAddType()">+ İçerik türü sütunu</button></span>` : ''}</div>` : ''}`;
 }
 function qMatrixTotals(cur) {
   const t = $('#ql'); if (!t) return; cur = cur || t.dataset.cur; let grand = 0;
@@ -2259,13 +2262,59 @@ function qCollectLines() {
   return out;
 }
 A.qRowDel = (b) => { const tr = b.closest('tr'); if (document.querySelectorAll('#ql tbody tr[data-row]').length <= 1) return toast('Teklifte en az bir üretici kalmalı'); tr.remove(); qTbUpdate(); };
+// Teklif tablosuna influencer ekle (havuzdan arama + çoklu seçim); satırları boş gelir, adet ve fiyatı sen girersin
+A.qAddInf = async () => {
+  const tb = $('#ql'); if (!tb) return; const sc = can('inf.cost'); const cur = tb.dataset.cur;
+  const inQ = new Set([...tb.querySelectorAll('tbody tr[data-row]')].map((tr) => +tr.dataset.inf).filter(Boolean));
+  const pool = (await api('/influencers')).filter((i) => !i.blacklisted).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  const sel = new Set();
+  const ov = document.createElement('div'); ov.className = 'modal-ov';
+  ov.innerHTML = `<div class="card modal pickmodal" role="dialog" aria-modal="true" aria-labelledby="qaiT"><div class="row" style="margin:0"><h2 id="qaiT" class="grow" style="margin:0">Teklife influencer ekle</h2><button type="button" class="btn s" data-x aria-label="Kapat">×</button></div>
+    <input type="search" data-q placeholder="Ara: ad, @kullanıcı adı, şehir, kategori" aria-label="Influencer ara" autocomplete="off">
+    <div class="spres inline pmlist" role="listbox" aria-multiselectable="true" aria-label="Influencer havuzu"></div>
+    <div class="row" style="margin:0;justify-content:flex-end"><span class="muted grow" data-n>Seçim yok</span><button type="button" class="btn" data-x>Vazgeç</button><button type="button" class="btn p" data-ok disabled>Ekle</button></div></div>`;
+  document.body.appendChild(ov);
+  const $$ = (x) => ov.querySelector(x); const res = $$('.pmlist'), inp = $$('[data-q]');
+  const close = () => { ov.remove(); document.removeEventListener('keydown', esc_); }; const esc_ = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', esc_); ov.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', close)); ov.onclick = (e) => { if (e.target === ov) close(); };
+  const draw = () => {
+    const qq = infQ(inp.value); const hits = pool.filter((i) => !qq || infHit(i, qq)).slice(0, 200);
+    res.innerHTML = hits.length ? hits.map((i) => { const on = inQ.has(i.id), ch = sel.has(i.id); const f = Math.max(0, ...(i.accounts || []).map((a) => a.followers || 0));
+      return `<button type="button" class="spi${on || ch ? ' on' : ''}" role="option" aria-selected="${on || ch}" data-i="${i.id}" ${on ? 'disabled' : ''}>${avatar(i)}<span class="grow"><b>${esc(i.name)}</b> ${i.accounts?.[0]?.handle ? `<span class="muted">@${esc(i.accounts[0].handle)}</span>` : ''}${f ? ` <span class="muted">· ${numf(f)}</span>` : ''}</span>${on ? '<span class="muted">Teklifte</span>' : ch ? '✓' : ''}</button>`; }).join('') : '<div class="muted" style="padding:10px">Bulunamadı.</div>';
+    res.querySelectorAll('[data-i]:not([disabled])').forEach((b) => b.onclick = () => { const v = +b.dataset.i; sel.has(v) ? sel.delete(v) : sel.add(v); const y = res.scrollTop; draw(); res.scrollTop = y; $$('[data-n]').textContent = sel.size ? `${sel.size} seçildi` : 'Seçim yok'; $$('[data-ok]').disabled = !sel.size; });
+  };
+  inp.oninput = draw; draw(); inp.focus();
+  $$('[data-ok]').onclick = () => {
+    const types = [...tb.querySelectorAll('thead th[data-type]')].map((th) => th.dataset.type);
+    for (const iid of sel) {
+      const i = pool.find((x) => x.id === iid); const h = i.accounts?.find((a) => a.platform === 'instagram')?.handle || i.accounts?.[0]?.handle;
+      const x = document.createElement('tbody');
+      x.innerHTML = `<tr data-row="1" data-inf="${i.id}" data-pm="${esc(i.payment_method || '')}"><td><div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar(i)}<span><a href="#/influencer/${i.id}">${esc(i.name)}</a>${h ? `<div>${hlink({ handle: h, platform: 'instagram' })}</div>` : ''}<div class="pill">yeni</div></span></div></td>${types.map((t) => qCellHtml(t, null, true, sc, cur, i.payment_method)).join('')}<td class="n qrt"></td><td><input name="row_note" value="" aria-label="Müşteri notu"></td><td><button type="button" class="btn s" onclick="A.qRowDel(this)" title="Bu üreticinin tüm kalemlerini kaldır">×</button></td></tr>`;
+      tb.querySelector('tbody').appendChild(x.querySelector('tr'));
+    }
+    close(); qTbUpdate(); toast(`${sel.size} influencer eklendi; adet ve birim satışı girip kaydet`);
+  };
+};
+A.qRevStart = (id) => { sessionStorage.qRev = String(id); route(); };
+A.qRevCancel = () => { delete sessionStorage.qRev; route(); };
+A.qRevSave = async (q, f) => {
+  const net = qPageNet(); const cur = q.currency;
+  if (!confirm(`Onaylı teklif revize edilsin mi?\n\nYeni KDV hariç toplam: ${money(net, cur)} (önce ${money(q.totals.net, cur)})\n\nv${q.version + 1} onaylı açılır; kampanya içerikleri, bekleyen influencer ödemeleri, taslak çekim planı, taslak rapor ve markaya gönderilen teklif linkleri güncellenir.`)) return;
+  const r = await api(`/quotes/${q.id}/revise`, { body: f });
+  delete sessionStorage.qRev;
+  const parts = [`v${r.version} kaydedildi`]; if (r.added?.length) parts.push(`eklenen: ${r.added.join(', ')}`); if (r.removed?.length) parts.push(`çıkarılan: ${r.removed.join(', ')}`);
+  if (r.deliverables) parts.push(`içerik +${r.deliverables.added}/−${r.deliverables.removed}`); if (r.payables) parts.push(`ödeme: ${r.payables.created} yeni, ${r.payables.updated} güncellendi, ${r.payables.cancelled} iptal`);
+  toast(parts.join(' · '), 12000);
+  if (r.warnings?.length) setTimeout(() => alert('Dikkat:\n\n• ' + r.warnings.join('\n• ')), 300);
+  location.hash = '#/quote/' + r.id;
+};
 A.qAddType = () => {
   const sel = $('#qAddType'); const t = sel?.value; if (!t) return; const sc = can('inf.cost'); const tb = $('#ql');
   const th = document.createElement('th'); th.className = 'n'; th.dataset.type = t; th.innerHTML = `${ITEMS[t]}<div class="muted qsub">adet × birim satış${sc ? ' · alış' : ''}</div>`;
   const last = [...tb.querySelectorAll('thead th[data-type]')].pop(); last.after(th);
   tb.querySelectorAll('tbody tr[data-row]').forEach((tr) => { const x = document.createElement('tbody'); x.innerHTML = `<tr>${qCellHtml(t, null, true, sc, tb.dataset.cur, tr.dataset.pm)}</tr>`; [...tr.querySelectorAll('td.qc')].pop().after(x.querySelector('td')); });
   const ft = document.createElement('td'); ft.className = 'n qft'; ft.dataset.type = t; [...tb.querySelectorAll('tfoot td.qft')].pop().after(ft);
-  sel.querySelector(`option[value="${t}"]`).remove(); if (!sel.options.length) sel.parentElement.remove(); qTbUpdate();
+  sel.querySelector(`option[value="${t}"]`).remove(); if (!sel.options.length) $('#qAddTypeW')?.remove(); qTbUpdate();
 };
 // Teklif sayfasında toplu satış bütçesi: satırları formdan okur, KDV hariç toplamı canlı hesaplar, “Satırlara dağıt” birim fiyatları ayarlar (kayıt “Kaydet ve hesapla” ile)
 const qCellRead = (td) => ({ el: td, qty: +(td.querySelector('[name=qty]')?.value || 0), unit_price: +(td.querySelector('[name=unit_price]')?.value || 0), unit_cost: +(td.querySelector('[name=unit_cost]')?.value || 0) });

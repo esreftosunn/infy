@@ -151,6 +151,25 @@ export function registerShoots(ctx) {
     audit(u, ws, 'taslak oluştur (onaylı tekliften)', 'çekim planı', planId, { quote_id, proposal_group, influencers: influencer_ids.length });
     return { id: planId, created: true, n: influencer_ids.length };
   };
+  // Onaylı teklif revize edilince: plana yeni influencerlar tarihsiz eklenir; çıkarılanların tarihsiz ve "planlandı" çekimleri silinir (tarihli/çekilmiş olanlar kalır, uyarı döner)
+  ctx.syncPlanInfluencers = (u, ws, planId, { add = [], remove = [] }) => {
+    const P = one('SELECT * FROM shoot_plans WHERE id=? AND ws=?', planId, ws); if (!P) return null;
+    const out = { added: 0, removed: 0, kept: [] };
+    const base = one('SELECT * FROM shoots WHERE plan_id=? ORDER BY id LIMIT 1', P.id) || {};
+    for (const iid of add) {
+      if (one("SELECT 1 FROM shoots WHERE plan_id=? AND influencer_id=? AND status<>'iptal'", P.id, iid)) continue;
+      insertShoot(u, ws, { date: null, start_time: null, end_time: null, influencer_id: iid, campaign_id: P.campaign_id ?? base.campaign_id ?? null, brand_id: P.brand_id ?? base.brand_id, assignee_id: P.assignee_id ?? base.assignee_id ?? null, status: 'planlandi', title: '', location: P.location ?? base.location ?? '', address: P.address ?? base.address ?? '', maps_url: P.maps_url ?? base.maps_url ?? '', contact: '', notes: '', plan_id: P.id });
+      out.added++;
+    }
+    for (const iid of remove) {
+      for (const sh of all('SELECT * FROM shoots WHERE plan_id=? AND influencer_id=?', P.id, iid)) {
+        if (!sh.date && sh.status === 'planlandi') { ctx.dropShootPosts(ws, sh.id); run('DELETE FROM shoots WHERE id=?', sh.id); out.removed++; }
+        else if (sh.status !== 'iptal') out.kept.push({ influencer_id: iid, date: sh.date, status: sh.status });
+      }
+    }
+    if (out.added || out.removed) audit(u, ws, 'teklif revizyonuyla güncelle', 'çekim planı', P.id, out);
+    return out;
+  };
   // Son çekimi silinen/taşınan, içine bilgi girilmemiş plan kendiliğinden kalkar (boş “Marka Çekim Planı” birikmesin)
   ctx.prunePlan = (ws, planId) => {
     if (!planId) return false;
