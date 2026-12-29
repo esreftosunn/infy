@@ -2160,7 +2160,7 @@ A.pStatus = async (id, sel) => {
   if (v === 'onaylandi' && !confirm('Sunum onaylansın mı?\n\nSunumdaki influencerlarla taslak çekim planı (tarihler boş) ve taslak rapor (veriler boş) oluşur. Bağımsız sunum kampanya açmaz.')) { sel.value = old; sel.disabled = false; return; }
   try { const r = await api(`/proposals/${id}/status`, { body: { status: v } }); if (v === 'onaylandi') approvedToast(r); else toast(QST_TR[v]); route(); } catch (e) { sel.value = old; sel.disabled = false; throw e; }
 };
-const Q_SORT = { '': 'Eklenme sırası', alpha: 'Alfabetik (A–Z)', followers: 'Takipçi sayısı', sales: 'Satış bütçesi', views: 'Ortalama izlenme', er: 'Etkileşim oranı' };
+const Q_SORT = { '': 'Eklenme sırası', alpha: 'Alfabetik (A–Z)', alpha_desc: 'Alfabetik (Z–A)', followers: 'Takipçi: çoktan aza', followers_asc: 'Takipçi: azdan çoka', sales: 'Satış bütçesi: çoktan aza', sales_asc: 'Satış bütçesi: azdan çoka', views: 'Ort. izlenme: çoktan aza', views_asc: 'Ort. izlenme: azdan çoka', er: 'Etkileşim oranı: yüksekten düşüğe', er_asc: 'Etkileşim oranı: düşükten yükseğe' };
 A.qSort = async (id, sel) => {
   if (window.QE_DIRTY && !confirm('Tabloda kaydedilmemiş değişiklik var; sıralama sayfayı yeniler ve bu değişiklikler kaybolur. Devam edilsin mi?')) { sel.value = sel.dataset.old ?? ''; return; }
   sel.disabled = true;

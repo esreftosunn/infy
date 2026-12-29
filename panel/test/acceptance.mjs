@@ -557,13 +557,17 @@ ok('Çekim takvimi: ekle/düzenle/sil, toplu çekim planı (satır satır, payla
     assert.ok(!/<script/i.test(wv)); }
   { // Influencer sırası: satırlar seçilen ölçüte göre yeniden yazılır; teklif linki ve sunum listesi aynı sırayı izler, kayıtta korunur
     const names = async () => { const L = (await call('own', '/quotes/' + qid)).d.lines; return [...new Set(L.filter((l) => l.influencer_id).map((l) => l.influencer_id))]; };
-    const infAll = (await call('own', '/influencers')).d; const nm = (id) => infAll.find((x) => x.id === id).name; const fol = (id) => Math.max(...infAll.find((x) => x.id === id).accounts.map((a) => a.followers || 0));
+    const infAll = (await call('own', '/influencers')).d; const nm = (id) => infAll.find((x) => x.id === id).name; const fol = (id) => { const ac = infAll.find((x) => x.id === id).accounts; const ig = ac.filter((a) => a.platform === 'instagram'); return Math.max(...(ig.length ? ig : ac).map((a) => a.followers || 0)); }; // sıralama Instagram hesabını esas alır
     assert.equal((await call('irp', `/quotes/${qid}/sort`, { mode: 'alpha' }, 'PUT')).s, 403);
     assert.equal((await call('own', `/quotes/${qid}/sort`, { mode: 'followers' }, 'PUT')).s, 200);
     const byF = await names(); for (let k = 1; k < byF.length; k++) assert.ok(fol(byF[k - 1]) >= fol(byF[k]), 'takipçiye göre azalan');
     const wl2 = (await call('own', '/shares', { kind: 'quote_web', ref_id: qid, opts: { title: 'Sıra testi', valid_until: '2027-01-20', mode: 'satir', terms: ['x'] } })).d;
     const page = (await getRaw(`${ROOT}/s/${wl2.token}`)).b.toString(); const pos = byF.map((id) => page.indexOf(`>${nm(id)}<`)); assert.ok(pos.every((x, k) => x > 0 && (k === 0 || x > pos[k - 1])), 'teklif linki aynı sırada: ' + pos);
     const list = await call('own', `/quotes/${qid}/list/preview?mode=satir`).then((r) => r.d); const lp = byF.map((id) => list.indexOf(nm(id))); assert.ok(lp.every((x, k) => x > 0 && (k === 0 || x > lp[k - 1])), 'sunum listesi aynı sırada');
+    assert.equal((await call('own', `/quotes/${qid}/sort`, { mode: 'followers_asc' }, 'PUT')).d.mode, 'followers_asc');
+    { const up = await names(); const has = up.filter((x) => fol(x) > 0); for (let k = 1; k < has.length; k++) assert.ok(fol(has[k - 1]) <= fol(has[k]), 'takipçiye göre artan'); assert.deepEqual(up.slice(0, has.length), has, 'verisi olmayan en sonda'); }
+    assert.equal((await call('own', `/quotes/${qid}/sort`, { mode: 'alpha_desc' }, 'PUT')).d.mode, 'alpha_desc');
+    { const za = await names(); assert.deepEqual(za.map(nm), [...za.map(nm)].sort((a, b) => b.localeCompare(a, 'tr', { sensitivity: 'base' }))); }
     assert.equal((await call('own', `/quotes/${qid}/sort`, { mode: 'alpha' }, 'PUT')).d.mode, 'alpha');
     const byA = await names(); assert.deepEqual(byA.map(nm), [...byA.map(nm)].sort((a, b) => a.localeCompare(b, 'tr', { sensitivity: 'base' })));
     assert.equal((await call('own', '/quotes/' + qid)).d.inf_sort, 'alpha');

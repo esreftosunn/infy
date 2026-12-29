@@ -1267,7 +1267,9 @@ R('PUT', '/api/quotes/:id', ({ u, ws, p, body }) => {
 });
 // Teklifteki influencer sırası (quotes.inf_sort): satırlar bu sıraya göre yeniden yazılır; teklif sayfası, teklif linki, 16:9 liste,
 // PDF sunum, sade çıktı ve Canva satır sırasını (ORDER BY id) izlediği için hepsi aynı sırayı kullanır. Boş = eklenme sırası.
-const INF_SORT = { alpha: 'Alfabetik (A–Z)', followers: 'Takipçi (çoktan aza)', sales: 'Satış bütçesi (çoktan aza)', views: 'Ort. izlenme (çoktan aza)', er: 'Etkileşim oranı (yüksekten düşüğe)' };
+// Mod: <ölçüt> = varsayılan yön (alfabetik A–Z, sayılar çoktan aza); <ölçüt>_asc / alpha_desc = ters yön
+const INF_SORT = { alpha: 'Alfabetik (A–Z)', alpha_desc: 'Alfabetik (Z–A)', followers: 'Takipçi (çoktan aza)', followers_asc: 'Takipçi (azdan çoka)', sales: 'Satış bütçesi (çoktan aza)', sales_asc: 'Satış bütçesi (azdan çoka)',
+  views: 'Ort. izlenme (çoktan aza)', views_asc: 'Ort. izlenme (azdan çoka)', er: 'Etkileşim oranı (yüksekten düşüğe)', er_asc: 'Etkileşim oranı (düşükten yükseğe)' };
 const ITEM_ORDER = ['reels', 'story', 'post', 'carousel', 'tiktok', 'youtube', 'shorts', 'collab', 'etkinlik', 'reklam_hakki', 'munhasirlik'];
 function sortQuoteLines(quoteId, mode) {
   if (!INF_SORT[mode]) return false;
@@ -1284,8 +1286,10 @@ function sortQuoteLines(quoteId, mode) {
   const cmpInf = (a, b) => {
     if (!a !== !b) return a ? -1 : 1; // üreticisiz kalemler sonda
     if (!a) return 0;
-    const x = key(a), y = key(b);
-    const c = mode === 'alpha' ? x.name.localeCompare(y.name, 'tr', { sensitivity: 'base' }) : (y[mode] - x[mode]);
+    const x = key(a), y = key(b); const [base, dir] = mode.split('_');
+    let c;
+    if (base === 'alpha') c = x.name.localeCompare(y.name, 'tr', { sensitivity: 'base' }) * (dir === 'desc' ? -1 : 1);
+    else { const xv = x[base], yv = y[base]; c = xv < 0 && yv < 0 ? 0 : xv < 0 ? 1 : yv < 0 ? -1 : (dir === 'asc' ? xv - yv : yv - xv); } // verisi olmayan hep sonda
     return c || x.name.localeCompare(y.name, 'tr') || first.get(a) - first.get(b);
   };
   const sorted = [...lines].sort((l1, l2) => cmpInf(l1.influencer_id, l2.influencer_id) || ((ITEM_ORDER.indexOf(l1.item_type) + 99) % 99) - ((ITEM_ORDER.indexOf(l2.item_type) + 99) % 99) || l1.id - l2.id);
