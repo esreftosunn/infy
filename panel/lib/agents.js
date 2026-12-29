@@ -403,7 +403,7 @@ Ajanlar: ${JSON.stringify(guide)}`, `KOMUT: ${c.text}\n\nMARKALAR: ${all('SELECT
     const scores = all('SELECT score FROM agent_tasks WHERE ws=? AND agent=? AND score IS NOT NULL ORDER BY id DESC LIMIT 20', ws, a.key).map((r) => r.score);
     const avgS = (xs) => (xs.length ? Math.round(xs.reduce((s, x) => s + x, 0) / xs.length) : null);
     const recent = avgS(scores.slice(0, 5)), before = avgS(scores.slice(5, 20));
-    const outs = tasks.filter((t) => t.kind === 'is' && t.output).slice(0, 12).map((t) => ({ t, o: J(t.output, {}) }));
+    const outs = tasks.filter((t) => (t.kind === 'is' || t.kind === 'otomatik') && t.output).slice(0, 12).map((t) => ({ t, o: J(t.output, {}) }));
     const guclu = [...outs.filter((x) => x.o.oz_degerlendirme?.guclu).map((x) => ({ text: x.o.oz_degerlendirme.guclu, kaynak: 'öz değerlendirme', task: x.t.id, at: x.t.created_at })),
       ...tasks.filter((t) => t.score >= 85 && t.ceo_note).slice(0, 6).map((t) => ({ text: t.ceo_note, kaynak: `CEO · ${t.score}/100`, task: t.id, at: t.created_at }))].slice(0, 10);
     const eksik = [...tasks.filter((t) => t.score != null && t.score < 85 && t.ceo_note).slice(0, 6).map((t) => ({ text: t.ceo_note, kaynak: `CEO · ${t.score}/100`, task: t.id, at: t.created_at })),
@@ -435,6 +435,25 @@ Ajanlar: ${JSON.stringify(guide)}`, `KOMUT: ${c.text}\n\nMARKALAR: ${all('SELECT
     return { id: run('INSERT INTO agent_lessons(ws,agent,text,source,created_by,created_at) VALUES(?,?,?,?,?,?)', ws, p.key, text, 'kullanici', u.id, now()).lastInsertRowid };
   });
   R('DELETE', '/api/agents/lessons/:id', ({ u, ws, p }) => { owner(u); run('DELETE FROM agent_lessons WHERE id=? AND ws=?', +p.id, ws); return { ok: true }; });
+
+  // ---------- Başka modüllerin onay türleri (Gelen kutusu: ig_cevap / ig_yorum) ve kayıtlı yapay zekâ işi ----------
+  const KINDS = {};
+  const registerApprovalKind = (kind, { approve, reject }) => { KINDS[kind] = { approve, reject }; };
+  // Ajan adına tek seferlik yapay zekâ işi: profilde iş, token ve maliyet olarak görünür
+  async function aiTask(u, ws, agentKey, { title, instruction = '', instructions, input, name, schema, fast }) {
+    if (!aiProvider()) throw new HttpErr(503, AI_ERR);
+    if (monthUsd(ws) >= CAP()) throw new HttpErr(402, `Bu ayın ajan bütçesi (${CAP()} $) doldu.`);
+    const a = AG[agentKey];
+    const id = newTask(ws, null, agentKey, { kind: 'otomatik', title, instruction, status: 'calisiyor', by: u?.id || null });
+    run('UPDATE agent_tasks SET started_at=? WHERE id=?', now(), id);
+    try {
+      const r = await ai(`${BASE(a, ws)}\n\n${instructions}`, input, name, schema, fast ?? a.model === 'fast');
+      saveUsage(id, r);
+      run("UPDATE agent_tasks SET status='tamam', output=?, finished_at=? WHERE id=?", JSON.stringify(r.data), now(), id);
+      return { data: r.data, task_id: id };
+    } catch (e) { run("UPDATE agent_tasks SET status='hata', error=?, finished_at=? WHERE id=?", clip(e.message, 400), now(), id); throw e; }
+  }
+  const addApproval = (ws, taskId, agent, kind, title, payload) => approval(ws, taskId, agent, kind, title, payload);
 
   // ---------- Onay kutusu ----------
   const apprGet = (ws, id) => { const x = one('SELECT * FROM agent_approvals WHERE id=? AND ws=?', +id, ws); if (!x) throw new HttpErr(404, 'Onay kaydı bulunamadı'); if (x.status !== 'bekliyor') throw new HttpErr(409, 'Bu kayıt zaten karara bağlandı'); return x; };
@@ -469,6 +488,8 @@ Ajanlar: ${JSON.stringify(guide)}`, `KOMUT: ${c.text}\n\nMARKALAR: ${all('SELECT
       result = await postParasutSalesInvoice(u, ws, { plan, contact, description: pl.description, issue_date: pl.issue_date, due_date: pl.due_date, campaign_id: camp?.id || null, brand_id: q.brand_id });
     } else if (x.kind === 'soru') {
       throw new HttpErr(400, 'Soruyu cevaplayarak kapat');
+    } else if (KINDS[x.kind]) {
+      result = await KINDS[x.kind].approve(u, ws, x, pl, body);
     }
     run("UPDATE agent_approvals SET status='onaylandi', result=?, decided_by=?, decided_at=? WHERE id=?", JSON.stringify(result), u.id, now(), x.id);
     if (x.kind === 'fatura') run("UPDATE agent_tasks SET status='tamam', output=?, finished_at=? WHERE id=?", JSON.stringify({ ozet: `Paraşüt’te fatura kesildi: ${result.invoice_no || result.external_id}`, fatura: result }), now(), x.task_id);
@@ -482,6 +503,7 @@ Ajanlar: ${JSON.stringify(guide)}`, `KOMUT: ${c.text}\n\nMARKALAR: ${all('SELECT
     run("UPDATE agent_approvals SET status='reddedildi', reason=?, decided_by=?, decided_at=? WHERE id=?", reason || null, u.id, now(), x.id);
     if (reason) run('INSERT INTO agent_lessons(ws,agent,text,source,task_id,created_by,created_at) VALUES(?,?,?,?,?,?,?)', ws, x.agent, clip(`${x.title}: ${reason}`, 300), 'kullanici', x.task_id, u.id, now());
     if (x.kind === 'fatura') run("UPDATE agent_tasks SET status='reddedildi', finished_at=? WHERE id=?", now(), x.task_id); else settleTask(x.task_id);
+    if (KINDS[x.kind]?.reject) KINDS[x.kind].reject(u, ws, x, J(x.payload, {}));
     audit(u, ws, 'ajan önerisini reddet', 'ajan', x.id, { agent: x.agent, kind: x.kind });
     return { ok: true };
   });
@@ -589,5 +611,5 @@ Ajanlar: ${JSON.stringify(guide)}`, `KOMUT: ${c.text}\n\nMARKALAR: ${all('SELECT
     } catch (e) { throw new HttpErr(502, 'Ses yazıya çevrilemedi: ' + clip(e.message, 160)); }
   });
 
-  return { AGENTS, runCommand };
+  return { AGENTS, runCommand, aiTask, addApproval, registerApprovalKind };
 }

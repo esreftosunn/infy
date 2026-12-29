@@ -63,7 +63,7 @@ export function mapClaudeError(status, body, model) {
  * Claude'u çağırır. schema verilirse JSON döner, verilmezse düz metin.
  * @returns {Promise<{ model: string, data: any, usage?: object }>}
  */
-export async function callClaude({ apiKey, model = DEFAULT_CLAUDE_MODEL, baseUrl = 'https://api.anthropic.com', instructions, input, schema, maxTokens, timeoutMs = 90_000, fetchImpl = fetch }) {
+export async function callClaude({ apiKey, model = DEFAULT_CLAUDE_MODEL, baseUrl = 'https://api.anthropic.com', instructions, input, schema, maxTokens, timeoutMs = 90_000, fetchImpl = fetch, tools }) {
   const body = {
     model,
     max_tokens: maxTokens || (schema ? 8192 : 2048),
@@ -71,7 +71,9 @@ export async function callClaude({ apiKey, model = DEFAULT_CLAUDE_MODEL, baseUrl
   };
   if (instructions) body.system = instructions;
   if (schema) body.output_config = { format: { type: 'json_schema', schema: sanitizeSchema(schema) } };
-  let r;
+  if (tools) body.tools = tools; // sunucu araçları (ör. web_search); pause_turn gelirse tur devam ettirilir
+  let r, d, usage = { input_tokens: 0, output_tokens: 0 };
+  for (let hop = 0; hop < 4; hop++) {
   try {
     r = await fetchImpl(`${baseUrl.replace(/\/$/, '')}/v1/messages`, {
       method: 'POST',
@@ -83,13 +85,17 @@ export async function callClaude({ apiKey, model = DEFAULT_CLAUDE_MODEL, baseUrl
     const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
     throw Object.assign(new Error(timeout ? 'Claude yanıtı zaman aşımına uğradı. Tekrar deneyin.' : 'Claude API’ye bağlanılamadı. Sunucunun internet bağlantısını kontrol edin.'), { code: timeout ? 504 : 503 });
   }
-  const d = await r.json().catch(() => ({}));
+  d = await r.json().catch(() => ({}));
   if (!r.ok) { const m = mapClaudeError(r.status, d, model); throw Object.assign(new Error(m.message), { code: m.code }); }
+  usage = { input_tokens: usage.input_tokens + (d.usage?.input_tokens || 0), output_tokens: usage.output_tokens + (d.usage?.output_tokens || 0) };
+  if (d.stop_reason !== 'pause_turn' || !tools) break;
+  body.messages = [...body.messages, { role: 'assistant', content: d.content }];
+  }
   if (d.stop_reason === 'refusal') throw Object.assign(new Error('Claude bu isteği yanıtlamadı. Metni kontrol edip tekrar deneyin.'), { code: 422 });
   if (d.stop_reason === 'max_tokens') throw Object.assign(new Error('Claude yanıtı uzunluk sınırında kesildi. Daha kısa bir metinle tekrar deneyin.'), { code: 502 });
   const text = (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
   if (!text) throw Object.assign(new Error('Claude boş yanıt döndürdü. Tekrar deneyin.'), { code: 502 });
-  if (!schema) return { model: d.model || model, data: text, usage: d.usage };
-  try { return { model: d.model || model, data: JSON.parse(text), usage: d.usage }; }
+  if (!schema) return { model: d.model || model, data: text, usage };
+  try { return { model: d.model || model, data: JSON.parse(text), usage }; }
   catch { throw Object.assign(new Error('Claude yanıtı beklenen biçimde değil. Tekrar deneyin.'), { code: 502 }); }
 }

@@ -10,6 +10,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // instagram_manage_insights + pages_read_engagement: Business Discovery (hızlı ekle / profilden takipçi ve fotoğraf) için gerekli
+// Instagram mesajlaşma ve yorumlar (Sanal Yönetim › Gelen kutusu): App Review ile ayrıca onaylanır
+export const META_MSG_SCOPES = ['instagram_manage_messages', 'instagram_manage_comments'];
 export const META_CM_SCOPES = ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management', 'instagram_manage_insights', 'pages_read_engagement'];
 // Tam veri (Meta belgesindeki tüm alanlar): profil ve paylaşımlar ayrı sorulur, hata veren alan setinde daha sadesine düşülür
 const PROFILE_FULL = 'id,username,biography,category,country,gender,age_bucket,profile_picture_url,is_account_verified,onboarded_status,badges,email,portfolio_url,has_brand_partnership_experience,past_brand_partnership_partners,is_brand_following_creator,is_creator_following_brand';
@@ -310,7 +312,7 @@ export function registerMetaCreators(ctx) {
     const state = crypto.randomBytes(32).toString('base64url');
     run('INSERT INTO oauth_states(state,provider,user_id,ws,code_verifier,created_at) VALUES(?,?,?,?,?,?)', state, 'meta', u.id, ws, null, Date.now());
     const qs = new URLSearchParams({ client_id: c.appId, redirect_uri: c.redirectUri, state, response_type: 'code' });
-    if (c.configId) qs.set('config_id', c.configId); else qs.set('scope', META_CM_SCOPES.join(','));
+    if (c.configId) qs.set('config_id', c.configId); else qs.set('scope', [...META_CM_SCOPES, ...META_MSG_SCOPES].join(','));
     return { url: `${c.dialog}?${qs}`, redirect_uri: c.redirectUri };
   });
   R('GET', '/api/integrations/meta/callback', async ({ query }) => {
@@ -513,6 +515,19 @@ export function registerMetaCreators(ctx) {
     return { id: Number(id), existed: false, warning, from_preview: !!cached };
   });
   ctx.creatorData = creatorData; ctx.savePhoto = savePhoto;
+  // Genel Graph API çağrısı (Gelen kutusu: konuşmalar, mesaj gönderme, yorumlar). Meta hatasını ham haliyle (e.meta, e.status) fırlatır.
+  ctx.metaConn = (ws) => conn(ws);
+  ctx.metaGraph = async (ws, pathname, { params = {}, method = 'GET', body = null, token = 'page' } = {}) => {
+    const c = ready(ws); const tok = decryptToken(token === 'user' ? c.user_token_enc : c.page_token_enc);
+    if (method === 'GET') { const j = await graph(pathname, params, tok); run('UPDATE meta_connections SET last_ok_at=? WHERE ws=?', now(), ws); return j; }
+    const g = cfg(); const qs = new URLSearchParams(params); if (proof(tok)) qs.set('appsecret_proof', proof(tok));
+    let r, j;
+    try { r = await fetch(`${g.graph}/${g.ver}${pathname}?${qs}`, { method, headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20_000) }); j = await r.json().catch(() => ({})); }
+    catch { throw new HttpErr(503, 'Meta’ya (Facebook) şu an ulaşılamadı; biraz sonra tekrar deneyin'); }
+    if (!r.ok || j?.error) { const e = new Error(j?.error?.message || 'Meta isteği başarısız (' + r.status + ')'); e.meta = j?.error || {}; e.status = r.status; throw e; }
+    return j;
+  };
+  ctx.metaAppSecret = () => cfg().appSecret;
   ctx.metaCreatorsReady = (ws) => { const c = conn(ws); return !!(c?.page_token_enc && c?.ig_user_id); };
   // Instagram Business Discovery, Facebook ile bağlanan sayfanın anahtarıyla (META_ACCESS_TOKEN tanımlı değilse yedek yol).
   // Herkese açık işletme/içerik üreticisi hesaplarının ad, takipçi ve profil fotoğrafını verir; kişisel hesaplar için veri dönmez.

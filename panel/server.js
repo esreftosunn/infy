@@ -28,6 +28,7 @@ import { registerMetaCreators } from './lib/meta_creators.js';
 import { registerMetaInsight } from './lib/meta_insight.js';
 import { registerWatch } from './lib/watch.js';
 import { registerAgents } from './lib/agents.js';
+import { registerSocial } from './lib/social.js';
 import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, CSP_SHARE, safeFetchImage, findPageImage } from './lib/security.js';
 import { registerShares } from './lib/shares.js';
 import { registerQuoteList } from './lib/quote_list.js';
@@ -2718,6 +2719,16 @@ async function callAI(instructions, input, schemaName, schema, opts = {}) {
   }
 }
 
+// Claude web araması (Müşteri bulma): yalnız Claude sağlayıcısında; serbest metin döner (yapılandırma ayrıca callAI ile)
+async function callClaudeWeb(instructions, input, { maxUses = 5 } = {}) {
+  if (aiProvider() !== 'anthropic') return null;
+  try {
+    const r = await callClaude({ apiKey: anthropicKey(), model: claudeModel(false), baseUrl: process.env.ANTHROPIC_BASE_URL || undefined, instructions, input, maxTokens: 6000, timeoutMs: 180_000,
+      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: maxUses, user_location: { type: 'approximate', city: 'Istanbul', country: 'TR', timezone: 'Europe/Istanbul' } }] });
+    return { ...r, engine: 'claude', provider: 'Claude' };
+  } catch (e) { throw new HttpErr(typeof e.code === 'number' ? e.code : 502, e.message || 'Claude web araması başarısız oldu'); }
+}
+
 const BRIEF_ANALYSIS_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -4137,7 +4148,7 @@ R('POST', '/api/finance/refresh', async ({ u, ws, body }) => {
   if (!steps.some((x) => x.ok)) throw new HttpErr(502, steps.map((x) => `${x.label}: ${x.error}`).join(' · '));
   return { ok: true, at, focus: body?.focus || null, steps };
 });
-{ const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); const MAIL = registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, UPLOADS_DIR, getGmailAccessToken }); registerReceivables({ ...FEAT, MAIL }); }
+let MAILX; { const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); const MAIL = registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, UPLOADS_DIR, getGmailAccessToken }); MAILX = MAIL; registerReceivables({ ...FEAT, MAIL }); }
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);
 FEAT.canvaAuto = makeCanvaAuto({ CANVA, one, run, all, now, renderHtmlToPdf }); FEAT.canvaDocs = (ws, kind, refId, html) => canvaDocs({ all }, ws, kind, refId, html); FEAT.canvaConnected = (ws) => !!CANVA.canvaConnected?.(ws);
@@ -4155,7 +4166,8 @@ registerPerformance(FEAT); // FEAT.influencerPerformance
 const METACM = registerMetaCreators({ ...FEAT, encryptToken, decryptToken, safeFetchImage, sniffImage, UPLOADS_DIR, PORT });
 registerMetaInsight({ ...FEAT }); // Meta verisinden iş birliği değerlendirmesi (sinyaller + yapay zekâ yorumu)
 registerWatch({ ...FEAT, METACM, parseProfileLink, safeFetchImage }); // Satış › Marka / profil inceleme
-registerAgents({ ...FEAT, FININS, quoteInvoicePlan, postParasutSalesInvoice }); // Sanal Yönetim (ajan masası)
+const AGENTX = registerAgents({ ...FEAT, FININS, quoteInvoicePlan, postParasutSalesInvoice }); // Sanal Yönetim (ajan masası)
+registerSocial({ ...FEAT, METACM, AGENTX, MAIL: MAILX, getGmailAccessToken, callClaudeWeb }); // Gelen kutusu, müşteri bulma, LinkedIn planı
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
 // İçeriden rota çağırma (Excel/CSV yüklemeleri mevcut uçların doğrulama ve yetki kurallarını aynen kullanır)
@@ -4246,6 +4258,7 @@ http.createServer(async (req, res) => {
     if (!rt.pub && !u) throw new HttpErr(401, 'Oturum açın');
     if (!rt.pub && u.must_change_pw && !rt.pwFree) throw new HttpErr(403, 'Devam etmeden önce şifreni değiştirmelisin', { must_change_pw: true });
     const out = await rt.h({ req, res, u, ws: sess?.ws, sid, ip, rawBody: rt.rawBody ? rawBody : undefined, p: url.pathname.match(rt.re).groups || {}, query: Object.fromEntries(url.searchParams), body });
+    if (res.writableEnded) return; // işleyici yanıtı kendisi yazdı (ör. Meta webhook doğrulaması)
     if (out?.__redirect) { res.writeHead(302, { Location: out.__redirect, 'Cache-Control': 'no-store', ...baseHeaders(IS_HTTPS()) }); return res.end(); }
     if (out?.__pdf) {
       res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(out.filename || 'infy-teklif.pdf')}`, 'Cache-Control': 'no-store', ...baseHeaders(IS_HTTPS()) });

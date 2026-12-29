@@ -4763,6 +4763,10 @@ function apprHtml(x) {
       <details><summary class="muted">Kalemler (${(pl.items || []).length})</summary><table class="otbl"><tbody>${(pl.items || []).map((i) => `<tr><td>${esc(i.description)}</td><td>${i.quantity} × ${money(i.unit_price, pl.currency)}</td></tr>`).join('')}</tbody></table></details>
       ${btns(`<button class="btn p s" onclick="A.ofApprove(${x.id},this)">Onayla ve Paraşüt’te kes</button>`)}</article>`;
   }
+  if (x.kind === 'ig_cevap' || x.kind === 'ig_yorum') return `<article class="oappr ask" data-k="a${x.id}"><div class="row" style="margin:0">${who}<b class="grow">${esc(x.title)}</b><span class="pill">${x.kind === 'ig_yorum' ? 'Yorum → DM' : 'Instagram'}</span>${p.tur ? `<span class="pill">${esc(IG_TUR[p.tur] || p.tur)}</span>` : ''}</div>
+    <p class="muted" style="margin:6px 0">“${esc(x.kind === 'ig_yorum' ? p.yorum : p.son_mesaj)}”${p.insan_gerekli ? ' — <b class="terr">kendin bakmalısın</b>' : ''}</p>
+    <textarea id="igt${x.id}" rows="3" maxlength="1000">${esc(p.cevap || '')}</textarea>
+    ${btns(`${x.kind === 'ig_cevap' ? `<a class="btn s" href="#/office/inbox/${+p.thread_id}">Konuşma</a>` : ''}<button class="btn p s" onclick="A.ofApprove(${x.id},this)">Gönder</button>`)}</article>`;
   if (x.kind === 'gorev') return `<article class="oappr" data-k="a${x.id}"><div class="row" style="margin:0">${who}<span class="pill">Görev önerisi</span></div><p style="margin:6px 0"><b>${esc(p.baslik || x.title)}</b></p>
     ${btns(`<label class="muted" style="display:flex;gap:6px;align-items:center">Son tarih <input type="date" id="gd${x.id}" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(p.son_tarih || '') ? p.son_tarih : '')}"></label><button class="btn p s" onclick="A.ofApprove(${x.id},this)">Yapılacaklar’a ekle</button>`)}</article>`;
   if (x.kind === 'soru') return `<article class="oappr ask" data-k="a${x.id}"><div class="row" style="margin:0">${who}<span class="pill">Soru</span></div><p style="margin:6px 0"><b>${esc(p.soru || x.title)}</b>${p.teklif_id ? ` <a href="#/quote/${+p.teklif_id}" class="muted">teklif #${+p.teklif_id}</a>` : ''}</p>
@@ -4775,7 +4779,8 @@ A.ofCopy = async (id) => { const x = [...(OF?.approvals || []), ...(window._agp?
 A.ofApprove = async (id, btn, force) => {
   btn.disabled = true;
   const body = { force: !!force }; const d = $('#gd' + id); if (d) body.due_date = d.value;
-  try { const r = await api(`/agents/approvals/${id}/approve`, { body }); toast(r.result?.invoice_no ? `Paraşüt’te fatura kesildi: ${r.result.invoice_no}` : r.result?.task_id ? 'Yapılacaklar’a eklendi' : 'Onaylandı'); if (r.result?.warning) toast(r.result.warning, 6000); ofReload(); }
+  const igt = $('#igt' + id); if (igt) { body.text = igt.value.trim(); if (!confirm(`Instagram’dan şu mesaj gidecek:\n\n${body.text}\n\nGönderilsin mi?`)) { btn.disabled = false; return; } }
+  try { const r = await api(`/agents/approvals/${id}/approve`, { body }); toast(r.result?.invoice_no ? `Paraşüt’te fatura kesildi: ${r.result.invoice_no}` : r.result?.task_id ? 'Yapılacaklar’a eklendi' : igt ? 'Instagram’dan gönderildi' : 'Onaylandı'); if (r.result?.warning) toast(r.result.warning, 6000); ofReload(); }
   catch (e) { btn.disabled = false; if (e.data?.duplicate && confirm(e.message)) return A.ofApprove(id, btn, true); }
 };
 A.ofReject = async (id, btn) => { const reason = prompt('Neden reddediyorsun? (ajan bundan ders çıkarır; boş bırakabilirsin)'); if (reason === null) return; btn.disabled = true; await api(`/agents/approvals/${id}/reject`, { body: { reason } }); toast('Reddedildi'); ofReload(); };
@@ -4849,11 +4854,14 @@ function recentHtml(r) {
     ${r.recent_decisions.length ? `<details class="odec"><summary class="muted">Son kararların (${r.recent_decisions.length})</summary><ul>${r.recent_decisions.map((d) => `<li>${agChip(d.agent)} ${esc(d.title)} — <b>${d.status === 'onaylandi' ? 'onaylandı' : 'reddedildi'}</b>${d.reason ? ` <span class="muted">(${esc(d.reason)})</span>` : ''} <span class="muted">${ago(d.decided_at)}</span></li>`).join('')}</ul></details>` : ''}`;
 }
 
-async function officePage(key) {
+async function officePage(key, sub, qs) {
   if (!canOffice()) return askPage();
+  if (key === 'inbox') return inboxPage(sub);
+  if (key === 'prospects') return prospectsPage(null, null, qs);
+  if (key === 'linkedin') return linkedinPage();
   if (key) return agentProfile(key);
-  const r = await api('/agents'); OF = r;
-  shell('office', `<div class="row"><h1 class="grow" style="margin:0">Sanal Yönetim</h1><a class="btn s" href="#/ask">Hızlı soru</a></div>
+  const [r] = await Promise.all([api('/agents'), ofCounts()]); OF = r;
+  shell('office', `<div class="row"><h1 class="grow" style="margin:0">Sanal Yönetim</h1><a class="btn s" href="#/ask">Hızlı soru</a></div>${officeTabs('')}
   ${r.ai.configured ? '' : '<div class="warn" style="margin:8px 0">Yapay zekâ anahtarı tanımlı değil: ajanlar çalışmaz, yalnızca Finans Direktörü’nün fatura akışı kullanılabilir (Ayarlar › Entegrasyonlar › Infy Asistan).</div>'}
   <form id="ofcmd" class="ofcmd" autocomplete="off"><label class="sr" for="ofq">Komut</label>
     <textarea id="ofq" name="q" rows="2" placeholder="Ne yapılmasını istiyorsun? Örn. “Roastory’ye yeni sezon için kampanya stratejisi kur” ya da “Dufy’ye fatura keselim”"></textarea>
@@ -4956,5 +4964,153 @@ A.agTask = async (el, id) => { if (!el.open || el.dataset.loaded) return; const 
 A.agGive = async (e, key) => { e.preventDefault(); const q = e.target.q.value.trim(); if (!q) return; const b = e.target.querySelector('button'); b.disabled = true; try { await api('/agents/commands', { body: { text: q, agent: key } }); toast('Görev verildi'); route(); } finally { b.disabled = false; } };
 A.agLesson = async (e, key) => { e.preventDefault(); const t = e.target.t.value.trim(); if (!t) return; await api(`/agents/${key}/lessons`, { body: { text: t } }); toast('Kural eklendi'); route(); };
 A.agLessonDel = async (id) => { await api('/agents/lessons/' + id, { method: 'DELETE' }); route(); };
+
+// ---------- Sanal Yönetim sekmeleri: Gelen kutusu (Instagram), Müşteri bulma (Aras), LinkedIn (Mia) ----------
+const OF_TABS = [['', 'Masa'], ['inbox', 'Gelen kutusu'], ['prospects', 'Müşteri bulma'], ['linkedin', 'LinkedIn planı']];
+let OFC = null; // sayaçlar
+function officeTabs(cur) {
+  const badge = (k) => (k === 'inbox' && OFC?.unread ? ` <span class="pill">${OFC.unread}</span>` : k === 'prospects' && OFC?.prospects_reply ? ` <span class="pill">${OFC.prospects_reply}</span>` : '');
+  return `<div class="tabs oftabs" role="navigation" aria-label="Sanal Yönetim">${OF_TABS.map(([k, l]) => `<a href="#/office${k ? '/' + k : ''}" class="${k === cur ? 'on' : ''}" ${k === cur ? 'aria-current="page"' : ''}>${l}${badge(k)}</a>`).join('')}</div>`;
+}
+const ofCounts = async () => { try { OFC = await api('/social/counts', { keep: true }); } catch { OFC = null; } };
+const hhmm = (min) => (min >= 60 ? `${Math.floor(min / 60)} sa ${min % 60} dk` : `${min} dk`);
+function winHtml(w) {
+  if (!w) return '<span class="muted">Kişi henüz yazmadı: Instagram ilk mesaja izin vermez</span>';
+  if (w.std_left_min > 0) return `<span class="win ok">Cevap süresi: ${hhmm(w.std_left_min)} kaldı</span>`;
+  if (w.tag_left_h > 0) return `<span class="win wait" title="24 saat geçti; Meta’nın insan temsilci etiketiyle 7 güne kadar cevap verilebilir">24 saat geçti · ${w.tag_left_h} sa içinde insan temsilci etiketiyle</span>`;
+  return '<span class="win err">Süre doldu: Instagram uygulamasından yaz</span>';
+}
+const IG_TUR = { marka_talebi: 'Marka talebi', influencer_basvurusu: 'Influencer başvurusu', musteri: 'Müşteri', is_birligi: 'İş birliği', soru: 'Soru', spam: 'Spam', diger: 'Diğer' };
+
+async function inboxPage(threadId) {
+  const [r] = await Promise.all([api('/social/inbox'), ofCounts()]);
+  const th = threadId ? await api('/social/inbox/' + threadId) : null;
+  const setup = !r.connected ? '<div class="warn">Meta bağlı değil: Ayarlar › Entegrasyonlar › “Meta’ya bağlan”.</div>'
+    : r.missing.length ? `<div class="warn"><b>Instagram mesajları için Meta izni gerekiyor.</b> Uygulamaya ${r.missing.map((x) => `<code>${esc(x)}</code>`).join(' ve ')} eklenmeli ve Meta incelemesinden (App Review) geçmeli; sonra Entegrasyonlar’dan “Yeniden bağlan” ve Instagram’da Ayarlar › Mesajlar › Bağlı araçlar açık olmalı. O zamana kadar eşitleme izin hatası verir.</div>` : '';
+  shell('office', `<div class="row"><h1 class="grow" style="margin:0">Sanal Yönetim</h1></div>${officeTabs('inbox')}${setup}
+  <div class="row ibar"><span class="muted grow">${r.ig_username ? '@' + esc(r.ig_username) + ' · ' : ''}Son eşitleme: ${r.settings.last_sync_at ? ago(r.settings.last_sync_at) : 'hiç'}${r.settings.last_error ? ` · <span class="terr">${esc(r.settings.last_error)}</span>` : ''}</span>
+    <label class="muted ck"><input type="checkbox" ${r.settings.auto_draft ? 'checked' : ''} onchange="A.ibAuto(this.checked)"> Ece gelen mesajlara cevap taslağı hazırlasın</label>
+    <button class="btn s" onclick="A.ibSync(this)" ${r.connected ? '' : 'disabled'}>↻ Eşitle</button></div>
+  <p class="muted" style="margin:0 0 12px">Instagram yalnızca sana yazan kişiye cevap verdirir: son mesajından sonraki 24 saat içinde, insan temsilci etiketiyle 7 güne kadar. Taslakları sen onaylamadan hiçbir mesaj gitmez.</p>
+  <div class="ibox"><aside class="ilist" aria-label="Konuşmalar">${r.threads.length ? r.threads.map((t) => `<a href="#/office/inbox/${t.id}" class="ithr ${t.unread ? 'unread' : ''} ${th?.thread.id === t.id ? 'on' : ''}">
+      <b>@${esc(t.username || 'kişi')}</b>${t.label ? `<span class="pill">${esc(IG_TUR[t.label] || t.label)}</span>` : ''}${t.pending ? '<span class="pill wait">Taslak hazır</span>' : ''}${t.prospect_id ? '<span class="pill">Aday</span>' : ''}
+      <small>${t.last_from_me ? 'Sen: ' : ''}${esc(t.last_text || '')}</small><small class="muted">${ago(t.last_at)}</small></a>`).join('') : '<p class="muted">Henüz konuşma yok.</p>'}</aside>
+    <section class="iview">${th ? threadHtml(th) : '<p class="muted">Soldan bir konuşma seç.</p>'}</section></div>
+  <h2 class="osec">Yorumlar <span class="muted" style="font-weight:400;font-size:13px">son paylaşımlarına gelen; iş/fiyat soranlar üstte</span></h2>
+  ${r.comments.length ? `<div class="icoms">${r.comments.map(commentHtml).join('')}</div>` : '<p class="muted">Yorum yok ya da yorumlar için izin henüz verilmedi.</p>'}`);
+  if (th) { const box = $('.imsgs'); if (box) box.scrollTop = box.scrollHeight; }
+}
+function threadHtml(d) {
+  const t = d.thread;
+  return `<div class="row" style="margin:0 0 6px"><b class="grow">@${esc(t.username || 'kişi')}${t.name ? ' · ' + esc(t.name) : ''}</b>${d.prospect ? `<a class="pill" href="#/office/prospects">Müşteri adayı: ${esc(d.prospect.status)}</a>` : ''}${t.influencer_id ? `<a class="pill" href="#/influencer/${t.influencer_id}">Havuzda</a>` : ''}
+    <a class="btn s" href="https://ig.me/m/${encodeURIComponent(t.username || '')}" target="_blank" rel="noopener">Instagram’da aç ↗</a></div>
+  ${t.summary ? `<p class="muted" style="margin:0 0 6px">Ece: ${esc(t.summary)}</p>` : ''}
+  <div class="imsgs">${d.messages.map((m) => `<div class="imsg ${m.from_me ? 'me' : ''}"><p>${esc(m.text || '')}${m.attachments?.length ? `${m.text ? '<br>' : ''}${m.attachments.map((a) => a.url ? `<a href="${safeUrl(a.url)}" target="_blank" rel="noopener">[${esc(a.type)}]</a>` : `[${esc(a.type)}]`).join(' ')}` : ''}</p><small>${new Date(m.created_at).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</small></div>`).join('')}</div>
+  <div class="iwin">${winHtml(t.window)}</div>
+  <form class="icomp" onsubmit="A.ibSend(event,${t.id},${d.pending ? d.pending.id : 0})">
+    ${d.pending ? `<p class="muted" style="margin:0 0 4px">Ece’nin taslağı${d.pending.payload.insan_gerekli ? ' — <b class="terr">dikkat: kendin bakmalısın</b>' : ''}. Düzenleyip gönderebilirsin.</p>` : ''}
+    <textarea name="t" rows="3" maxlength="1000" placeholder="Cevabını yaz…">${esc(d.pending?.payload.cevap || '')}</textarea>
+    <div class="row" style="justify-content:flex-end;margin:6px 0 0">${d.pending ? `<button type="button" class="btn s" onclick="A.ofReject(${d.pending.id},this)">Taslağı reddet</button>` : `<button type="button" class="btn s" onclick="A.ibDraft(${t.id},this)">Ece taslak yazsın</button>`}<button class="btn p">Gönder</button></div></form>`;
+}
+function commentHtml(k) {
+  return `<article class="oappr ${k.lead ? 'ask' : ''}"><div class="row" style="margin:0"><b class="grow">@${esc(k.username || '')}</b>${k.lead ? '<span class="pill wait">İş/fiyat soruyor</span>' : ''}${k.replied_at ? '<span class="pill">Cevaplandı</span>' : ''}<span class="muted">${ago(k.created_at)}</span>${k.permalink ? `<a class="muted" href="${safeUrl(k.permalink)}" target="_blank" rel="noopener">paylaşım ↗</a>` : ''}</div>
+    <p style="margin:6px 0">“${esc(k.text || '')}”</p>${k.replied_at ? `<p class="muted">Özel cevap: ${esc(k.reply_text || '')}</p>` : k.can_reply ? `<form class="row" onsubmit="A.ibComment(event,${k.id},${k.pending || 0})"><textarea name="t" class="grow" rows="2" maxlength="1000" placeholder="Özel mesajla cevap…">${esc(k.pending_text || '')}</textarea><button class="btn p s">DM ile cevapla</button></form>` : '<p class="muted">7 gün geçti; özel cevap verilemez.</p>'}</article>`;
+}
+A.ibAuto = async (v) => { await api('/social/settings', { method: 'PUT', body: { auto_draft: v } }); toast(v ? 'Ece taslak hazırlayacak' : 'Otomatik taslak kapalı'); };
+A.ibSync = async (b) => { b.disabled = true; try { const r = await api('/social/inbox/sync', { body: {} }); toast(r.busy ? 'Eşitleme sürüyor' : `${r.new_messages} yeni mesaj, ${r.comments} yeni yorum${r.drafted ? `, ${r.drafted} taslak` : ''}`); if (r.warnings?.length) toast(r.warnings[0], 7000); route(); } finally { b.disabled = false; } };
+A.ibDraft = async (id, b) => { b.disabled = true; try { await api(`/social/inbox/${id}/draft`, { body: {} }); toast('Ece taslağı hazırladı'); route(); } finally { b.disabled = false; } };
+A.ibSend = async (e, id, apprId) => {
+  e.preventDefault(); const text = e.target.t.value.trim(); if (!text) return; const b = e.target.querySelector('.btn.p');
+  if (!confirm(`@ hesabına Instagram’dan şu mesaj gidecek:\n\n${text}\n\nGönderilsin mi?`)) return;
+  b.disabled = true;
+  try { if (apprId) await api(`/agents/approvals/${apprId}/approve`, { body: { text } }); else await api(`/social/inbox/${id}/send`, { body: { text } }); toast('Gönderildi'); route(); } finally { b.disabled = false; }
+};
+A.ibComment = async (e, rowId, apprId) => {
+  e.preventDefault(); const text = e.target.t.value.trim(); if (!text) return; if (!confirm(`Bu yoruma Instagram’dan özel mesajla şu cevap gidecek:\n\n${text}\n\nGönderilsin mi?`)) return;
+  const b = e.target.querySelector('button'); b.disabled = true;
+  try { if (apprId) await api(`/agents/approvals/${apprId}/approve`, { body: { text } }); else await api(`/social/comments/${rowId}/reply`, { body: { text } }); toast('Gönderildi'); route(); } finally { b.disabled = false; }
+};
+
+// Müşteri bulma
+const PR_ST = { yeni: 'Aday', hazir: 'Mesaj hazır', gonderildi: 'Gönderildi', cevap: 'Cevap geldi', olumlu: 'Olumlu', olumsuz: 'Olumsuz', istemiyor: 'İletişim istemiyor', markaya_eklendi: 'Markaya eklendi' };
+const PR_SRC = { havuz: 'Influencer iş birlikleri', izleme: 'İzlenen profiller', elle: 'Elle', web: 'Web araması' };
+async function prospectsPage(_x, _y, qs) {
+  const st = new URLSearchParams(qs || '').get('durum') || '';
+  const [r] = await Promise.all([api('/social/prospects' + (st ? '?status=' + encodeURIComponent(st) : '')), ofCounts()]); window._pr = r;
+  const chip = (k, l) => `<a href="#/office/prospects${k ? '?durum=' + k : ''}" class="pill ${st === k ? 'on' : ''}">${l}${k && r.counts[k] ? ' ' + r.counts[k] : ''}</a>`;
+  shell('office', `<div class="row"><h1 class="grow" style="margin:0">Sanal Yönetim</h1></div>${officeTabs('prospects')}
+  <p class="muted" style="margin:0 0 10px">Aras aday markaları bulur, puanlar ve her birine özel ilk mesajı yazar. Instagram ilk mesajın panelden atılmasına izin vermediği için DM’i sen gönderirsin (kopyala → Instagram’da aç); e-postayı tek tek onaylayıp Gmail’den yollarsın. Toplu/otomatik gönderim yok: spam sayılır ve hesabı riske atar.</p>
+  <div class="prfind">
+    <div class="card"><b>Panelden bul</b><p class="muted">Havuzdaki influencerların iş birliği yaptığı markalar ve izlediğin profiller (müşterin olmayanlar).</p>
+      <div class="row"><button class="btn s" onclick="A.prDisc('havuz',this)">Influencer iş birliklerinden</button><button class="btn s" onclick="A.prDisc('izleme',this)">İzlenen profillerden</button></div></div>
+    <div class="card"><b>Web’de ara${r.web ? '' : ' <span class="muted">(Claude bağlantısı gerekir)</span>'}</b><form onsubmit="A.prWeb(event)" class="row"><input name="q" class="grow" placeholder="Örn. Kadıköy’de son 3 ayda açılan kafe ve restoranlar" ${r.web ? '' : 'disabled'}><select name="n" aria-label="Aday sayısı">${[5, 10, 15].map((n) => `<option ${n === 10 ? 'selected' : ''}>${n}</option>`).join('')}</select><button class="btn s" ${r.web ? '' : 'disabled'}>Ara</button></form><p class="muted" style="margin:4px 0 0">Bir arama yaklaşık $0,10–0,20.</p></div>
+    <div class="card"><b>Elle ekle</b><form onsubmit="A.prAdd(event)"><textarea name="t" rows="2" placeholder="@kullanici, instagram.com/marka ya da “Marka Adı https://site.com info@site.com” — her satıra bir tane"></textarea><button class="btn s">Ekle</button></form></div>
+  </div>
+  <div class="row prbar"><div class="grow row" style="margin:0;gap:6px">${chip('', 'Aktif')}${['yeni', 'hazir', 'gonderildi', 'cevap', 'olumlu', 'olumsuz', 'istemiyor', 'markaya_eklendi'].map((k) => chip(k, PR_ST[k])).join('')}</div>
+    <button class="btn s" onclick="A.prMsgSel(this)" ${r.ai ? '' : 'disabled'}>Seçilenlere mesaj yaz</button><button class="btn s" onclick="A.prReplies(this)">Cevapları kontrol et</button></div>
+  <p class="muted" style="margin:4px 0 10px">Gmail: ${r.gmail?.connected ? `${esc(r.gmail.email)}${r.gmail.can_send ? '' : ' (gönderme izni yok)'}` : 'bağlı değil'} · Bugün gönderilen ilk iletişim e-postası: ${r.mail_today}/${r.mail_cap}</p>
+  ${r.rows.length ? r.rows.map(prHtml).join('') : '<p class="muted">Bu filtrede aday yok.</p>'}`);
+}
+function prHtml(p) {
+  const ig = p.ig_handle ? `<a href="https://www.instagram.com/${encodeURIComponent(p.ig_handle)}/" target="_blank" rel="noopener">@${esc(p.ig_handle)}</a>` : '';
+  const sc = p.score ?? 0;
+  return `<details class="prc" ${p.status === 'cevap' || p.follow_due ? 'open' : ''}><summary><input type="checkbox" class="prsel" value="${p.id}" onclick="event.stopPropagation()" aria-label="Seç">
+    <span class="prs ${sc >= 70 ? 'hi' : sc >= 50 ? 'mid' : ''}" title="${esc(p.score_notes || '')}">${sc}</span>
+    <span class="grow"><b>${esc(p.name || p.ig_handle)}</b> ${ig} <span class="pill">${esc(PR_ST[p.status] || p.status)}</span>${p.follow_due ? ' <span class="pill wait">Takip zamanı</span>' : ''}
+      <br><small class="muted">${esc(PR_SRC[p.source] || p.source || '')}${p.source_note ? ' · ' + esc(p.source_note) : ''}${p.followers != null ? ` · ${numf(p.followers)} takipçi` : ''}${p.posts_30d != null ? ` · 30 günde ${p.posts_30d} paylaşım` : ''}${p.enrich_error ? ` · <span title="${esc(p.enrich_error)}">Instagram verisi alınamadı</span>` : ''}</small></span></summary>
+  <div class="prb">
+    ${p.bio ? `<p class="muted">${esc(p.bio)}</p>` : ''}${p.reason ? `<p><b>Neden:</b> ${esc(p.reason)}</p>` : ''}${p.idea ? `<p><b>Fikir:</b> ${esc(p.idea)}</p>` : ''}
+    <div class="row" style="margin:6px 0">${p.website ? `<a href="${safeUrl(p.website)}" target="_blank" rel="noopener">${esc(p.website.replace(/^https?:\/\//, '').slice(0, 40))} ↗</a>` : ''}
+      <label class="muted">Durum <select onchange="A.prSet(${p.id},{status:this.value})">${Object.entries(PR_ST).map(([k, l]) => `<option value="${k}" ${k === p.status ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <button class="btn s" onclick="A.prMsg(${p.id},this,${p.follow_due ? 'true' : 'false'})">${p.dm_text ? (p.follow_due ? 'Takip mesajı yaz' : 'Mesajı yeniden yaz') : 'Aras mesaj yazsın'}</button>
+      ${p.ig_handle ? `<button class="btn s" onclick="A.prEnrich(${p.id},this)">↻ Instagram verisi</button>` : ''}
+      ${p.brand_id ? `<a class="btn s" href="#/brand/${p.brand_id}">Marka ›</a>` : `<button class="btn s" onclick="A.prBrand(${p.id})">Markalara ekle</button>`}<button class="btn s ghost" onclick="A.prDel(${p.id})" aria-label="Adayı sil">Sil</button></div>
+    ${p.dm_text || p.mail_body ? `<div class="prmsg">
+      ${p.ig_handle ? `<div><b>Instagram mesajı</b><textarea id="prdm${p.id}" rows="4" maxlength="1000">${esc(p.dm_text || '')}</textarea>
+        <div class="row" style="justify-content:flex-end;margin:4px 0 0"><button class="btn s" onclick="A.prSave(${p.id})">Kaydet</button><button class="btn p s" onclick="A.prIg(${p.id},'${esc(p.ig_handle)}')">Kopyala ve Instagram’da aç</button><button class="btn s" onclick="A.prSent(${p.id},this)">Gönderdim</button></div></div>` : ''}
+      <div><b>E-posta</b><input id="prto${p.id}" type="email" placeholder="alici@marka.com" value="${esc(p.email || '')}" aria-label="Alıcı"><input id="prsu${p.id}" value="${esc(p.mail_subject || '')}" aria-label="Konu" placeholder="Konu"><textarea id="prmb${p.id}" rows="8">${esc(p.mail_body || '')}</textarea>
+        <div class="row" style="justify-content:flex-end;margin:4px 0 0"><button class="btn s" onclick="A.prSave(${p.id})">Kaydet</button><button class="btn p s" onclick="A.prMail(${p.id},this,${p.follow_due ? 'true' : 'false'})">Gmail ile gönder</button></div></div></div>` : ''}
+    ${p.events.length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">${p.events.map((e) => `${ago(e.at)}: ${esc(e.detail || e.kind)}`).join(' · ')}</p>` : ''}
+  </div></details>`;
+}
+A.prDisc = async (src, b) => { b.disabled = true; try { const r = await api('/social/prospects/discover', { body: { source: src } }); toast(`${r.added} yeni aday${r.enriched ? `, ${r.enriched} tanesinin Instagram verisi çekildi` : ''}`); route(); } finally { b.disabled = false; } };
+A.prWeb = async (e) => { e.preventDefault(); const b = e.target.querySelector('button'); b.disabled = true; toast('Aras web’de arıyor; bir dakika sürebilir…'); try { const r = await api('/social/prospects/web', { body: { query: e.target.q.value, count: +e.target.n.value } }); toast(`${r.found} işletme bulundu, ${r.added} yeni aday eklendi`); route(); } finally { b.disabled = false; } };
+A.prAdd = async (e) => { e.preventDefault(); const r = await api('/social/prospects', { body: { items: e.target.t.value } }); toast(`${r.added} eklendi${r.skipped ? `, ${r.skipped} zaten var/müşteri` : ''}`); route(); };
+A.prMsg = async (id, b, fu) => { b.disabled = true; try { await api(`/social/prospects/${id}/message`, { body: { follow_up: fu } }); toast('Aras mesajı yazdı'); route(); } finally { b.disabled = false; } };
+A.prMsgSel = async (b) => { const ids = [...document.querySelectorAll('.prsel:checked')].map((x) => +x.value); if (!ids.length) return toast('Önce aday seç'); if (ids.length > 8) return toast('En çok 8 aday seç'); b.disabled = true; toast('Aras yazıyor…'); try { const r = await api('/social/prospects/messages', { body: { ids } }); toast(`${r.ok} mesaj hazır${r.errors.length ? ' · ' + r.errors[0] : ''}`); route(); } finally { b.disabled = false; } };
+A.prEnrich = async (id, b) => { b.disabled = true; try { await api(`/social/prospects/${id}/enrich`, { body: {} }); route(); } finally { b.disabled = false; } };
+A.prSet = async (id, f) => { await api('/social/prospects/' + id, { method: 'PUT', body: f }); toast('Kaydedildi'); route(); };
+A.prSave = async (id) => { const f = {}; if ($('#prdm' + id)) f.dm_text = $('#prdm' + id).value; if ($('#prmb' + id)) { f.mail_body = $('#prmb' + id).value; f.mail_subject = $('#prsu' + id).value; f.email = $('#prto' + id).value.trim(); } await api('/social/prospects/' + id, { method: 'PUT', body: f }); toast('Kaydedildi'); };
+A.prIg = async (id, h) => { const t = $('#prdm' + id).value; try { await navigator.clipboard.writeText(t); toast('Mesaj kopyalandı; Instagram’da yapıştırıp gönder, sonra “Gönderdim”e bas', 6000); } catch { toast('Kopyalanamadı; metni elle kopyala'); } window.open('https://ig.me/m/' + encodeURIComponent(h), '_blank', 'noopener'); };
+A.prSent = async (id, b) => { b.disabled = true; await api(`/social/prospects/${id}/sent`, { body: {} }); toast('Gönderildi olarak işaretlendi'); route(); };
+A.prMail = async (id, b, fu) => {
+  const to = $('#prto' + id).value.trim(), subject = $('#prsu' + id).value, body = $('#prmb' + id).value;
+  if (!confirm(`Gmail’den şu adrese e-posta gidecek: ${to}\nKonu: ${subject}\n\nGönderilsin mi?`)) return;
+  b.disabled = true; try { await api(`/social/prospects/${id}/mail`, { body: { to, subject, body, follow_up: fu } }); toast('E-posta gönderildi'); route(); } finally { b.disabled = false; }
+};
+A.prReplies = async (b) => { b.disabled = true; try { const r = await api('/social/prospects/check-replies', { body: {} }); toast(`${r.checked} e-posta kontrol edildi, ${r.found} cevap`); route(); } finally { b.disabled = false; } };
+A.prBrand = async (id) => { const r = await api(`/social/prospects/${id}/to-brand`, { body: {} }); toast('Markalara eklendi'); location.hash = '#/brand/' + r.brand_id; };
+A.prDel = async (id) => { if (!confirm('Aday listeden silinsin mi?')) return; await api('/social/prospects/' + id, { method: 'DELETE' }); route(); };
+
+// LinkedIn planı
+const LI_TUR = { vaka: 'Vaka', ipucu: 'İpucu', sektor: 'Sektör', ekip: 'Ekip', duyuru: 'Duyuru', davet: 'Davet' };
+const LI_ST = { taslak: 'Taslak', onaylandi: 'Onaylandı', paylasildi: 'Paylaşıldı' };
+async function linkedinPage() {
+  const [r] = await Promise.all([api('/social/linkedin'), ofCounts()]);
+  shell('office', `<div class="row"><h1 class="grow" style="margin:0">Sanal Yönetim</h1></div>${officeTabs('linkedin')}
+  <p class="muted" style="margin:0 0 10px">Mia, panel verisinden (gönderilmiş raporlar, kampanyalar) LinkedIn paylaşım takvimi hazırlar. LinkedIn panelden paylaşıma izin vermediği için metni kopyalayıp LinkedIn’de paylaşırsın. Müşteri adı geçen vakalarda önce markanın iznini al.</p>
+  <form class="row card" onsubmit="A.liGen(event)" style="padding:12px"><label>Paylaşım sayısı <select name="n">${[4, 6, 8, 12].map((n) => `<option ${n === 6 ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Başlangıç <input type="date" name="s" value="${new Date(Date.now() + 864e5).toISOString().slice(0, 10)}"></label><button class="btn p" ${r.ai ? '' : 'disabled'}>Mia plan hazırlasın</button></form>
+  ${r.posts.length ? r.posts.map((p) => `<article class="oappr lip ${p.status === 'paylasildi' ? 'done' : ''}"><div class="row" style="margin:0"><input type="date" id="lid${p.id}" value="${esc(p.planned_date || '')}" aria-label="Tarih"><span class="pill">${esc(LI_TUR[p.kind] || p.kind || '')}</span><input id="lit${p.id}" class="grow" value="${esc(p.title || '')}" aria-label="Başlık">
+      <select onchange="A.liSet(${p.id},{status:this.value})" aria-label="Durum">${Object.entries(LI_ST).map(([k, l]) => `<option value="${k}" ${k === p.status ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <textarea id="lib${p.id}" rows="7">${esc(p.body || '')}</textarea>
+    ${p.note ? `<p class="warn" style="margin:6px 0">${esc(p.note)}</p>` : ''}${p.basis ? `<p class="muted" style="margin:4px 0">Dayanak: ${esc(p.basis)}</p>` : ''}${p.url ? `<p style="margin:4px 0"><a href="${safeUrl(p.url)}" target="_blank" rel="noopener">Paylaşım ↗</a></p>` : ''}
+    <div class="row" style="justify-content:flex-end;margin:6px 0 0"><button class="btn s ghost" onclick="A.liDel(${p.id})">Sil</button><button class="btn s" onclick="A.liSave(${p.id})">Kaydet</button><button class="btn s" onclick="A.liShare(${p.id})">Kopyala ve LinkedIn’de aç</button><button class="btn p s" onclick="A.liDone(${p.id})">Paylaşıldı</button></div></article>`).join('') : '<p class="muted">Henüz plan yok.</p>'}`);
+}
+A.liGen = async (e) => { e.preventDefault(); const b = e.target.querySelector('button'); b.disabled = true; toast('Mia yazıyor…'); try { const r = await api('/social/linkedin/generate', { body: { count: +e.target.n.value, start: e.target.s.value } }); toast(`${r.added} paylaşım eklendi`); route(); } finally { b.disabled = false; } };
+A.liSave = async (id) => { await api('/social/linkedin/' + id, { method: 'PUT', body: { title: $('#lit' + id).value, body: $('#lib' + id).value, planned_date: $('#lid' + id).value } }); toast('Kaydedildi'); };
+A.liSet = async (id, f) => { await api('/social/linkedin/' + id, { method: 'PUT', body: f }); route(); };
+A.liShare = async (id) => { const t = $('#lib' + id).value; try { await navigator.clipboard.writeText(t); toast('Metin kopyalandı; LinkedIn’de yapıştır', 5000); } catch { toast('Kopyalanamadı'); } window.open('https://www.linkedin.com/feed/?shareActive=true&text=' + encodeURIComponent(t.slice(0, 2800)), '_blank', 'noopener'); };
+A.liDone = async (id) => { const url = prompt('Paylaşımın bağlantısı (isteğe bağlı):', ''); if (url === null) return; await api('/social/linkedin/' + id, { method: 'PUT', body: { status: 'paylasildi', url: url.trim() } }); route(); };
+A.liDel = async (id) => { if (!confirm('Paylaşım silinsin mi?')) return; await api('/social/linkedin/' + id, { method: 'DELETE' }); route(); };
 
 boot().catch(() => {});
