@@ -2663,4 +2663,24 @@ ok('Claude API anahtarı panelden: yalnızca sahip + şifre onayı, önce deneme
   assert.equal((await call('own', '/social/settings', { auto_reply_inf: false }, 'PUT')).s, 200); assert.equal((await call('own', '/social/inbox')).d.settings.auto_reply_inf, false);
   ok('Influencer başvurusu otomatik cevabı: varsayılan kapalı, yalnız sahip açar; açıldıktan sonra ilk kez yazan influencera (Ece sınıflar) başvuru formu bağlantısı bir kez gider, marka mesajına ve önceki konuşmalara gitmez');
 }
+// Markaya giden bağlantıların ayrı alan adı (SHARE_URL): bağlantı o adresle verilir; o adreste yalnız paylaşım sayfası/PDF/görsel açılır
+{
+  srv.kill(); await new Promise((r) => setTimeout(r, 300));
+  srv = await new Promise((ok) => { const px = spawn('node', ['server.js'], { env: { ...process.env, PORT, DB_FILE: DB, SHARE_URL: 'https://teklif.infy.test', AI_PROVIDER: 'none', IG_POLL_MS: '0', BACKUP_DISABLED: '1', AUTO_DIGEST: '0', APP_URL: '' }, stdio: ['ignore', 'pipe', 'inherit'] }); px.stdout.on('data', (d) => { if (String(d).includes('http')) ok(px); }); });
+  const hreq = (path, host, method = 'GET') => new Promise((ok, no) => { const r = http.request({ host: 'localhost', port: PORT, path, method, headers: { Host: host } }, (res) => { let b = ''; res.on('data', (c) => (b += c)); res.on('end', () => ok({ s: res.statusCode, h: res.headers, b })); }); r.on('error', no); r.end(); });
+  const anyQ = (await call('own', '/quotes')).d[0].id;
+  const sh = (await call('own', '/shares', { kind: 'quote_web', ref_id: anyQ, opts: { title: 'Alan adı testi', valid_until: '2027-03-01', mode: 'toplam', terms: ['x'] } })).d;
+  assert.match(sh.url, /^https:\/\/teklif\.infy\.test\/s\/[A-Za-z0-9_-]{32}$/, 'bağlantı ayrı alan adıyla verilir');
+  const tok = sh.token; const H = 'teklif.infy.test';
+  const pg = await hreq('/s/' + tok, H); assert.equal(pg.s, 200); assert.ok(pg.b.includes('Alan adı testi')); assert.match(pg.h['x-robots-tag'] || '', /noindex/);
+  assert.equal((await hreq('/infy-logo.png', H)).s, 200);
+  for (const pth of ['/index.html', '/app.js', '/api/me', '/api/health', '/api/s/' + tok, '/portal.html', '/api/quotes']) assert.equal((await hreq(pth, H)).s, 404, 'paylaşım alan adında kapalı: ' + pth);
+  assert.equal((await hreq('/api/login', H, 'POST')).s, 404, 'giriş paylaşım alan adında yok');
+  assert.equal((await hreq('/s/' + tok, H, 'POST')).s, 404);
+  const root = await hreq('/', H); assert.equal(root.s, 302); assert.equal(root.h.location, 'https://infy.com.tr');
+  assert.match((await hreq('/robots.txt', H)).b, /Disallow: \//);
+  // Panel adresi eskisi gibi çalışır; eski bağlantılar panel adresinden de açılır
+  assert.equal((await hreq('/api/health', 'localhost')).s, 200); assert.equal((await hreq('/s/' + tok, 'localhost')).s, 200);
+}
+ok('Ayrı paylaşım alan adı (SHARE_URL): bağlantılar o adresle verilir; o adreste yalnız paylaşım sayfası, PDF ve görseller açılır, panel/giriş/API 404; panel adresi etkilenmez');
 srv.kill(); metaMock.close(); claudeMock.close(); canvaMock.close(); console.log('\nTÜM KABUL TESTLERİ GEÇTİ');

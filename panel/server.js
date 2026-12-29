@@ -4300,10 +4300,22 @@ function sameOriginWrite(req) {
   try { if (process.env.APP_URL) allowed.add(new URL(process.env.APP_URL).host.toLowerCase()); } catch { /* geçersiz APP_URL */ }
   return allowed.has(o.host.toLowerCase());
 }
+// Paylaşım bağlantıları için ayrı alan adı (isteğe bağlı): SHARE_URL=https://teklif.infy.com.tr → bağlantılar bu adresle verilir
+const SHARE_HOST = (() => { try { const u = new URL(process.env.SHARE_URL || ''); return /^https?:$/.test(u.protocol) ? u.hostname.toLowerCase() : ''; } catch { return ''; } })();
+const SHARE_HOME = (process.env.SHARE_HOME_URL || 'https://infy.com.tr').trim();
 http.createServer(async (req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { error: 'Geçersiz adres' }); }
   try {
+    // Markaya giden bağlantıların ayrı alan adı (SHARE_URL, ör. https://teklif.infy.com.tr): bu adreste YALNIZ paylaşım sayfaları,
+    // PDF'leri, logolar ve yüklenen görseller açılır; panel arayüzü, giriş ve /api/* uçları bu alan adından erişilemez (404).
+    if (SHARE_HOST && String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '') === SHARE_HOST) {
+      if (url.pathname === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n', 'text/plain');
+      if (url.pathname === '/' && (req.method === 'GET' || req.method === 'HEAD')) { res.writeHead(302, { Location: SHARE_HOME, ...baseHeaders(IS_HTTPS()) }); return res.end(); }
+      const okPath = /^\/s\/[A-Za-z0-9_-]{32}(\/pdf)?$/.test(url.pathname) || /^\/uploads\/[\w.-]+$/.test(url.pathname) || /^\/(infy-logo(-white|-yellow)?\.png|favicon\.ico)$/.test(url.pathname);
+      if ((req.method !== 'GET' && req.method !== 'HEAD') || !okPath) return send(res, 404, 'Bulunamadı', 'text/plain');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
     if (/^\/s\/[A-Za-z0-9_-]{32}(\/pdf)?$/.test(url.pathname)) url.pathname = '/api' + url.pathname; // markaya özel bağlantı
     if (url.pathname.startsWith('/uploads/')) {
       const f = path.join(UPLOADS_DIR, path.basename(url.pathname));

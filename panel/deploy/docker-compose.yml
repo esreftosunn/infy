@@ -29,6 +29,7 @@ services:
       - "443:443/udp"
     environment:
       PANEL_DOMAIN: ${PANEL_DOMAIN:-panel.infy.com.tr}
+      SHARE_DOMAIN: ${SHARE_DOMAIN:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

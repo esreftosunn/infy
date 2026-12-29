@@ -26,7 +26,8 @@ export function registerShares(ctx) {
   const KINDS = {}; const out = ctx.shareTo || ctx;
   // def: { label, check(u, ws, refId) — yetki + sahiplik, render(ws, refId, opts) → { html, title }, opts(raw) → temiz seçenekler }
   out.shareKind = (kind, def) => { KINDS[kind] = def; };
-  const appUrl = (req) => { const a = (process.env.APP_URL || '').replace(/\/$/, ''); if (/^https?:\/\//.test(a)) return a; const h = req?.headers?.host; return h ? `http://${h}` : ''; };
+  // Markaya giden bağlantı: SHARE_URL tanımlıysa ayrı alan adı (panel adresi bağlantıda görünmez), yoksa APP_URL
+  const appUrl = (req) => { for (const k of ['SHARE_URL', 'APP_URL']) { const a = (process.env[k] || '').trim().replace(/\/$/, ''); if (/^https?:\/\//.test(a)) return a; } const h = req?.headers?.host; return h ? `http://${h}` : ''; };
   const pub = (s, req) => ({ token: s.token, url: `${appUrl(req)}/s/${s.token}`, created_at: s.created_at, expires_at: s.expires_at, views: s.views || 0, last_viewed_at: s.last_viewed_at, opts: JSON.parse(s.opts || '{}') });
   const kindOf = (k) => { const d = KINDS[k]; if (!d) throw new HttpErr(400, 'Bilinmeyen belge türü'); return d; };
   const active = (ws, kind, refId) => all("SELECT * FROM doc_shares WHERE ws=? AND kind=? AND ref_id=? AND revoked=0 AND expires_at>? ORDER BY created_at DESC", ws, kind, refId, now());

@@ -1,4 +1,6 @@
-{$PANEL_DOMAIN} {
+# Panel + (varsa) markaya giden bağlantıların ayrı alan adı (SHARE_URL → SHARE_DOMAIN). Ayrı alan adında panel yalnızca
+# paylaşım sayfalarını, PDF'lerini ve görselleri verir; giriş ve /api uçları 404 döner (server.js).
+{$PANEL_DOMAIN} {$SHARE_DOMAIN} {
 	encode zstd gzip
 	reverse_proxy panel:3030
 }

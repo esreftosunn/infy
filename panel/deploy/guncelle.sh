@@ -12,7 +12,10 @@ git reset -q --hard "$NEW"
 install -m 755 panel/deploy/guncelle.sh /usr/local/bin/infy-guncelle
 install -m 755 panel/deploy/ayar.sh /usr/local/bin/infy-ayar
 cd panel/deploy
+SHARE_DOMAIN=$(grep -E '^SHARE_URL=' /opt/infy-data/panel.env | sed -E 's#^SHARE_URL=https?://##; s#/.*##' || true); export SHARE_DOMAIN
 DOMAIN=$(grep -E '^APP_URL=' /opt/infy-data/panel.env | sed -E 's#^APP_URL=https?://##; s#/.*##')
 PANEL_DOMAIN="${DOMAIN:-panel.infy.com.tr}" docker compose up -d --build
+# Caddyfile değiştiyse (tek dosya bağlaması eski içeriği tutar) Caddy yeniden başlatılır
+if ! git -C "$APP" diff --quiet "$OLD" "$NEW" -- panel/deploy/Caddyfile; then docker compose restart caddy >/dev/null; fi
 docker image prune -f >/dev/null
 echo "$(date -Is) güncellendi: ${NEW:0:7}"
