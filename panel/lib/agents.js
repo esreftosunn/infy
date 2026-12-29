@@ -12,6 +12,15 @@ const fold = (s) => String(s || '').toLocaleLowerCase('tr-TR').normalize('NFD').
 // ---------- Ekip: oturma planı, sorumluluklar, veri kapsamı ----------
 // seat: bas (masanın başı) | sag-N | sol-N | ayak-N (N: 1 = CEO'ya en yakın)
 // model: main (Sonnet) | fast (Haiku); kapsam: ajanın göreceği panel verisi; maliyet: alış/maliyet görebilir (kullanıcının yetkisi de gerekir)
+// Komutta geçen şehir (81 il; “Mersin'den”, “Mersinli”, “Mersin'de” gibi ekler) → şehir kitlesi verisi (Meta: etkileşen hesapların ilk 5 şehri)
+const TR_ILLER = 'Adana Adıyaman Afyonkarahisar Ağrı Aksaray Amasya Ankara Antalya Ardahan Artvin Aydın Balıkesir Bartın Batman Bayburt Bilecik Bingöl Bitlis Bolu Burdur Bursa Çanakkale Çankırı Çorum Denizli Diyarbakır Düzce Edirne Elazığ Erzincan Erzurum Eskişehir Gaziantep Giresun Gümüşhane Hakkari Hatay Iğdır Isparta İstanbul İzmir Kahramanmaraş Karabük Karaman Kars Kastamonu Kayseri Kilis Kırıkkale Kırklareli Kırşehir Kocaeli Konya Kütahya Malatya Manisa Mardin Mersin Muğla Muş Nevşehir Niğde Ordu Osmaniye Rize Sakarya Samsun Şanlıurfa Siirt Sinop Sivas Şırnak Tekirdağ Tokat Trabzon Tunceli Uşak Van Yalova Yozgat Zonguldak'.split(' ');
+const foldC = (x) => String(x || '').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
+export function cityInText(text) {
+  const words = foldC(text).split(/[^a-z0-9]+/).filter(Boolean);
+  const SUF = /^(|da|de|ta|te|dan|den|tan|ten|li|lu|lular|liler|daki|deki|taki|teki|ya|ye|a|e|in|un|nin|nun|i|u|yi|yu)$/; // Mersin, Mersin'den/Mersinden, Mersinli…
+  for (const il of TR_ILLER) { const k = foldC(il); if (words.some((w) => w.startsWith(k) && SUF.test(w.slice(k.length)))) return il; }
+  return null;
+}
 export const AGENTS = [
   { key: 'ceo', ad: 'Atlas', unvan: 'CEO', dept: 'Yönetim', emoji: '👑', seat: 'bas', model: 'main', kapsam: ['ozet', 'ajanlar'],
     sorumluluk: ['Komutlarını analiz edip ilgili ajanlara yönlendirir', 'Ajanların yaptığı her işi denetler; tutarsızlık ve hataları bildirir', 'Departmanların çıktısından ortak strateji ve karar raporu çıkarır', 'Ajanlara puan verir, eksik kaldıkları yerde gelişim kuralı yazar'],
@@ -222,7 +231,15 @@ Kurallar:
       // Aynı komutta senden önce çalışan ajanların çıktısı (masadaki ortak çalışma)
       const mates = t.command_id ? all("SELECT agent, title, output FROM agent_tasks WHERE command_id=? AND id<? AND kind='is' AND status IN ('tamam','onay_bekliyor') AND agent<>'ceo'", t.command_id, t.id) : [];
       const matesTxt = mates.map((m) => { const o = J(m.output, {}); return `- ${AG[m.agent]?.ad} (${AG[m.agent]?.unvan}) – ${m.title}: ${clip(o.ozet, 300)}\n${clip(o.yanit, 2500)}`; }).join('\n');
-      const input = `KOMUT (Eşref): ${cmdText}\n\nCEO TALİMATI: ${t.instruction}${prev ? `\n\nÖNCEKİ İŞİN (${prev.title}): ${clip(J(prev.output, {}).yanit, 3000)}` : ''}${matesTxt ? `\n\nMASADAKİ DİĞER AJANLARIN BU KOMUTTAKİ ÇIKTILARI (bunlarla çelişme; tekrar etme, üstüne koy):\n${matesTxt}` : ''}\n\nPANEL VERİSİ (${today()}):\n${collect(u, ws, a)}`;
+      // Şehir geçiyorsa (ör. “Mersin'den influencer bul”): havuzda o şehirdeki kitle payı yüksek üreticiler; Influencer Keşif (Mira) ayrıca Meta pazar yerinde arar
+      let cityTxt = '';
+      const city = a.kapsam.includes('influencerlar') ? cityInText(`${cmdText} ${t.instruction}`) : null;
+      if (city && ctx.METACM?.cityAudiencePool) {
+        const pl = safe(() => ctx.METACM.cityAudiencePool(ws, city, 'TR', 25));
+        let mk = null; if (a.key === 'mira' && ctx.METACM.cityAudienceMarket) { try { mk = await ctx.METACM.cityAudienceMarket(ws, city, { limit: 12 }); } catch (e) { mk = { hata: e.message }; } }
+        cityTxt = `\n\nŞEHİR KİTLESİ: ${city} (Meta verisi: üreticinin bu ayki ETKİLEŞEN hesaplarının en çok 5 şehri; “sehir_payi” = o şehrin yüzdesi; ilk 5'te değilse null. Takipçilerin tamamının şehri değildir, bunu belirt.)\nHAVUZ: ${JSON.stringify(pl).slice(0, 9000)}${mk ? `\nMETA PAZAR YERİ (havuzda olmayanlar dahil, şehir payına göre): ${JSON.stringify(mk).slice(0, 9000)}` : ''}`;
+      }
+      const input = `KOMUT (Eşref): ${cmdText}${cityTxt}\n\nCEO TALİMATI: ${t.instruction}${prev ? `\n\nÖNCEKİ İŞİN (${prev.title}): ${clip(J(prev.output, {}).yanit, 3000)}` : ''}${matesTxt ? `\n\nMASADAKİ DİĞER AJANLARIN BU KOMUTTAKİ ÇIKTILARI (bunlarla çelişme; tekrar etme, üstüne koy):\n${matesTxt}` : ''}\n\nPANEL VERİSİ (${today()}):\n${collect(u, ws, a)}`;
       const r = await ai(BASE(a, ws), input, 'agent_output', OUT_SCHEMA, a.model === 'fast');
       saveUsage(taskId, r);
       const o = r.data;

@@ -4272,7 +4272,7 @@ registerPerformance(FEAT); // FEAT.influencerPerformance
 const METACM = registerMetaCreators({ ...FEAT, encryptToken, decryptToken, safeFetchImage, sniffImage, UPLOADS_DIR, PORT });
 registerMetaInsight({ ...FEAT }); // Meta verisinden iş birliği değerlendirmesi (sinyaller + yapay zekâ yorumu)
 registerWatch({ ...FEAT, METACM, parseProfileLink, safeFetchImage }); // Satış › Marka / profil inceleme
-const AGENTX = registerAgents({ ...FEAT, FININS, quoteInvoicePlan, postParasutSalesInvoice }); // Sanal Yönetim (ajan masası)
+const AGENTX = registerAgents({ ...FEAT, FININS, quoteInvoicePlan, postParasutSalesInvoice, METACM }); // Sanal Yönetim (ajan masası)
 registerSocial({ ...FEAT, METACM, AGENTX, MAIL: MAILX, getGmailAccessToken, callClaudeWeb }); // Gelen kutusu, müşteri bulma, LinkedIn planı
 const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR, METACM });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });

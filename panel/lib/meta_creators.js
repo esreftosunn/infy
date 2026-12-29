@@ -591,5 +591,61 @@ export function registerMetaCreators(ctx) {
       throw new HttpErr(502, 'Meta hatası: ' + msg);
     }
   };
+  // ---- Şehre / ülkeye göre kitle: “Mersin'den influencer bul” ----
+  // Meta'nın verdiği kitle konumu: üreticinin bu ayki ETKİLEŞEN hesaplarının en çok 5 şehri / ülkesi (creator_engaged_accounts, top_cities/top_countries).
+  // Pazar yeri araması şehir filtresi sunmaz (yalnız major_audience_countries); şehir payı aday başına ayrı insight isteğiyle bulunur.
+  const foldTr = (x) => String(x || '').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i').replace(/[^a-z0-9]+/g, ' ').trim();
+  const cityPct = (list, city) => { const c = foldTr(city); const hit = (list || []).find((x) => { const n = foldTr(x.name); return n === c || n.startsWith(c + ' ') || n.split(' ')[0] === c; }); return hit ? hit.pct : null; };
+  ctx.cityAudiencePool = (ws, city, country = 'TR', limit = 30) => {
+    const rows = all(`SELECT i.id, i.name, i.city, i.categories, i.blacklisted, a.handle, a.followers, a.er, a.avg_views, a.meta_data FROM influencers i JOIN accounts a ON a.influencer_id=i.id
+      WHERE i.ws=? AND a.platform='instagram'`, ws);
+    const cname = regionTr && /^[A-Z]{2}$/.test(country) ? regionTr.of(country) : country;
+    const out = [];
+    for (const r of rows) {
+      let md = null; try { md = r.meta_data ? JSON.parse(r.meta_data) : null; } catch { md = null; }
+      const cp = cityPct(md?.cities, city); const own = foldTr(r.city) === foldTr(city);
+      if (cp == null && !own) continue;
+      out.push({ id: r.id, ad: r.name, hesap: r.handle, takipci: r.followers, er: r.er, ort_izlenme: r.avg_views, kategori: r.categories, kara_liste: !!r.blacklisted, kendi_sehri: r.city || null,
+        sehir_payi: cp, ulke_payi: cityPct(md?.countries, cname), veri_tarihi: md?.fetched_at?.slice(0, 10) || null, ilk_5_sehir: (md?.cities || []).map((x) => `${x.name} %${x.pct}`).join(', ') || null });
+    }
+    out.sort((a, b) => (b.sehir_payi ?? -1) - (a.sehir_payi ?? -1) || (b.takipci || 0) - (a.takipci || 0));
+    const noData = one("SELECT COUNT(*) n FROM influencers i JOIN accounts a ON a.influencer_id=i.id WHERE i.ws=? AND a.platform='instagram' AND (a.meta_data IS NULL OR a.meta_data NOT LIKE '%\"cities\":[{%')", ws).n;
+    return { rows: out.slice(0, limit), meta_verisi_olmayan: noData };
+  };
+  const CITY_INS = 'insights.metrics(creator_engaged_accounts).period(overall).time_range(this_month).breakdown(top_cities)';
+  const COUNTRY_INS = 'insights.metrics(creator_engaged_accounts).period(overall).time_range(this_month).breakdown(top_countries)';
+  ctx.cityAudienceMarket = async (ws, city, { country = 'TR', q = '', limit = 15, min = null, max = null } = {}) => {
+    ready(ws);
+    const inPool = poolMap(ws); const seen = new Set(); const cands = [];
+    const base = { creator_countries: JSON.stringify([country]), major_audience_countries: JSON.stringify([country]), limit: 25, ...(min ? { creator_min_followers: min } : {}), ...(max ? { creator_max_followers: max } : {}) };
+    for (const query of [q || city, null]) { // önce anahtar kelimeyle (şehir adı), sonra yalnız ülke kitlesiyle
+      if (cands.length >= limit) break;
+      let j; try { j = await cm(ws, { ...base, ...(query ? { query: String(query).slice(0, 100) } : {}), fields: `${SEARCH_FIELDS},${FOLLOWERS_INS}` }); }
+      catch (e) { if (e.status === 400 && /insight/i.test(e.message)) j = await cm(ws, { ...base, ...(query ? { query } : {}), fields: SEARCH_FIELDS }); else throw e; }
+      for (const c of (Array.isArray(j.data) ? j.data : [])) { const h = String(c.username || '').toLowerCase(); if (!h || seen.has(h) || isMock(c)) continue; seen.add(h); cands.push({ c, h }); if (cands.length >= limit) break; }
+    }
+    const cname = regionTr && /^[A-Z]{2}$/.test(country) ? regionTr.of(country) : country;
+    const rows = await pool(cands.map(({ c, h }) => async () => {
+      let cities = [], countries = [], err = null;
+      try { cities = topList(breakdown(insArr(await cm(ws, { username: h, fields: CITY_INS })), 'creator_engaged_accounts'), false); } catch (e) { if (e.status === 401 || e.status === 429) throw e; err = e.message; }
+      try { countries = topList(breakdown(insArr(await cm(ws, { username: h, fields: COUNTRY_INS })), 'creator_engaged_accounts'), true); } catch (e) { if (e.status === 401 || e.status === 429) throw e; }
+      return { username: c.username, ad: c.page_name || null, kategori: c.category || null, ulke: c.country || null, takipci: metric(c.insights?.data || [], 'total_followers'), picture: c.profile_picture_url || null,
+        sehir_payi: cityPct(cities, city), ulke_payi: cityPct(countries, cname), ilk_5_sehir: cities.map((x) => `${x.name} %${x.pct}`).join(', ') || null, in_pool: inPool.get(String(c.username).toLowerCase()) || null, hata: err };
+    }), 4);
+    rows.sort((a, b) => (b.sehir_payi ?? -1) - (a.sehir_payi ?? -1) || (b.takipci || 0) - (a.takipci || 0));
+    return { rows, checked: rows.length };
+  };
+  R('GET', '/api/meta/audience-city', async ({ u, ws, query }) => {
+    need(u, 'inf.w');
+    const city = String(query.city || '').trim(); if (city.length < 2 || city.length > 40) throw new HttpErr(400, 'Şehir adı yaz (ör. Mersin)');
+    const country = /^[A-Za-z]{2}$/.test(query.country || '') ? String(query.country).toUpperCase() : 'TR';
+    const out = { city, country, pool: ctx.cityAudiencePool(ws, city, country, 50), market: null };
+    if (query.meta === '1') {
+      if (limited('c:' + u.id, 20)) throw new HttpErr(429, 'Çok fazla şehir araması; birkaç dakika sonra tekrar deneyin');
+      out.market = await ctx.cityAudienceMarket(ws, city, { country, q: String(query.q || '').trim(), limit: Math.min(25, Math.max(5, +query.limit || 15)) });
+      audit(u, ws, 'meta şehir kitlesi araması', 'influencer', null, { city, country, checked: out.market.checked });
+    }
+    return out;
+  });
   return ctx;
 }

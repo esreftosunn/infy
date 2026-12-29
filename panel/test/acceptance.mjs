@@ -2467,6 +2467,18 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
     for (let g = 0; g < 20; g++) { const b = await call('own', '/meta/refresh-batch', { quote_id: anyQ.id, after_id: qa }); assert.equal(b.s, 200, JSON.stringify(b.d)); seenIds.push(...b.d.ids); qa = b.d.next_after; if (b.d.done || b.d.stopped) break; }
     assert.ok(seenIds.length > 0 && seenIds.every((x) => qInf.has(x)), 'yalnız teklifteki influencerlar: ' + JSON.stringify(seenIds));
     assert.equal((await call('own', '/meta/refresh-batch', { quote_id: 999999 })).s, 404); assert.equal((await call('fin', '/meta/refresh-batch', { quote_id: anyQ.id })).s, 403); }
+  { // Şehre göre kitle: havuz (kayıtlı Meta verisi, istek yok) + Meta pazar yeri (aday başına şehir/ülke kırılımı)
+    assert.equal((await call('own', '/meta/audience-city?city=A')).s, 400); assert.equal((await call('fin', '/meta/audience-city?city=Ankara')).s, 403);
+    const before = MCCOUNT;
+    const pc = await call('own', '/meta/audience-city?city=Ankara'); assert.equal(pc.s, 200, JSON.stringify(pc.d)); assert.equal(MCCOUNT, before, 'havuz araması Meta’ya istek atmaz');
+    const pm = pc.d.pool.rows.find((x) => x.id === mi); assert.ok(pm, JSON.stringify(pc.d.pool)); assert.ok(pm.sehir_payi > 20 && pm.sehir_payi < 25, String(pm.sehir_payi)); assert.equal(pc.d.market, null);
+    assert.ok(!pc.d.pool.rows.some((x) => x.sehir_payi == null && !x.kendi_sehri), 'yalnız şehir payı ya da kendi şehri olanlar');
+    const ist = (await call('own', '/meta/audience-city?city=istanbul')).d.pool.rows.find((x) => x.id === mi); assert.ok(ist.sehir_payi > 70, 'büyük/küçük harf ve İ önemsiz');
+    const mc = await call('own', '/meta/audience-city?city=Ankara&meta=1&limit=5'); assert.equal(mc.s, 200, JSON.stringify(mc.d)); assert.ok(mc.d.market.checked >= 1);
+    assert.ok(mc.d.market.rows.every((x) => x.sehir_payi == null || x.sehir_payi > 20)); assert.ok(mc.d.market.rows.some((x) => x.in_pool === mi || x.username === 'yenifenomen'));
+    const { cityInText } = await import('../lib/agents.js');
+    assert.equal(cityInText("Mersin'den influencer bul"), 'Mersin'); assert.equal(cityInText('mersinli içerik üreticisi'), 'Mersin'); assert.equal(cityInText('müşteri listesini çıkar'), null); assert.equal(cityInText('vanilyalı tatlı'), null); assert.equal(cityInText("İzmir'deki kafeler"), 'İzmir');
+  }
   assert.equal((await call('own', '/integrations/meta/disconnect', {})).s, 200); assert.equal((await call('own', '/integrations/meta')).d.connected, false);
   assert.equal((await call('own', `/influencers/${mi}/meta-refresh`, {})).s, 400);
   assert.equal(JSON.parse((await call('own', '/influencers/' + mi)).d.accounts[0].meta_data).followers, 154000, 'bağlantı kesilince veriler kalır');
