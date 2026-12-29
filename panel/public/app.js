@@ -2111,7 +2111,7 @@ async function quotes(_id, _sub, qs = {}) {
   const latestProps = [...pGroups.values()];
   const brandsSeen = new Map([...rows.map((q) => [q.brand_id, q.brand]), ...props.filter((p) => p.brand_id).map((p) => [p.brand_id, p.brand_name])]);
   const items = [
-    ...latestQuotes.map((q) => ({ kind: 'teklif', id: q.id, brand_id: q.brand_id, brand: q.brand, name: q.package_name, version: q.version, nver: q.nver, status: q.status, approved_at: q.approved_at, net: q.net, target: q.target_budget, currency: q.currency, at: q.created_at, href: '#/quote/' + q.id, extra: (can('quote.w') ? `<button class="btn s p" onclick="event.stopPropagation();A.qwShare(${q.id})" title="Markanın tarayıcıda açacağı teklif linki">Teklif linki</button> ` : '') + (q.pdf ? `<a class="btn s" target="_blank" rel="noopener" href="/api/proposals/${q.pdf.id}/preview" title="Bu teklifin Infy PDF sunumu (son sürüm)" onclick="event.stopPropagation()">PDF teklif</a>` : ''), influencers: q.influencers })),
+    ...latestQuotes.map((q) => ({ kind: 'teklif', id: q.id, brand_id: q.brand_id, brand: q.brand, name: q.package_name, version: q.version, nver: q.nver, status: q.status, approved_at: q.approved_at, net: q.net, target: q.target_budget, currency: q.currency, at: q.created_at, href: '#/quote/' + q.id, extra: (can('inf.w') ? `<button class="btn s" onclick="event.stopPropagation();A.qMeta(${q.id},this)" title="Teklifteki influencerların verisini Meta’dan güncelle">↻ Meta</button> ` : '') + (can('quote.w') ? `<button class="btn s p" onclick="event.stopPropagation();A.qwShare(${q.id})" title="Markanın tarayıcıda açacağı teklif linki">Teklif linki</button> ` : '') + (q.pdf ? `<a class="btn s" target="_blank" rel="noopener" href="/api/proposals/${q.pdf.id}/preview" title="Bu teklifin Infy PDF sunumu (son sürüm)" onclick="event.stopPropagation()">PDF teklif</a>` : ''), influencers: q.influencers })),
     ...latestProps.map((p) => ({ kind: 'sunum', id: p.id, brand_id: p.brand_id, brand: p.brand_name, name: p.title, version: p.version, status: p.quote_id && p.quote_status ? p.quote_status : p.status === 'onaylandi' ? 'onaylandı' : p.status === 'reddedildi' ? 'reddedildi' : 'bekliyor', pquote: p.quote_status ? p.quote_id : null, net: p.net_total, target: p.target_budget, currency: p.currency, at: p.created_at, href: '#/proposal/' + p.id, extra: `<a class="btn s" target="_blank" rel="noopener" href="/api/proposals/${p.id}/preview">Önizle</a> <a class="btn s" href="/api/proposals/${p.id}/pdf">PDF</a>${p.quote_id ? ` <a class="pill" href="#/quote/${p.quote_id}">teklif</a>` : ''}`, influencers: p.unique_influencers })),
   ].filter((x) => (!tur || (tur === 'sunum' ? x.kind === 'sunum' : x.kind === 'teklif')) && (!bid || +x.brand_id === +bid)).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   const go = (t, b) => { const q = [t ? 'tur=' + t : '', b ? 'marka=' + b : ''].filter(Boolean).join('&'); return '#/quotes' + (q ? '?' + q : ''); };
@@ -2164,7 +2164,7 @@ async function quote(id) {
   const [q, qInteg, qDesigns, qShares, qWebShares] = await Promise.all([api('/quotes/' + id), api('/integrations'), api(`/quotes/${id}/canva/designs`), api(`/shares?kind=quote_list&ref_id=${id}`).catch(() => []), api(`/shares?kind=quote_web&ref_id=${id}`).catch(() => [])]); const ed = ['taslak', 'Fiyat teyidi bekliyor'].includes(q.status) && can('quote.w'); const sc = can('inf.cost'); const T = q.totals; const c = q.currency;
   const dis = ed ? '' : 'disabled';
   shell('quotes', `<div class="row"><h1 class="grow">Teklif — <a href="#/brand/${q.brand.id}">${esc(q.brand.name)}</a> · ${esc(q.package_name)} v${q.version} ${qStatusSel(q.id, q.status)}</h1>
-  ${q.proposals?.length ? `<a class="btn" href="/api/proposals/${q.proposals[0].id}/preview" target="_blank" rel="noopener" title="Bu teklifin Infy PDF sunumu (v${q.proposals[0].version}) yeni sekmede">PDF teklif ↗</a>` : can('quote.w') ? `<button class="btn" onclick="A.quoteToProposal(${q.id},this)" title="Bu tekliften Infy PDF sunumu oluşturur">PDF teklif oluştur</button>` : ''}${can('quote.w') ? `<button class="btn" onclick="A.openQuoteCheck(${q.id})">Teklifi kontrol et</button><button class="btn p" onclick="A.qwShare(${q.id})" title="Markanın tarayıcıda açacağı teklif sayfası: influencer istatistikleri, yaş/cinsiyet, fiyatlar ve koşullar">Teklif linki gönder</button><button class="btn" onclick="A.qlShare(${q.id})">PDF olarak gönder</button>` : ''}<button class="btn p" onclick="A.qlDown(${q.id})">İndir</button></div>
+  ${q.proposals?.length ? `<a class="btn" href="/api/proposals/${q.proposals[0].id}/preview" target="_blank" rel="noopener" title="Bu teklifin Infy PDF sunumu (v${q.proposals[0].version}) yeni sekmede">PDF teklif ↗</a>` : can('quote.w') ? `<button class="btn" onclick="A.quoteToProposal(${q.id},this)" title="Bu tekliften Infy PDF sunumu oluşturur">PDF teklif oluştur</button>` : ''}${can('quote.w') ? `<button class="btn" onclick="A.openQuoteCheck(${q.id})">Teklifi kontrol et</button>${can('inf.w') ? `<button class="btn" onclick="A.qMeta(${q.id},this)" title="Bu teklifteki influencerların takipçi, izlenme, etkileşim ve yaş/cinsiyet verisini Meta’dan şimdi günceller; gönderilmiş teklif linkleri de güncel veriyi gösterir">↻ Meta’dan güncelle</button>` : ''}<button class="btn p" onclick="A.qwShare(${q.id})" title="Markanın tarayıcıda açacağı teklif sayfası: influencer istatistikleri, yaş/cinsiyet, fiyatlar ve koşullar">Teklif linki gönder</button><button class="btn" onclick="A.qlShare(${q.id})">PDF olarak gönder</button>` : ''}<button class="btn p" onclick="A.qlDown(${q.id})">İndir</button></div>
   <div id="qcheck"></div>
   <form class="card" id="qlf" style="margin:12px 0"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Teklif sunum listesi</h3><a class="btn s" href="/api/quotes/${q.id}/list/preview" target="_blank" rel="noopener" id="qlPrev">Önizle</a><a class="btn s" target="_blank" rel="noopener" href="/api/quotes/${q.id}/export">Sade müşteri çıktısı</a></div>
     <p class="muted" style="margin:6px 0">Markaya gidecek 16:9 liste: Infy ve marka logosu, kampanya, konum, influencerlar (fotoğraf, hesap, takipçi, içerikler) ve seçtiğin fiyat görünümü. Alış fiyatı ve iç not hiçbir görünümde yer almaz. “PDF olarak gönder” markanın yalnızca bu teklifi göreceği özel bağlantı oluşturur; “İndir” PDF’i indirir.</p>
@@ -2288,6 +2288,20 @@ A.qlCanva = async (id, btn) => {
   try { const r = await api('/shares/canva', { body: { kind: 'quote_list', ref_id: id, opts: { mode: m } } }); toast(r.same ? 'Canva’daki kopya güncel; açılıyor' : 'Teklif sunumu Canva’ya kaydedildi; açılıyor'); if (r.edit_url) window.open(r.edit_url, '_blank', 'noopener'); A.cvRefresh(); }
   finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = t; } }
 };
+// Teklifteki influencerların Meta verisini anlık günceller (4'erli); teklif linki canlı olduğu için markadaki sayfa da güncellenir
+A.qMeta = async (id, btn) => {
+  const label = btn.textContent; btn.disabled = true; let after = 0, ok = 0; const failed = []; let stopped = null;
+  try {
+    for (let g = 0; g < 60; g++) {
+      const r = await api('/meta/refresh-batch', { body: { quote_id: id, after_id: after } });
+      ok += r.ok; failed.push(...r.failed); after = r.next_after; btn.textContent = `Güncelleniyor… ${ok}${r.remaining ? ` · ${r.remaining} kaldı` : ''}`;
+      if (r.stopped) { stopped = r.stopped; break; } if (r.done) break;
+    }
+    toast(`${ok} influencer Meta’dan güncellendi${failed.length ? ` · ${failed.length} alınamadı: ${failed.slice(0, 3).map((f) => `${f.name} (${f.error})`).join(', ')}` : ''}${stopped ? ' · ' + stopped : ''}`, 12000);
+  } catch (e) { toast(e.message, 10000); }
+  finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = label; } }
+  if (!document.querySelector('.dlgwrap')) route();
+};
 // Markaya teklif linki: web sayfası (başlık, son geçerlilik, fiyat görünümü, koşullar) → özel bağlantı
 A.qwShare = async (id) => {
   const d = await api(`/quotes/${id}/web/defaults`);
@@ -2300,6 +2314,7 @@ A.qwShare = async (id) => {
     <label class="grow">Fiyat görünümü<select name="mode">${Object.entries(d.modes).map(([k, v]) => `<option value="${k}" ${d.mode === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div>
     <p class="muted" style="margin:0">“Yalnızca toplu bütçe”de influencer fiyatları gizlenir, altta toplu satış bütçesi (KDV hariç) görünür${d.mode === 'toplam' ? ' — bu teklifte toplu bütçe girili' : ''}.</p>
     <label>Koşullar (her satır bir madde)<textarea name="terms" rows="9">${esc(d.terms.join('\n'))}</textarea></label>
+    ${can('inf.w') ? `<p class="muted" style="margin:8px 0 0">Takipçi, izlenme, etkileşim ya da yaş/cinsiyet eksik veya eskiyse: <button type="button" class="linkbtn" onclick="A.qMeta(${id},this)">↻ Teklifteki influencerları Meta’dan güncelle</button>. Gönderilmiş linkler de güncel veriyi gösterir.</p>` : ''}
     <div class="row"><button class="btn p">Linki oluştur</button><button type="button" class="btn" id="qwClose">Vazgeç</button></div></form>`;
   document.body.appendChild(w);
   const close = () => w.remove();

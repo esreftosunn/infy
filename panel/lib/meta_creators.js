@@ -424,18 +424,20 @@ export function registerMetaCreators(ctx) {
   // Toplu: istemci döngüyle çağırır (4'erli), 7 gün içinde Meta'dan güncellenenler atlanır (force hariç)
   R('POST', '/api/meta/refresh-batch', async ({ u, ws, body }) => {
     need(u, 'inf.w'); ready(ws);
-    const after = Math.max(0, +body?.after_id || 0), force = !!body?.force, size = 4; // profil başına ~20 Meta isteği
+    // quote_id: yalnız o teklifteki influencerlar, 7 gün kuralı olmadan (teklif linki öncesi anlık güncelleme)
+    const qid = +body?.quote_id || 0; if (qid && !one('SELECT 1 FROM quotes WHERE id=? AND ws=?', qid, ws)) throw new HttpErr(404, 'Teklif bulunamadı');
+    const after = Math.max(0, +body?.after_id || 0), force = !!body?.force || !!qid, size = 4; // profil başına ~20 Meta isteği
     const cutoff = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
-    const cond = `i.ws=? AND a.platform='instagram' AND COALESCE(a.handle,'')<>''${force ? '' : " AND NOT (COALESCE(a.metric_source,'') LIKE 'Meta (%' AND COALESCE(a.metric_updated,'')>=?)"}`;
-    const args = force ? [ws] : [ws, cutoff];
+    const cond = `i.ws=? AND a.platform='instagram' AND COALESCE(a.handle,'')<>''${force ? '' : " AND NOT (COALESCE(a.metric_source,'') LIKE 'Meta (%' AND COALESCE(a.metric_updated,'')>=?)"}${qid ? ' AND i.id IN (SELECT influencer_id FROM quote_lines WHERE quote_id=?)' : ''}`;
+    const args = [ws, ...(force ? [] : [cutoff]), ...(qid ? [qid] : [])];
     const infs = all(`SELECT DISTINCT i.id, i.name FROM influencers i JOIN accounts a ON a.influencer_id=i.id WHERE ${cond} AND i.id>? ORDER BY i.id LIMIT ?`, ...args, after, size);
     const remaining = one(`SELECT COUNT(DISTINCT i.id) n FROM influencers i JOIN accounts a ON a.influencer_id=i.id WHERE ${cond} AND i.id>?`, ...args, infs.at(-1)?.id ?? after).n;
-    const res = { ok: 0, failed: [], next_after: infs.at(-1)?.id ?? after, remaining, done: !infs.length || remaining === 0 };
+    const res = { ok: 0, failed: [], ids: infs.map((i) => i.id), next_after: infs.at(-1)?.id ?? after, remaining, done: !infs.length || remaining === 0 };
     for (const i of infs) {
       try { await refreshInfluencer(ws, i); res.ok++; }
       catch (e) { if ([401, 403, 409, 429].includes(e.status)) { res.done = true; res.stopped = e.message; break; } res.failed.push({ id: i.id, name: i.name, error: e.message }); }
     }
-    if (res.ok || res.failed.length) audit(u, ws, 'meta toplu güncelle', 'influencer', null, { ok: res.ok, failed: res.failed.length });
+    if (res.ok || res.failed.length) audit(u, ws, 'meta toplu güncelle', qid ? 'teklif' : 'influencer', qid || null, { ok: res.ok, failed: res.failed.length });
     return res;
   });
 

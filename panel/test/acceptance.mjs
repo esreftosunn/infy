@@ -2387,6 +2387,12 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   for (let g = 0; g < 100; g++) { const b = await call('own', '/meta/refresh-batch', { after_id: after }); assert.equal(b.s, 200, JSON.stringify(b.d)); okN += b.d.ok; failed.push(...b.d.failed); after = b.d.next_after; assert.ok(!b.d.stopped); if (b.d.done) break; }
   assert.ok(failed.some((f) => f.id === yi && /bulunamadı/.test(f.error)), 'pazar yerinde olmayan hesap nedeniyle döner'); assert.ok(!failed.some((f) => f.id === mi));
   const bf = await call('own', '/meta/refresh-batch', { after_id: mi - 1, force: true }); assert.ok(bf.d.ok >= 1);
+  { // Teklifteki influencerlar: yalnız onlar, 7 gün kuralı olmadan; başka çalışma alanının teklifi 404
+    const anyQ = (await call('own', '/quotes')).d.find((q) => q.id); const qInf = new Set(((await call('own', '/quotes/' + anyQ.id)).d.lines || []).map((l) => l.influencer_id).filter(Boolean));
+    let qa = 0; const seenIds = [];
+    for (let g = 0; g < 20; g++) { const b = await call('own', '/meta/refresh-batch', { quote_id: anyQ.id, after_id: qa }); assert.equal(b.s, 200, JSON.stringify(b.d)); seenIds.push(...b.d.ids); qa = b.d.next_after; if (b.d.done || b.d.stopped) break; }
+    assert.ok(seenIds.length > 0 && seenIds.every((x) => qInf.has(x)), 'yalnız teklifteki influencerlar: ' + JSON.stringify(seenIds));
+    assert.equal((await call('own', '/meta/refresh-batch', { quote_id: 999999 })).s, 404); assert.equal((await call('fin', '/meta/refresh-batch', { quote_id: anyQ.id })).s, 403); }
   assert.equal((await call('own', '/integrations/meta/disconnect', {})).s, 200); assert.equal((await call('own', '/integrations/meta')).d.connected, false);
   assert.equal((await call('own', `/influencers/${mi}/meta-refresh`, {})).s, 400);
   assert.equal(JSON.parse((await call('own', '/influencers/' + mi)).d.accounts[0].meta_data).followers, 154000, 'bağlantı kesilince veriler kalır');
