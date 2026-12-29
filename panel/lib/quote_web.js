@@ -31,7 +31,7 @@ export function registerQuoteWeb(ctx) {
   function defaults(ws, id) {
     const q = one('SELECT q.target_budget, q.valid_until, q.pres_campaign, q.package_name, b.name brand, o.title opp FROM quotes q JOIN brands b ON b.id=q.brand_id LEFT JOIN opportunities o ON o.id=q.opportunity_id WHERE q.id=? AND q.ws=?', +id, ws);
     if (!q) throw new HttpErr(404, 'Teklif bulunamadı');
-    return { mode: q.target_budget > 0 ? 'toplam' : 'satir', title: q.pres_campaign || q.opp || `${q.brand} Influencer İş Birliği Teklifi`, valid_until: q.valid_until || addDays(14), terms: DEFAULT_TERMS };
+    return { mode: q.target_budget > 0 ? 'toplam' : 'satir', title: q.pres_campaign || `${q.brand} Influencer İş Birliği Teklifi`, valid_until: q.valid_until || addDays(14), terms: DEFAULT_TERMS };
   }
 
   function render(ws, id, raw = {}) {
