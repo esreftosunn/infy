@@ -32,6 +32,7 @@ import { registerSocial } from './lib/social.js';
 import { cleanLink, sniffImage, rateLimiter, baseHeaders, CSP_APP, CSP_DOC, CSP_SHARE, safeFetchImage, findPageImage } from './lib/security.js';
 import { registerShares } from './lib/shares.js';
 import { registerQuoteList } from './lib/quote_list.js';
+import { registerQuoteWeb } from './lib/quote_web.js';
 import { registerLegal } from './lib/legal.js';
 import { makeCanvaAuto, canvaDocs } from './lib/canva_auto.js';
 
@@ -4154,7 +4155,8 @@ registerCanva(CANVA);
 FEAT.canvaAuto = makeCanvaAuto({ CANVA, one, run, all, now, renderHtmlToPdf }); FEAT.canvaDocs = (ws, kind, refId, html) => canvaDocs({ all }, ws, kind, refId, html); FEAT.canvaConnected = (ws) => !!CANVA.canvaConnected?.(ws);
 const SHOOTS = { ...FEAT, CANVA };
 registerShoots(SHOOTS);
-registerQuoteList({ ...FEAT, ITEM_TR }); // teklif sunum listesi + özel bağlantı
+const QLIST = registerQuoteList({ ...FEAT, ITEM_TR }); // teklif sunum listesi + özel bağlantı
+registerQuoteWeb({ ...FEAT, ITEM_TR, quoteData: QLIST.quoteData }); // markaya teklif linki (web sayfası)
 registerLegal({ ...FEAT, DOCS_DIR }); // Hukuk: sözleşme şablonları
 FEAT.listShoots = (ws, q) => SHOOTS.upcomingShoots(ws, q.from, q.to);
 registerPosts(FEAT); // FEAT.listPosts: içerik takvimi ve Bugün sayfası
@@ -4168,7 +4170,7 @@ registerMetaInsight({ ...FEAT }); // Meta verisinden iş birliği değerlendirme
 registerWatch({ ...FEAT, METACM, parseProfileLink, safeFetchImage }); // Satış › Marka / profil inceleme
 const AGENTX = registerAgents({ ...FEAT, FININS, quoteInvoicePlan, postParasutSalesInvoice }); // Sanal Yönetim (ajan masası)
 registerSocial({ ...FEAT, METACM, AGENTX, MAIL: MAILX, getGmailAccessToken, callClaudeWeb }); // Gelen kutusu, müşteri bulma, LinkedIn planı
-const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR });
+const REPORTS = registerReports({ ...FEAT, UPLOADS_DIR, METACM });
 const ASSISTANT = registerAssistant({ ...FEAT, REPORTS, fetchGmailThreadText, getGmailAccessToken });
 // İçeriden rota çağırma (Excel/CSV yüklemeleri mevcut uçların doğrulama ve yetki kurallarını aynen kullanır)
 async function callRoute(m, pth, { u, ws, body = {}, query = {} }) {

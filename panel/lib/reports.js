@@ -143,7 +143,7 @@ export function registerReports(ctx) {
       id: r.id, title: r.title, period_start: r.period_start, period_end: r.period_end, notes: client ? undefined : r.notes, created_at: r.created_at, updated_at: r.updated_at,
       status: client ? undefined : (r.status || 'taslak'), sent_at: client ? undefined : r.sent_at, fetched_at: client ? undefined : r.fetched_at,
       brand, campaign, posts, people, totals, rankings, comparison, brand_comparison: brandCmp, gaps,
-      ig: igStatus(),
+      ig: client ? undefined : igStatus(r.ws),
       notes_method: [
         'İzlenme, beğeni ve yorum herkese açık Instagram verisidir (Meta Business Discovery). Beğenisi gizlenmiş videolarda beğeni boş kalır.',
         'Kaydetme ve gönderme Instagram’da yalnızca hesap sahibine görünür; üreticinin istatistik ekran görüntüsünden ya da elle girilir.',
@@ -299,13 +299,18 @@ export function registerReports(ctx) {
   });
 
   // ---------- Instagram herkese açık veri (Meta Business Discovery) ----------
-  function igCfg() {
-    return { token: process.env.META_ACCESS_TOKEN || '', igUser: process.env.META_IG_USER_ID || '', version: process.env.META_API_VERSION || 'v26.0', base: (process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, '') };
+  // Öncelik: sunucu ortamındaki META_ACCESS_TOKEN + META_IG_USER_ID; yoksa Ayarlar › Entegrasyonlar’da Facebook ile bağlanan sayfa (METACM.metaGraph, appsecret_proof dahil)
+  function igCfg(ws) {
+    const env = { token: process.env.META_ACCESS_TOKEN || '', igUser: process.env.META_IG_USER_ID || '', version: process.env.META_API_VERSION || 'v26.0', base: (process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, '') };
+    if (env.token && env.igUser) return env;
+    const mc = ws && ctx.METACM?.metaConn?.(ws);
+    if (mc?.page_token_enc && mc?.ig_user_id) return { ...env, token: 'meta-baglantisi', igUser: mc.ig_user_id, viaMeta: true, ws };
+    return env;
   }
-  function igStatus() {
-    const c = igCfg();
-    if (c.token && c.igUser) return { configured: true, label: 'Instagram herkese açık verisi bağlı (Business Discovery)' };
-    return { configured: false, label: !c.token ? 'META_ACCESS_TOKEN tanımlı değil' : 'META_IG_USER_ID (Infy’nin Instagram işletme hesabı kimliği) tanımlı değil', help: 'İzlenme, beğeni ve yorumu otomatik çekmek için .env.local dosyasına META_ACCESS_TOKEN ve META_IG_USER_ID ekle. O zamana kadar değerleri elle ya da ekran görüntüsünden girebilirsin.' };
+  function igStatus(ws) {
+    const c = igCfg(ws);
+    if (c.token && c.igUser) return { configured: true, label: c.viaMeta ? 'Instagram herkese açık verisi Meta bağlantısıyla çekiliyor (Business Discovery)' : 'Instagram herkese açık verisi bağlı (Business Discovery)' };
+    return { configured: false, label: !c.token ? 'Meta bağlantısı yok' : 'META_IG_USER_ID (Infy’nin Instagram işletme hesabı kimliği) tanımlı değil', help: 'İzlenme, beğeni ve yorumu otomatik çekmek için Ayarlar › Entegrasyonlar’dan “Meta’ya bağlan” (ya da sunucuya META_ACCESS_TOKEN ve META_IG_USER_ID ekle). O zamana kadar değerleri elle ya da ekran görüntüsünden girebilirsin.' };
   }
   const MEDIA_FIELDS = 'id,permalink,media_type,media_product_type,timestamp,like_count,comments_count,view_count';
   async function discover(cfg, handle, codes, maxPages = 6) {
@@ -313,7 +318,10 @@ export function registerReports(ctx) {
     for (let page = 0; page < maxPages && found.size < codes.size; page++) {
       const fields = `business_discovery.username(${handle}){username,followers_count,media${after ? `.after(${after})` : ''}.limit(50){${MEDIA_FIELDS}}}`;
       let res, d;
-      try {
+      if (cfg.viaMeta) { // panelin Meta bağlantısı (sayfa anahtarı + appsecret_proof)
+        try { d = await ctx.METACM.metaGraph(cfg.ws, `/${encodeURIComponent(cfg.igUser)}`, { params: { fields } }); res = { ok: true, status: 200 }; }
+        catch (e) { if (!e.meta && !e.status) return { error: 'Instagram’a bağlanılamadı (zaman aşımı ya da ağ hatası)' }; d = { error: e.meta || { message: e.message } }; res = { ok: false, status: e.status || e.code || 500 }; }
+      } else try {
         res = await fetch(`${cfg.base}/${cfg.version}/${encodeURIComponent(cfg.igUser)}?fields=${encodeURIComponent(fields)}`, { headers: { Authorization: 'Bearer ' + cfg.token }, signal: AbortSignal.timeout(20_000) });
         d = await res.json().catch(() => ({}));
       } catch { return { error: 'Instagram’a bağlanılamadı (zaman aşımı ya da ağ hatası)' }; }
@@ -331,9 +339,9 @@ export function registerReports(ctx) {
     return { found, followers };
   }
   async function fetchReport(u, ws, reportId, onlyIds) {
-    const cfg = igCfg();
+    const cfg = igCfg(ws);
     const posts = all("SELECT * FROM report_posts WHERE report_id=? AND platform='instagram' AND shortcode IS NOT NULL", reportId).filter((p) => !onlyIds || onlyIds.includes(p.id));
-    if (!cfg.token || !cfg.igUser) return { configured: false, updated: 0, errors: [], message: igStatus().help };
+    if (!cfg.token || !cfg.igUser) return { configured: false, updated: 0, errors: [], message: igStatus(ws).help };
     const cache = new Map(); const resolved = await resolveHandles(cfg, ws, repOf(reportId, ws), posts, cache);
     const byHandle = new Map(); const errors = [];
     for (const p of posts) {
@@ -369,7 +377,7 @@ export function registerReports(ctx) {
     return { configured: true, updated, errors, resolved };
   }
   async function resolveOnly(u, ws, reportId) {
-    const cfg = igCfg(); if (!cfg.token || !cfg.igUser) return null;
+    const cfg = igCfg(ws); if (!cfg.token || !cfg.igUser) return null;
     const posts = all("SELECT * FROM report_posts WHERE report_id=? AND platform='instagram' AND shortcode IS NOT NULL AND handle IS NULL", reportId);
     if (!posts.length) return null; // bulunacak hesap yok
     const resolved = await resolveHandles(cfg, ws, repOf(reportId, ws), posts, new Map());
@@ -509,7 +517,7 @@ export function registerReports(ctx) {
   R('GET', '/api/insights', ({ ws, query }) => {
     const brandId = query.brand_id ? +query.brand_id : null; if (brandId) owned('brands', brandId, ws);
     const ins = one('SELECT * FROM report_insights WHERE ws=? AND scope_key=? ORDER BY id DESC LIMIT 1', ws, scopeKey(brandId));
-    return { ...overview(ws, brandId), ig: igStatus(), insight: ins ? { ...J(ins.data, {}), engine: ins.engine, model: ins.model, at: ins.created_at } : null };
+    return { ...overview(ws, brandId), ig: igStatus(ws), insight: ins ? { ...J(ins.data, {}), engine: ins.engine, model: ins.model, at: ins.created_at } : null };
   });
   const INSIGHT_SCHEMA = {
     type: 'object', additionalProperties: false, required: ['genel', 'influencerlar', 'firsatlar', 'uyarilar'],
@@ -536,7 +544,7 @@ export function registerReports(ctx) {
     run('INSERT INTO report_insights(ws,scope_key,data,engine,model,created_by,created_at) VALUES(?,?,?,?,?,?,?)', ws, scopeKey(brandId), JSON.stringify(res.data), res.engine, res.model, u.id, now());
     audit(u, ws, 'yapay zekâ geçmiş analizi', 'rapor', null, { brand_id: brandId, model: res.model });
     const ins = one('SELECT * FROM report_insights WHERE ws=? AND scope_key=? ORDER BY id DESC LIMIT 1', ws, scopeKey(brandId));
-    return { ...o, ig: igStatus(), insight: { ...res.data, engine: ins.engine, model: ins.model, at: ins.created_at } };
+    return { ...o, ig: igStatus(ws), insight: { ...res.data, engine: ins.engine, model: ins.model, at: ins.created_at } };
   });
 
   // ---------- Müşteriye verilebilir çıktı (diğer markaların verisi ve iç notlar yok) ----------

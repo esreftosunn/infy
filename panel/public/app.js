@@ -2153,10 +2153,10 @@ A.pStatus = async (id, sel) => {
 };
 const QL_MODES = { satir_toplam: 'Influencer başına fiyat + toplam', satir: 'Yalnızca influencer başına fiyat', toplam: 'Yalnızca toplam bütçe' };
 async function quote(id) {
-  const [q, qInteg, qDesigns, qShares] = await Promise.all([api('/quotes/' + id), api('/integrations'), api(`/quotes/${id}/canva/designs`), api(`/shares?kind=quote_list&ref_id=${id}`).catch(() => [])]); const ed = ['taslak', 'Fiyat teyidi bekliyor'].includes(q.status) && can('quote.w'); const sc = can('inf.cost'); const T = q.totals; const c = q.currency;
+  const [q, qInteg, qDesigns, qShares, qWebShares] = await Promise.all([api('/quotes/' + id), api('/integrations'), api(`/quotes/${id}/canva/designs`), api(`/shares?kind=quote_list&ref_id=${id}`).catch(() => []), api(`/shares?kind=quote_web&ref_id=${id}`).catch(() => [])]); const ed = ['taslak', 'Fiyat teyidi bekliyor'].includes(q.status) && can('quote.w'); const sc = can('inf.cost'); const T = q.totals; const c = q.currency;
   const dis = ed ? '' : 'disabled';
   shell('quotes', `<div class="row"><h1 class="grow">Teklif — <a href="#/brand/${q.brand.id}">${esc(q.brand.name)}</a> · ${esc(q.package_name)} v${q.version} ${qStatusSel(q.id, q.status)}</h1>
-  ${q.proposals?.length ? `<a class="btn" href="/api/proposals/${q.proposals[0].id}/preview" target="_blank" rel="noopener" title="Bu teklifin Infy PDF sunumu (v${q.proposals[0].version}) yeni sekmede">PDF teklif ↗</a>` : can('quote.w') ? `<button class="btn" onclick="A.quoteToProposal(${q.id},this)" title="Bu tekliften Infy PDF sunumu oluşturur">PDF teklif oluştur</button>` : ''}${can('quote.w') ? `<button class="btn" onclick="A.openQuoteCheck(${q.id})">Teklifi kontrol et</button><button class="btn" onclick="A.qlShare(${q.id})">PDF olarak gönder</button>` : ''}<button class="btn p" onclick="A.qlDown(${q.id})">İndir</button></div>
+  ${q.proposals?.length ? `<a class="btn" href="/api/proposals/${q.proposals[0].id}/preview" target="_blank" rel="noopener" title="Bu teklifin Infy PDF sunumu (v${q.proposals[0].version}) yeni sekmede">PDF teklif ↗</a>` : can('quote.w') ? `<button class="btn" onclick="A.quoteToProposal(${q.id},this)" title="Bu tekliften Infy PDF sunumu oluşturur">PDF teklif oluştur</button>` : ''}${can('quote.w') ? `<button class="btn" onclick="A.openQuoteCheck(${q.id})">Teklifi kontrol et</button><button class="btn p" onclick="A.qwShare(${q.id})" title="Markanın tarayıcıda açacağı teklif sayfası: influencer istatistikleri, yaş/cinsiyet, fiyatlar ve koşullar">Teklif linki gönder</button><button class="btn" onclick="A.qlShare(${q.id})">PDF olarak gönder</button>` : ''}<button class="btn p" onclick="A.qlDown(${q.id})">İndir</button></div>
   <div id="qcheck"></div>
   <form class="card" id="qlf" style="margin:12px 0"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Teklif sunum listesi</h3><a class="btn s" href="/api/quotes/${q.id}/list/preview" target="_blank" rel="noopener" id="qlPrev">Önizle</a><a class="btn s" target="_blank" rel="noopener" href="/api/quotes/${q.id}/export">Sade müşteri çıktısı</a></div>
     <p class="muted" style="margin:6px 0">Markaya gidecek 16:9 liste: Infy ve marka logosu, kampanya, konum, influencerlar (fotoğraf, hesap, takipçi, içerikler) ve seçtiğin fiyat görünümü. Alış fiyatı ve iç not hiçbir görünümde yer almaz. “PDF olarak gönder” markanın yalnızca bu teklifi göreceği özel bağlantı oluşturur; “İndir” PDF’i indirir.</p>
@@ -2166,6 +2166,7 @@ async function quote(id) {
       <label>Harita bağlantısı<input name="pres_maps_url" value="${esc(q.pres_maps_url || '')}" placeholder="https://maps.app.goo.gl/…" ${can('quote.w') ? '' : 'disabled'}></label>
       <label>Fiyat görünümü<select name="pres_price_mode" id="qlMode">${Object.entries(QL_MODES).map(([k, v]) => `<option value="${k}" ${(q.pres_price_mode || 'satir_toplam') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     </div><div class="cvst" data-kind="quote_list" data-ref="${q.id}"></div>${can('quote.w') ? `<div class="row"><button class="btn s">Kaydet</button><button type="button" class="btn s" onclick="A.qlCanva(${q.id},this)">Canva'da aç</button></div>` : ''}</form>
+  ${shareList(qWebShares.map((x) => ({ ...x, kind: 'Teklif linki', opts: { ...x.opts, mode: x.opts?.mode === 'toplam' ? 'toplam' : 'satir' } })), can('quote.w'))}
   ${shareList(qShares.map((x) => ({ ...x, kind: 'Teklif sunum listesi' })), can('quote.w'))}
   <div class="card" style="margin:12px 0"><div class="row" style="margin-top:0"><h3 class="grow" style="margin:0">Infy PDF sunum teklifi</h3>${can('quote.w') ? `<button class="btn p" onclick="A.quoteToProposal(${q.id},this)">${q.proposals?.length ? 'Güncel fiyatlarla yeni PDF sürümü' : 'PDF sunum oluştur'}</button>` : ''}</div>
     <p class="muted" style="margin:6px 0">16:9 Infy şablonu: kapak, her üretici için profil sayfası, yaş/cinsiyet grafikleri, fiyat özeti. Fiyatlar bu teklif sürümündeki satış fiyatlarıdır.</p>
@@ -2278,6 +2279,30 @@ A.qlCanva = async (id, btn) => {
   const m = await qlSave(id); btn.disabled = true; const t = btn.textContent; btn.textContent = 'Canva’ya kaydediliyor…';
   try { const r = await api('/shares/canva', { body: { kind: 'quote_list', ref_id: id, opts: { mode: m } } }); toast(r.same ? 'Canva’daki kopya güncel; açılıyor' : 'Teklif sunumu Canva’ya kaydedildi; açılıyor'); if (r.edit_url) window.open(r.edit_url, '_blank', 'noopener'); A.cvRefresh(); }
   finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = t; } }
+};
+// Markaya teklif linki: web sayfası (başlık, son geçerlilik, fiyat görünümü, koşullar) → özel bağlantı
+A.qwShare = async (id) => {
+  const d = await api(`/quotes/${id}/web/defaults`);
+  document.querySelector('.dlgwrap')?.remove();
+  const w = document.createElement('div'); w.className = 'dlgwrap';
+  w.innerHTML = `<form class="dlg" role="dialog" aria-modal="true" aria-labelledby="qwT" style="max-width:640px"><h3 id="qwT" style="margin-top:0">Teklif linki gönder</h3>
+    <p class="muted" style="margin-top:0">Marka bağlantıyı tarayıcıda açar: marka ve Infy logosu, başlık, son geçerlilik, her influencer için Instagram bağlantısı, takipçi, ort. Reels izlenme, etkileşim oranı, yaş/cinsiyet dağılımı ve fiyat, en altta koşullar. Alış fiyatı ve iç not yer almaz.</p>
+    <label>Teklif başlığı<input name="title" value="${esc(d.title)}" maxlength="160" required></label>
+    <div class="row"><label class="grow">Son teklif geçerlilik<input type="date" name="valid_until" value="${esc(d.valid_until)}" required></label>
+    <label class="grow">Fiyat görünümü<select name="mode">${Object.entries(d.modes).map(([k, v]) => `<option value="${k}" ${d.mode === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div>
+    <p class="muted" style="margin:0">“Yalnızca toplu bütçe”de influencer fiyatları gizlenir, altta toplu satış bütçesi (KDV hariç) görünür${d.mode === 'toplam' ? ' — bu teklifte toplu bütçe girili' : ''}.</p>
+    <label>Koşullar (her satır bir madde)<textarea name="terms" rows="9">${esc(d.terms.join('\n'))}</textarea></label>
+    <div class="row"><button class="btn p">Linki oluştur</button><button type="button" class="btn" id="qwClose">Vazgeç</button></div></form>`;
+  document.body.appendChild(w);
+  const close = () => w.remove();
+  w.onclick = (e) => { if (e.target === w) close(); };
+  w.querySelector('#qwClose').onclick = close;
+  w.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault(); const f = new FormData(e.target);
+    const opts = { title: f.get('title'), valid_until: f.get('valid_until'), mode: f.get('mode'), terms: String(f.get('terms') || '').split('\n') };
+    await A.docShare('quote_web', id, opts, `${opts.title} · teklif linki`);
+  };
+  w.querySelector('input[name=title]').focus();
 };
 A.qlShare = async (id) => { const m = await qlSave(id); const t = document.querySelector('main h1')?.textContent.replace(/^Teklif — /, '').trim() || 'Teklif'; A.docShare('quote_list', id, { mode: m }, `${t} · ${QL_MODES[m]}`); };
 A.dupLine = (b) => { const tr = b.closest('tr'); const n = tr.cloneNode(true); n.querySelectorAll('select').forEach((s, i) => (s.value = tr.querySelectorAll('select')[i].value)); tr.after(n); };
@@ -4991,9 +5016,13 @@ async function inboxPage(threadId) {
   <div class="row ibar"><span class="muted grow">${r.ig_username ? '@' + esc(r.ig_username) + ' · ' : ''}Son eşitleme: ${r.settings.last_sync_at ? ago(r.settings.last_sync_at) : 'hiç'}${r.settings.last_error ? ` · <span class="terr">${esc(r.settings.last_error)}</span>` : ''}</span>
     <label class="muted ck"><input type="checkbox" ${r.settings.auto_draft ? 'checked' : ''} onchange="A.ibAuto(this.checked)"> Ece gelen mesajlara cevap taslağı hazırlasın</label>
     <button class="btn s" onclick="A.ibSync(this)" ${r.connected ? '' : 'disabled'}>↻ Eşitle</button></div>
-  <p class="muted" style="margin:0 0 12px">Instagram yalnızca sana yazan kişiye cevap verdirir: son mesajından sonraki 24 saat içinde, insan temsilci etiketiyle 7 güne kadar. Taslakları sen onaylamadan hiçbir mesaj gitmez.</p>
+  <p class="muted" style="margin:0 0 12px">Instagram yalnızca sana yazan kişiye cevap verdirir: son mesajından sonraki 24 saat içinde, insan temsilci etiketiyle 7 güne kadar. Taslakları sen onaylamadan hiçbir mesaj gitmez${r.settings.auto_reply_inf ? '; yalnız aşağıdaki influencer başvurusu cevabı kendiliğinden gider' : ''}.</p>
+  <details class="card iauto" ${r.settings.auto_reply_inf ? '' : 'open'} style="margin:0 0 12px"><summary><b>Influencer başvurularına otomatik cevap</b> · ${r.settings.auto_reply_inf ? `<span class="pill">Açık${r.settings.auto_reply_since ? ' · ' + esc(new Date(r.settings.auto_reply_since).toLocaleDateString('tr-TR')) + '’den beri' : ''}</span>` : '<span class="pill wait">Kapalı</span>'}${r.settings.auto_replied ? ` <span class="muted">${r.settings.auto_replied} kişiye gönderildi</span>` : ''}</summary>
+    <p class="muted" style="margin:6px 0">Açıkken, sana <b>ilk kez</b> yazan ve mesajı influencer başvurusu olan kişiye (${r.ai ? 'Ece mesajı okuyup sınıflar; emin değilse göndermez' : 'yapay zekâ anahtarı yok: “influencer, içerik üreticisi, iş birliği yapmak istiyorum” gibi kelimelerle tanınır'}) aşağıdaki mesaj kişi başına bir kez, kendiliğinden gider. Açtığın andan önceki konuşmalara, havuzdaki influencerlara, müşteri adaylarına, markalara ve senin daha önce yazdığın konuşmalara gitmez. Diğer mesajlarda Ece yine yalnız taslak hazırlar.</p>
+    <textarea id="iaText" rows="4" maxlength="1000" style="width:100%">${esc(r.settings.auto_reply_text)}</textarea>
+    <div class="row" style="margin:6px 0 0"><button class="btn s" onclick="A.iaSave(this)">Metni kaydet</button><span class="grow"></span>${r.settings.auto_reply_inf ? '<button class="btn s" onclick="A.iaToggle(false,this)">Kapat</button>' : `<button class="btn p s" onclick="A.iaToggle(true,this)" ${r.connected && !r.missing.length ? '' : 'disabled'}>Aç</button>`}</div></details>
   <div class="ibox"><aside class="ilist" aria-label="Konuşmalar">${r.threads.length ? r.threads.map((t) => `<a href="#/office/inbox/${t.id}" class="ithr ${t.unread ? 'unread' : ''} ${th?.thread.id === t.id ? 'on' : ''}">
-      <b>@${esc(t.username || 'kişi')}</b>${t.label ? `<span class="pill">${esc(IG_TUR[t.label] || t.label)}</span>` : ''}${t.pending ? '<span class="pill wait">Taslak hazır</span>' : ''}${t.prospect_id ? '<span class="pill">Aday</span>' : ''}
+      <b>@${esc(t.username || 'kişi')}</b>${t.label ? `<span class="pill">${esc(IG_TUR[t.label] || t.label)}</span>` : ''}${t.pending ? '<span class="pill wait">Taslak hazır</span>' : ''}${t.auto_replied_at ? '<span class="pill" title="Başvuru formu otomatik gönderildi">Oto. cevap</span>' : ''}${t.prospect_id ? '<span class="pill">Aday</span>' : ''}
       <small>${t.last_from_me ? 'Sen: ' : ''}${esc(t.last_text || '')}</small><small class="muted">${ago(t.last_at)}</small></a>`).join('') : '<p class="muted">Henüz konuşma yok.</p>'}</aside>
     <section class="iview">${th ? threadHtml(th) : '<p class="muted">Soldan bir konuşma seç.</p>'}</section></div>
   <h2 class="osec">Yorumlar <span class="muted" style="font-weight:400;font-size:13px">son paylaşımlarına gelen; iş/fiyat soranlar üstte</span></h2>
@@ -5016,8 +5045,14 @@ function commentHtml(k) {
   return `<article class="oappr ${k.lead ? 'ask' : ''}"><div class="row" style="margin:0"><b class="grow">@${esc(k.username || '')}</b>${k.lead ? '<span class="pill wait">İş/fiyat soruyor</span>' : ''}${k.replied_at ? '<span class="pill">Cevaplandı</span>' : ''}<span class="muted">${ago(k.created_at)}</span>${k.permalink ? `<a class="muted" href="${safeUrl(k.permalink)}" target="_blank" rel="noopener">paylaşım ↗</a>` : ''}</div>
     <p style="margin:6px 0">“${esc(k.text || '')}”</p>${k.replied_at ? `<p class="muted">Özel cevap: ${esc(k.reply_text || '')}</p>` : k.can_reply ? `<form class="row" onsubmit="A.ibComment(event,${k.id},${k.pending || 0})"><textarea name="t" class="grow" rows="2" maxlength="1000" placeholder="Özel mesajla cevap…">${esc(k.pending_text || '')}</textarea><button class="btn p s">DM ile cevapla</button></form>` : '<p class="muted">7 gün geçti; özel cevap verilemez.</p>'}</article>`;
 }
+A.iaSave = async (b) => { b.disabled = true; try { await api('/social/settings', { method: 'PUT', body: { auto_reply_text: $('#iaText').value } }); toast('Otomatik cevap metni kaydedildi'); } finally { b.disabled = false; } };
+A.iaToggle = async (on, b) => {
+  const text = $('#iaText').value.trim();
+  if (on && !confirm(`Bundan sonra sana ilk kez yazan influencerlara Instagram’dan kendiliğinden şu mesaj gidecek:\n\n${text}\n\nAçılsın mı?`)) return;
+  b.disabled = true; try { await api('/social/settings', { method: 'PUT', body: on ? { auto_reply_text: text, auto_reply_inf: true } : { auto_reply_inf: false } }); toast(on ? 'Otomatik influencer cevabı açık' : 'Otomatik influencer cevabı kapalı'); route(); } finally { b.disabled = false; }
+};
 A.ibAuto = async (v) => { await api('/social/settings', { method: 'PUT', body: { auto_draft: v } }); toast(v ? 'Ece taslak hazırlayacak' : 'Otomatik taslak kapalı'); };
-A.ibSync = async (b) => { b.disabled = true; try { const r = await api('/social/inbox/sync', { body: {} }); toast(r.busy ? 'Eşitleme sürüyor' : `${r.new_messages} yeni mesaj, ${r.comments} yeni yorum${r.drafted ? `, ${r.drafted} taslak` : ''}`); if (r.warnings?.length) toast(r.warnings[0], 7000); route(); } finally { b.disabled = false; } };
+A.ibSync = async (b) => { b.disabled = true; try { const r = await api('/social/inbox/sync', { body: {} }); toast(r.busy ? 'Eşitleme sürüyor' : `${r.new_messages} yeni mesaj, ${r.comments} yeni yorum${r.auto_replied ? `, ${r.auto_replied} otomatik başvuru cevabı` : ''}${r.drafted ? `, ${r.drafted} taslak` : ''}`); if (r.warnings?.length) toast(r.warnings[0], 7000); route(); } finally { b.disabled = false; } };
 A.ibDraft = async (id, b) => { b.disabled = true; try { await api(`/social/inbox/${id}/draft`, { body: {} }); toast('Ece taslağı hazırladı'); route(); } finally { b.disabled = false; } };
 A.ibSend = async (e, id, apprId) => {
   e.preventDefault(); const text = e.target.t.value.trim(); if (!text) return; const b = e.target.querySelector('.btn.p');

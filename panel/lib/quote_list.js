@@ -140,4 +140,5 @@ ${q.client_notes ? `<div class="note">${esc(q.client_notes)}</div>` : ''}
     check: (u, ws, id, read) => { if (!read) need(u, 'quote.w'); owned('quotes', id, ws); },
     render: (ws, id, o) => listHtml(ws, id, o),
   });
+  return { quoteData, listHtml };
 }

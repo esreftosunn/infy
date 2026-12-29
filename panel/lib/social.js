@@ -16,6 +16,10 @@ const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const SECTOR_RE = /(kafe|cafe|coffee|kahve|kahvalt|restoran|restaurant|lokanta|bistro|burger|pizza|steak|et lokantas|kebap|köfte|kofte|döner|doner|sushi|ramen|meyhane|bar\b|pub|brasserie|pastane|patisserie|bakery|fırın|firin|tatlı|tatli|dondurma|gelato|çikolata|cikolata|baklava|brunch|food|yemek|mutfak|chef|şef|sef|otel|hotel|beach|beach club|güzellik|guzellik|beauty|kuaför|kuafor|clinic|klinik|spa)/i;
 const LEAD_RE = /(fiyat|ücret|ucret|kaç para|kac para|iletişim|iletisim|bilgi alabilir|dm|mail|e-?posta|teklif|iş birliği|isbirligi|iş birligi|reklam|çalışmak|calismak|ajans|kampanya|influencer|nasıl|nasil|\?)/i;
 const OPT_OUT = 'Bu konuda yeniden e-posta almak istemezseniz bu iletiyi yanıtlamanız yeterli; sizi listemizden çıkarırız.';
+// Influencer başvurusu otomatik cevabı (varsayılan kapalı; metin Ayarlar'dan değişir)
+export const AUTO_REPLY_DEFAULT = 'Merhaba, ilgin için teşekkürler! 🙌 Influencer başvurularımızı web sitemizdeki formdan alıyoruz: https://infy.com.tr/#apply (“Influencer’lar İçin” sekmesi). Formu doldurduğunda başvurun ekibimize ulaşır, uygun bir iş birliği olduğunda seninle iletişime geçeriz.';
+const INF_RE = /(influencer|içerik üretici|icerik uretici|content creator|ugc|blogger|vlogger|youtuber|tiktoker|menajer|portföy|portfoy|medya kit|media kit|ajansınızla|ajansinizla|ajansınıza|ajansiniza|sizinle çalışmak|sizinle calismak|birlikte çalışmak|birlikte calismak|başvur|basvur|takipçim|takipcim|hesabım|hesabim|kanalım|kanalim)/i;
+const BRAND_RE = /(markam|markamız|markamiz|işletmem|isletmem|firmamız|firmamiz|şirketimiz|sirketimiz|restoranım|restoranımız|kafemiz|mekanımız|mekanimiz|reklam vermek|tanıtım yaptırmak|tanitim yaptirmak|influencer bul|influencer arıyoruz|influencer ariyoruz|kampanya yaptırmak|teklif almak|fiyat teklifi)/i;
 export const PROSPECT_ST = ['yeni', 'hazir', 'gonderildi', 'cevap', 'olumlu', 'olumsuz', 'istemiyor', 'markaya_eklendi'];
 
 export function registerSocial(ctx) {
@@ -23,6 +27,8 @@ export function registerSocial(ctx) {
   const owner = (u) => need(u, 'agents.use');
   const conn = (ws) => METACM.metaConn(ws);
   const settings = (ws) => { if (!one('SELECT 1 FROM social_settings WHERE ws=?', ws)) run('INSERT INTO social_settings(ws) VALUES(?)', ws); return one('SELECT * FROM social_settings WHERE ws=?', ws); };
+  if (!all('PRAGMA table_info(social_settings)').some((c) => c.name === 'auto_reply_inf')) { run('ALTER TABLE social_settings ADD COLUMN auto_reply_inf INTEGER DEFAULT 0'); run('ALTER TABLE social_settings ADD COLUMN auto_reply_text TEXT'); run('ALTER TABLE social_settings ADD COLUMN auto_reply_since TEXT'); }
+  if (!all('PRAGMA table_info(ig_threads)').some((c) => c.name === 'auto_replied_at')) run('ALTER TABLE ig_threads ADD COLUMN auto_replied_at TEXT');
   const ownerOf = (ws) => one('SELECT u.id, u.name, u.role FROM users u WHERE u.id=?', conn(ws)?.connected_by) || one("SELECT id, name, role FROM users WHERE role='owner' ORDER BY id LIMIT 1");
 
   // Meta hatalarını mesajlaşmaya özgü Türkçe açıklamaya çevirir
@@ -46,7 +52,7 @@ export function registerSocial(ctx) {
     if (!c?.page_token_enc || !c?.ig_user_id || !c?.page_id) throw new HttpErr(400, 'Meta bağlı değil ya da Instagram işletme hesabına bağlı sayfa seçilmedi (Ayarlar › Entegrasyonlar).');
     if (SYNCING.has(ws)) return { busy: true };
     SYNCING.add(ws); settings(ws);
-    const out = { threads: 0, new_messages: 0, comments: 0, new_leads: 0, drafted: 0, warnings: [] };
+    const out = { threads: 0, new_messages: 0, comments: 0, new_leads: 0, drafted: 0, auto_replied: 0, warnings: [] };
     try {
       let convs;
       try { convs = await G(ws, `/${encodeURIComponent(c.page_id)}/conversations`, { params: { platform: 'instagram', fields: 'id,updated_time,participants,messages.limit(15){id,message,from,to,created_time,attachments}', limit: 30 } }); }
@@ -84,8 +90,15 @@ export function registerSocial(ctx) {
       } catch (e) { out.warnings.push(msgErr(ws, e, 'yorumlar').message); }
       linkPeople(ws);
       run('UPDATE social_settings SET last_sync_at=?, last_ok_at=?, last_error=? WHERE ws=?', now(), now(), out.warnings[0] || null, ws);
-      // Ece cevap taslağı (otomatik taslak açıksa, en çok 6 konuşma + 4 yorum)
       const st = settings(ws);
+      // Influencer başvurusu: yeni konuşmaya sitedeki başvuru formunu gösteren otomatik cevap (açıksa)
+      if (st.auto_reply_inf) {
+        for (const id of [...fresh]) {
+          if (out.auto_replied >= 10) break;
+          try { if (await autoReply(ws, id, st)) { out.auto_replied = (out.auto_replied || 0) + 1; fresh.delete(id); } } catch (e) { out.warnings.push(e.message); break; }
+        }
+      }
+      // Ece cevap taslağı (otomatik taslak açıksa, en çok 6 konuşma + 4 yorum)
       if (draft && st.auto_draft && aiProvider()) {
         const u = ownerOf(ws);
         for (const id of [...fresh].slice(0, 6)) { try { if (await draftReply(u, ws, id)) out.drafted++; } catch (e) { out.warnings.push(e.message); break; } }
@@ -116,6 +129,42 @@ export function registerSocial(ctx) {
       const inf = one("SELECT influencer_id FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=? AND a.platform='instagram' AND lower(a.handle)=?", ws, t.username.toLowerCase());
       if (inf) run('UPDATE ig_threads SET influencer_id=? WHERE id=?', inf.influencer_id, t.id);
     }
+  }
+
+  // Otomatik cevabın koşulları: kişi ilk kez ve otomatik cevap açıldıktan sonra yazdı, biz bu konuşmada hiç yazmadık, son mesaj ondan ve 24 saat içinde,
+  // havuzda/aday listesinde/markalarda değil; mesaj influencer başvurusu (yapay zekâ varsa Ece sınıflar, yoksa kelime kuralı). Konuşma başına bir kez.
+  const CLASS_SCHEMA = { type: 'object', additionalProperties: false, required: ['tur', 'emin', 'gerekce'], properties: {
+    tur: { type: 'string', enum: ['influencer_basvurusu', 'marka_talebi', 'musteri', 'is_birligi', 'soru', 'spam', 'diger'] }, emin: { type: 'boolean' }, gerekce: { type: 'string' } } };
+  function autoEligible(ws, t, st) {
+    if (!t?.igsid || t.auto_replied_at || t.prospect_id || t.influencer_id) return false;
+    if (one('SELECT 1 FROM ig_messages WHERE thread_id=? AND from_me=1 LIMIT 1', t.id)) return false;
+    const first = one('SELECT MIN(created_at) at FROM ig_messages WHERE thread_id=? AND from_me=0', t.id)?.at;
+    if (!first || !st.auto_reply_since || first < st.auto_reply_since) return false;
+    if (!t.last_in_at || Date.now() - Date.parse(t.last_in_at) > H24) return false;
+    if (t.username && one("SELECT 1 FROM brands WHERE ws=? AND lower(replace(name,' ',''))=?", ws, fold(t.username))) return false;
+    return true;
+  }
+  async function autoReply(ws, threadId, st) {
+    const t = one('SELECT * FROM ig_threads WHERE id=? AND ws=?', threadId, ws);
+    if (!autoEligible(ws, t, st)) return false;
+    const text = all('SELECT text FROM ig_messages WHERE thread_id=? AND from_me=0 ORDER BY created_at, id', t.id).map((m) => m.text || '').join('\n').slice(0, 3000);
+    if (!text.trim()) return false;
+    const u = ownerOf(ws);
+    let isInf, how;
+    if (aiProvider()) {
+      const { data } = await AGENTX.aiTask(u, ws, 'ece', { title: `Mesaj türü: @${t.username || t.id}`, instruction: 'Gelen Instagram mesajı influencer başvurusu mu?', name: 'ig_class', schema: CLASS_SCHEMA, fast: true,
+        instructions: 'Infy bir influencer ajansı (@infy.agency). Gelen Instagram mesajının türünü belirle. "influencer_basvurusu": yazan kişi içerik üreticisi/influencer ve ajansla ya da markalarla çalışmak, ajansa katılmak, iş almak istiyor. Bir marka/işletme influencer arıyorsa "marka_talebi". Emin değilsen emin=false.',
+        input: `@${t.username || 'bilinmiyor'}${t.name ? ` (${t.name})` : ''}:\n${text}` });
+      run('UPDATE ig_threads SET label=? WHERE id=?', data.tur, t.id);
+      isInf = data.tur === 'influencer_basvurusu' && data.emin; how = 'ece';
+    } else { isInf = INF_RE.test(text) && !BRAND_RE.test(text); how = 'kural'; }
+    if (!isInf) return false;
+    const msg = clip((st.auto_reply_text || AUTO_REPLY_DEFAULT).trim(), 1000);
+    run('UPDATE ig_threads SET auto_replied_at=? WHERE id=?', now(), t.id); // gönderim hata verse bile ikinci kez denenmez
+    await igSend(u, ws, t.id, msg, { auto: true });
+    run("UPDATE ig_threads SET label='influencer_basvurusu', summary=COALESCE(summary, 'Influencer başvurusu — başvuru formu otomatik gönderildi') WHERE id=?", t.id);
+    audit(u, ws, 'otomatik influencer cevabı', 'sosyal', t.id, { to: t.username, by: how });
+    return true;
   }
 
   // ---------- Ece: Instagram cevap taslağı ----------
@@ -152,7 +201,7 @@ export function registerSocial(ctx) {
   }
 
   // ---------- Gönderme (yalnız Eşref'in tıklamasıyla) ----------
-  async function igSend(u, ws, threadId, text) {
+  async function igSend(u, ws, threadId, text, { auto = false } = {}) {
     const c = conn(ws); const t = one('SELECT * FROM ig_threads WHERE id=? AND ws=?', +threadId, ws); if (!t) throw new HttpErr(404, 'Konuşma bulunamadı');
     text = String(text || '').trim(); if (!text) throw new HttpErr(400, 'Mesaj boş'); if (text.length > 1000) throw new HttpErr(400, 'Instagram mesajı en çok 1000 karakter');
     if (!t.igsid) throw new HttpErr(400, 'Bu konuşmada kişi kimliği yok; Instagram’dan elle cevap ver.');
@@ -163,8 +212,8 @@ export function registerSocial(ctx) {
     let r; try { r = await G(ws, `/${encodeURIComponent(c.page_id)}/messages`, { method: 'POST', body }); } catch (e) { throw msgErr(ws, e); }
     run('INSERT OR IGNORE INTO ig_messages(ws,thread_id,mid,from_me,text,created_at,sent_by) VALUES(?,?,?,?,?,?,?)', ws, t.id, r.message_id || 'out-' + crypto.randomUUID(), 1, text, now(), u.id);
     run('UPDATE ig_threads SET unread=0 WHERE id=?', t.id); refreshThread(ws, t.id, false);
-    run("UPDATE agent_approvals SET status='reddedildi', reason='Elle cevaplandı', decided_by=?, decided_at=? WHERE ws=? AND kind='ig_cevap' AND status='bekliyor' AND json_extract(payload,'$.thread_id')=?", u.id, now(), ws, t.id);
-    audit(u, ws, 'instagram mesajı gönder', 'sosyal', t.id, { to: t.username, chars: text.length, tag: age > H24 ? 'HUMAN_AGENT' : null });
+    run("UPDATE agent_approvals SET status='reddedildi', reason=?, decided_by=?, decided_at=? WHERE ws=? AND kind='ig_cevap' AND status='bekliyor' AND json_extract(payload,'$.thread_id')=?", auto ? 'Otomatik başvuru cevabı gönderildi' : 'Elle cevaplandı', u.id, now(), ws, t.id);
+    if (!auto) audit(u, ws, 'instagram mesajı gönder', 'sosyal', t.id, { to: t.username, chars: text.length, tag: age > H24 ? 'HUMAN_AGENT' : null });
     return { ok: true, mid: r.message_id || null, tagged: age > H24 };
   }
   async function igCommentReply(u, ws, rowId, text) {
@@ -188,7 +237,7 @@ export function registerSocial(ctx) {
     const threads = all('SELECT * FROM ig_threads WHERE ws=? ORDER BY last_at DESC LIMIT 60', ws).map((t) => ({ ...t, window: winOf(t),
       pending: one("SELECT id FROM agent_approvals WHERE ws=? AND kind='ig_cevap' AND status='bekliyor' AND json_extract(payload,'$.thread_id')=?", ws, t.id)?.id || null }));
     return { connected: !!(c?.page_token_enc && c?.ig_user_id), ig_username: c?.ig_username || null, missing: ['instagram_manage_messages', 'instagram_manage_comments'].filter((p) => !granted.includes(p)),
-      settings: { auto_draft: !!st.auto_draft, last_sync_at: st.last_sync_at, last_error: st.last_error }, webhook: !!(process.env.META_WEBHOOK_VERIFY_TOKEN || '').trim(), ai: !!aiProvider(),
+      settings: { auto_draft: !!st.auto_draft, last_sync_at: st.last_sync_at, last_error: st.last_error, auto_reply_inf: !!st.auto_reply_inf, auto_reply_text: st.auto_reply_text || AUTO_REPLY_DEFAULT, auto_reply_since: st.auto_reply_since, auto_replied: one('SELECT COUNT(*) n FROM ig_threads WHERE ws=? AND auto_replied_at IS NOT NULL', ws).n }, webhook: !!(process.env.META_WEBHOOK_VERIFY_TOKEN || '').trim(), ai: !!aiProvider(),
       threads, comments: all('SELECT * FROM ig_comments WHERE ws=? ORDER BY lead DESC, created_at DESC LIMIT 40', ws).map((k) => ({ ...k, can_reply: !k.replied_at && Date.now() - Date.parse(k.created_at) <= D7,
         ...(() => { const a = one("SELECT id, payload FROM agent_approvals WHERE ws=? AND kind='ig_yorum' AND status='bekliyor' AND json_extract(payload,'$.row_id')=?", ws, k.id); return { pending: a?.id || null, pending_text: a ? J(a.payload, {}).cevap : null }; })() })),
       unread: one('SELECT COUNT(*) n FROM ig_threads WHERE ws=? AND unread=1', ws).n };
@@ -201,17 +250,32 @@ export function registerSocial(ctx) {
       pending: (() => { const a = one("SELECT * FROM agent_approvals WHERE ws=? AND kind='ig_cevap' AND status='bekliyor' AND json_extract(payload,'$.thread_id')=?", ws, t.id); return a ? { ...a, payload: J(a.payload, {}) } : null; })(),
       prospect: t.prospect_id ? one('SELECT id, name, status FROM prospects WHERE id=?', t.prospect_id) : null };
   });
-  const SYNC_RL = new Map();
+  const SYNC_RL = new Map(); const SYNC_GAP = +process.env.IG_SYNC_GAP_MS || 15_000;
   R('POST', '/api/social/inbox/sync', async ({ u, ws }) => {
     owner(u);
-    const last = SYNC_RL.get(ws) || 0; if (Date.now() - last < 15_000) throw new HttpErr(429, 'Biraz önce eşitlendi; birkaç saniye sonra tekrar dene.');
+    const last = SYNC_RL.get(ws) || 0; if (Date.now() - last < SYNC_GAP) throw new HttpErr(429, 'Biraz önce eşitlendi; birkaç saniye sonra tekrar dene.');
     SYNC_RL.set(ws, Date.now());
     return igSync(ws);
   });
   R('POST', '/api/social/inbox/:id/send', async ({ u, ws, p, body }) => { owner(u); return igSend(u, ws, p.id, body.text); });
   R('POST', '/api/social/inbox/:id/draft', async ({ u, ws, p }) => { owner(u); const ok = await draftReply(u, ws, +p.id); if (!ok) throw new HttpErr(400, 'Son mesaj senden; cevap taslağına gerek yok.'); return { ok: true }; });
   R('POST', '/api/social/comments/:id/reply', async ({ u, ws, p, body }) => { owner(u); return igCommentReply(u, ws, p.id, body.text); });
-  R('PUT', '/api/social/settings', ({ u, ws, body }) => { owner(u); settings(ws); if (body.auto_draft != null) run('UPDATE social_settings SET auto_draft=? WHERE ws=?', body.auto_draft ? 1 : 0, ws); return { ok: true }; });
+  R('PUT', '/api/social/settings', ({ u, ws, body }) => {
+    owner(u); const st = settings(ws);
+    if (body.auto_draft != null) run('UPDATE social_settings SET auto_draft=? WHERE ws=?', body.auto_draft ? 1 : 0, ws);
+    if (body.auto_reply_text != null) {
+      const t = String(body.auto_reply_text).trim();
+      if (t.length < 10) throw new HttpErr(400, 'Otomatik cevap metni çok kısa'); if (t.length > 1000) throw new HttpErr(400, 'Instagram mesajı en çok 1000 karakter');
+      run('UPDATE social_settings SET auto_reply_text=? WHERE ws=?', t, ws);
+    }
+    if (body.auto_reply_inf != null) {
+      const on = body.auto_reply_inf ? 1 : 0;
+      // Açılış anı: yalnız bundan SONRA ilk kez yazan kişilere gider (eski konuşmalara gitmez)
+      run('UPDATE social_settings SET auto_reply_inf=?, auto_reply_since=? WHERE ws=?', on, on ? (st.auto_reply_inf ? st.auto_reply_since : now()) : st.auto_reply_since, ws);
+      if (on !== (st.auto_reply_inf ? 1 : 0)) audit(u, ws, on ? 'otomatik influencer cevabını aç' : 'otomatik influencer cevabını kapat', 'sosyal', null, {});
+    }
+    return { ok: true };
+  });
 
   // Meta webhook: doğrulama (GET) ve bildirim (POST, X-Hub-Signature-256 ile imzalı) → ilgili çalışma alanını eşitle
   R('GET', '/api/integrations/meta/webhook', ({ query, res }) => {

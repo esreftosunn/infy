@@ -96,8 +96,8 @@ CREATE TABLE IF NOT EXISTS agent_approvals(id INTEGER PRIMARY KEY, ws INTEGER NO
 CREATE INDEX IF NOT EXISTS ix_agent_appr ON agent_approvals(ws, status, id);
 CREATE TABLE IF NOT EXISTS agent_lessons(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, agent TEXT NOT NULL, text TEXT NOT NULL, source TEXT, task_id INTEGER, created_by INTEGER, created_at TEXT);
 -- Sanal Yönetim › Gelen kutusu (Instagram DM + yorumlar), Müşteri bulma, LinkedIn planı
-CREATE TABLE IF NOT EXISTS social_settings(ws INTEGER PRIMARY KEY, auto_draft INTEGER DEFAULT 1, last_sync_at TEXT, last_ok_at TEXT, last_error TEXT);
-CREATE TABLE IF NOT EXISTS ig_threads(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, conv_id TEXT NOT NULL, igsid TEXT, username TEXT, name TEXT, last_at TEXT, last_in_at TEXT, last_text TEXT, last_from_me INTEGER, unread INTEGER DEFAULT 0, label TEXT, summary TEXT, prospect_id INTEGER, influencer_id INTEGER, updated_at TEXT, UNIQUE(ws, conv_id));
+CREATE TABLE IF NOT EXISTS social_settings(ws INTEGER PRIMARY KEY, auto_draft INTEGER DEFAULT 1, last_sync_at TEXT, last_ok_at TEXT, last_error TEXT, auto_reply_inf INTEGER DEFAULT 0, auto_reply_text TEXT, auto_reply_since TEXT);
+CREATE TABLE IF NOT EXISTS ig_threads(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, conv_id TEXT NOT NULL, igsid TEXT, username TEXT, name TEXT, last_at TEXT, last_in_at TEXT, last_text TEXT, last_from_me INTEGER, unread INTEGER DEFAULT 0, label TEXT, summary TEXT, prospect_id INTEGER, influencer_id INTEGER, updated_at TEXT, auto_replied_at TEXT, UNIQUE(ws, conv_id));
 CREATE TABLE IF NOT EXISTS ig_messages(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, thread_id INTEGER NOT NULL, mid TEXT NOT NULL, from_me INTEGER, text TEXT, attachments TEXT, created_at TEXT, sent_by INTEGER, UNIQUE(ws, mid));
 CREATE INDEX IF NOT EXISTS ix_ig_messages_thread ON ig_messages(thread_id, created_at);
 CREATE TABLE IF NOT EXISTS ig_comments(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, comment_id TEXT NOT NULL, media_id TEXT, permalink TEXT, caption TEXT, username TEXT, text TEXT, created_at TEXT, lead INTEGER DEFAULT 0, drafted_at TEXT, replied_at TEXT, reply_text TEXT, UNIQUE(ws, comment_id));
