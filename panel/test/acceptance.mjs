@@ -2391,6 +2391,29 @@ ok('Kârlılık (marka/ay/influencer/kampanya, toplamlar tutarlı, yetki) ve inf
   const ga = await call('own', '/meta/creators/add', { username: 'gorunmez' }); assert.equal(ga.s, 200); assert.equal(ga.d.from_preview, true);
   const gacc = (await call('own', '/influencers/' + ga.d.id)).d.accounts[0]; assert.equal(gacc.followers, 727, JSON.stringify(ga.d)); assert.equal(gacc.metric_source, 'Instagram (Meta)');
   assert.equal((await call('own', '/influencers/' + ga.d.id + '/meta-refresh', {})).s, 200, 'pazar yerinde görünmeyen hesap da güncellenir');
+  { // Elle gir: Meta'nın vermediği istatistik korunur, verdiği güncellenir
+    const gid = ga.d.id;
+    assert.equal((await call('own', `/influencers/${gid}/manual-stats`, { account_id: gacc.id, er: '150' })).s, 400);
+    assert.equal((await call('own', `/influencers/${gid}/manual-stats`, { gender: { female: 70, male: 50 } })).s, 400);
+    assert.equal((await call('own', `/influencers/${gid}/manual-stats`, { age: { u18: 10, '18_24': 10 } })).s, 400, 'yaş toplamı 100 olmalı');
+    assert.equal((await call('fin', `/influencers/${gid}/manual-stats`, { account_id: gacc.id, er: 3 })).s, 403);
+    const ms = await call('own', `/influencers/${gid}/manual-stats`, { account_id: gacc.id, followers: '800', avg_views: '12.500', er: '6,25', gender: { female: 64 }, age: { u18: 5, '18_24': 35, '25_34': 40, '35_44': 15, '45p': 5 } });
+    assert.equal(ms.s, 200, JSON.stringify(ms.d));
+    let gi = (await call('own', '/influencers/' + gid)).d; let ga2 = gi.accounts[0];
+    assert.equal(ga2.avg_views, 12500); assert.equal(ga2.er, 6.25); assert.equal(ga2.followers, 800); assert.deepEqual(Object.keys(JSON.parse(ga2.manual)).sort(), ['avg_views', 'er', 'followers']);
+    let dmg = JSON.parse(gi.demographics); assert.deepEqual(dmg.gender, { female: 64, male: 36 }); assert.equal(dmg.age['25_34'], 40); assert.ok(dmg.manual.gender && dmg.manual.age);
+    // Meta'dan güncelle: bu hesap pazar yerinde değil → izlenme, oran ve kitle Meta'dan gelmez, elle girilenler kalır; takipçi Meta'dan gelir
+    assert.equal((await call('own', `/influencers/${gid}/meta-refresh`, {})).s, 200);
+    gi = (await call('own', '/influencers/' + gid)).d; ga2 = gi.accounts[0];
+    assert.equal(ga2.avg_views, 12500, 'elle izlenme korunur'); assert.equal(ga2.er, 6.25, 'elle oran takipçiye göre oranla ezilmez'); assert.equal(ga2.followers, 727, 'takipçi Meta’dan güncellenir');
+    assert.deepEqual(Object.keys(JSON.parse(ga2.manual)).sort(), ['avg_views', 'er']);
+    dmg = JSON.parse(gi.demographics); assert.deepEqual(dmg.gender, { female: 64, male: 36 }, 'elle kitle korunur');
+    // Pazar yerindeki hesap: Meta verdiği için elle girilen yerine Meta'nınki yazılır
+    assert.equal((await call('own', `/influencers/${mi}/manual-stats`, { account_id: (await call('own', '/influencers/' + mi)).d.accounts[0].id, er: 9.99, gender: { female: 1, male: 99 } })).s, 200);
+    assert.equal((await call('own', `/influencers/${mi}/meta-refresh`, {})).s, 200);
+    const mm = (await call('own', '/influencers/' + mi)).d; assert.notEqual(mm.accounts[0].er, 9.99, 'Meta oranı yazılır'); assert.equal(mm.accounts[0].manual, null);
+    const mdm = JSON.parse(mm.demographics); assert.notDeepEqual(mdm.gender, { female: 1, male: 99 }); assert.ok(!mdm.manual?.gender);
+  }
 
   // Satış › Marka / profil inceleme: marka eklenir, veri arka planda çekilir (Business Discovery), havuzdaki influencerların markayı etiketleyen içerikleri bulunur, puanlanır
   const dAgo = (n) => new Date(Date.now() - n * 864e5).toISOString();

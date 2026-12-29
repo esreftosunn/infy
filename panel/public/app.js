@@ -2192,7 +2192,7 @@ async function quote(id) {
   ${qMatrixHtml(q, ed, sc, c)}
   <div class="row"><label class="grow">Müşteri notu<textarea name="client_notes" ${dis}>${esc(q.client_notes || '')}</textarea></label><label class="grow">İç not (dışa aktarılmaz)<textarea name="internal_notes" ${dis}>${esc(q.internal_notes || '')}</textarea></label></div>
   ${rev ? `<div class="row"><button class="btn p">Revizyonu kaydet (v${q.version + 1})</button><button type="button" class="btn" onclick="A.qRevCancel()">Vazgeç</button></div>` : ed ? '<button class="btn p">Kaydet ve hesapla</button>' : ''}</form>
-  <div class="kpi" style="margin-top:12px"><div>Ara toplam<b>${money(T.subtotal, c)}</b></div><div>Hizmet bedeli<b>${money(T.fee, c)}</b></div><div>İndirim<b>${money(T.discount, c)}</b></div><div>KDV hariç toplam<b>${money(T.net, c)}</b></div><div>KDV<b>${money(T.vat, c)}</b></div><div>Genel toplam<b>${money(T.total, c)}</b></div>${sc ? `<div>Influencer maliyeti (iç)<b>${money(T.cost, c)}</b></div>${T.withholding ? `<div>Stopaj (iç)<b>${money(T.withholding, c)}</b><span class="muted">istisna/gider pusulası</span></div>` : ''}<div>Ajans marjı (iç)<b>${money(T.margin, c)}</b></div>` : ''}</div>
+  <div class="kpi" style="margin-top:12px"><div>Ara toplam<b>${money(T.subtotal, c)}</b></div><div>Hizmet bedeli<b>${money(T.fee, c)}</b></div><div>İndirim<b>${money(T.discount, c)}</b></div><div>KDV hariç toplam<b>${money(T.net, c)}</b></div><div>KDV<b>${money(T.vat, c)}</b></div><div>Genel toplam<b>${money(T.total, c)}</b></div>${sc ? `<div>Influencer maliyeti (iç)<b>${money(T.cost, c)}</b></div>${T.withholding ? `<div>Stopaj (iç)<b>${money(T.withholding, c)}</b><span class="muted">istisna/gider pusulası</span></div><div class="kcost">Toplam maliyet (iç)<b>${money((+T.cost || 0) + (+T.withholding || 0), c)}</b><span class="muted">influencer maliyeti + stopaj</span></div>` : ''}<div>Ajans marjı (iç)<b>${money(T.margin, c)}</b></div>` : ''}</div>
   <div class="row" style="margin-top:12px">${can('quote.w') ? `<button class="btn" onclick="A.qv(${q.id})">Yeni sürüm</button><button class="btn" onclick="A.qalt(${q.id})">Alternatif paket</button>` : ''}${q.status === 'taslak' && can('quote.w') ? `<button class="btn" onclick="A.qsend(${q.id})">Gönderildi işaretle</button>` : ''}
   ${q.status !== 'onaylandı' && can('quote.approve') ? `<button class="btn p" onclick="A.qok(${q.id})">Teklifi onayla</button>` : ''}${q.status !== 'onaylandı' && q.status !== 'reddedildi' && can('quote.w') ? `<button class="btn" onclick="A.qrej(${q.id})">Reddedildi</button>` : ''}
   ${q.status === 'onaylandı' ? (q.campaign ? `<a class="btn p" href="#/campaign/${q.campaign.id}">Kampanyaya git</a>` : can('campaign.w') ? `<button class="btn p" onclick="A.qconv(${q.id})">Kampanyaya dönüştür</button>` : '') : ''}
@@ -3066,8 +3066,8 @@ const pctTr = (v) => (v == null ? '—' : '%' + Number(v).toLocaleString('tr-TR'
 function metaProfileCard(i, ms) {
   const igs = i.accounts.filter((a) => a.platform === 'instagram'); if (!igs.length) return '';
   const md = igs.map((a) => { try { return a.meta_data ? { ...JSON.parse(a.meta_data), handle: a.handle } : null; } catch { return null; } }).filter(Boolean);
-  if (!md.length && !ms?.ready) return '';
-  const btn = ms?.ready && can('inf.w') ? `<button class="btn s p" id="metaRefB" onclick="A.metaRefresh(${i.id})">↻ Meta’dan güncelle</button>` : '';
+  if (!md.length && !ms?.ready && !can('inf.w')) return '';
+  const btn = (ms?.ready && can('inf.w') ? `<button class="btn s p" id="metaRefB" onclick="A.metaRefresh(${i.id})">↻ Meta’dan güncelle</button>` : '') + (can('inf.w') ? ` <button class="btn s" onclick="A.manualStats(${i.id})" title="Meta’nın vermediği takipçi, izlenme, etkileşim ve yaş/cinsiyet verisini elle gir">✎ Elle gir</button>` : '');
   if (!md.length) return `<div class="card row"><div class="grow"><b>Meta üretici pazar yeri</b><div class="muted" id="metaMsg">Takipçi, Reels etkileşim oranı, izlenme ve kitle demografisini Meta’dan çek.</div></div>${btn}</div>`;
   return md.map((d, n) => `<div class="card metac"><div class="row"><h3 class="grow" style="margin:0">Meta · @${esc(d.handle)} ${d.verified ? '<span class="pill g">Doğrulanmış</span>' : ''}</h3>${n === 0 ? btn : ''}</div>
     <div class="muted" ${n === 0 ? 'id="metaMsg"' : ''}>${esc(new Date(d.fetched_at).toLocaleString('tr-TR'))} tarihinde alındı${d.category ? ' · ' + esc(d.category) : ''}${d.country ? ' · ' + esc(d.country) : ''}</div>
@@ -3336,7 +3336,7 @@ async function influencerMeta(id) {
   const [i, ms, mi] = await Promise.all([api('/influencers/' + id), api('/integrations/meta').catch(() => null), api(`/influencers/${id}/meta-insight`).catch(() => null)]);
   const igs = i.accounts.filter((a) => a.platform === 'instagram');
   const md = igs.map((a) => { try { return a.meta_data ? { ...JSON.parse(a.meta_data), handle: a.handle, account_id: a.id } : null; } catch { return null; } }).filter(Boolean);
-  const btn = ms?.ready && can('inf.w') && igs.length ? `<button class="btn p" id="metaRefB" onclick="A.metaRefresh(${i.id})">↻ Meta’dan güncelle</button>` : '';
+  const btn = (ms?.ready && can('inf.w') && igs.length ? `<button class="btn p" id="metaRefB" onclick="A.metaRefresh(${i.id})">↻ Meta’dan güncelle</button>` : '') + (can('inf.w') && igs.length ? ` <button class="btn" onclick="A.manualStats(${i.id})" title="Meta’nın vermediği takipçi, izlenme, etkileşim ve yaş/cinsiyet verisini elle gir">✎ Elle gir</button>` : '');
   const head = `<div class="row">${i.photo_url ? `<img src="${esc(safeUrl(i.photo_url))}" alt="${esc(i.name)}" style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid var(--t)">` : ''}<h1 class="grow" style="margin:0">${esc(i.name)} ${blPill(i)}</h1><span>${i.accounts.map(hlink).join(' ')}</span></div>${infTabs(id, 'meta')}`;
   if (!igs.length) return shell('influencers', `${head}<div class="card"><p class="muted">Bu profilde Instagram hesabı yok; Meta verisi yalnızca Instagram hesapları için çekilir.</p></div>`);
   if (!md.length) return shell('influencers', `${head}<div class="card row"><div class="grow"><b>Henüz Meta verisi yok</b><div class="muted" id="metaMsg">${ms?.ready ? '“Meta’dan güncelle” ile son 30 paylaşımı (Reels izlenme, beğeni, yorum, paylaşım), Reels etkileşim ve hook oranını, haftalık/aylık izlenme-erişim-etkileşimi, günlük seriyi, takipçi/takipçi olmayan ve içerik türü kırılımlarını, kitle demografisini, markalı içerikleri ve iş birliği geçmişini çek.' : 'Meta bağlantısı hazır değil: Ayarlar › Entegrasyonlar › Meta.'}</div></div>${btn}</div>`);
@@ -3353,6 +3353,35 @@ A.metaRefresh = async (id) => {
     const mi = await api(`/influencers/${id}/meta-insight`).catch(() => null);
     if (mi?.ai && mi.accounts?.length) { sessionStorage.mtAiBusy = String(id); route(); A.mtAi(id); } else route();
   } catch (e) { if (msg) msg.textContent = e.message || 'Güncellenemedi'; if (b) b.disabled = false; }
+};
+// Eksik istatistikleri elle gir; Meta sonra o alanı veremezse elle girilen korunur
+A.manualStats = async (id) => {
+  const i = await api('/influencers/' + id); const igs = i.accounts.filter((a) => a.platform === 'instagram'); const acc = igs[0] || i.accounts[0];
+  let dm = {}; try { dm = typeof i.demographics === 'string' ? JSON.parse(i.demographics || '{}') : (i.demographics || {}); } catch { dm = {}; }
+  let man = {}; try { man = JSON.parse(acc?.manual || '{}') || {}; } catch { man = {}; }
+  const mk = (k, on) => on ? ' <span class="pill" title="Elle girildi">elle</span>' : '';
+  const AG = [['u18', '18 altı'], ['18_24', '18-24'], ['25_34', '25-34'], ['35_44', '35-44'], ['45p', '45+']];
+  document.querySelector('.dlgwrap')?.remove();
+  const w = document.createElement('div'); w.className = 'dlgwrap';
+  w.innerHTML = `<form class="dlg qwdlg" role="dialog" aria-modal="true" aria-labelledby="msT" style="max-width:600px"><h3 id="msT" style="margin-top:0">İstatistikleri elle gir — ${esc(i.name)}</h3>
+    <p class="muted" style="margin-top:0">Boş bıraktığın alan değişmez. Elle girdiğin değer “elle” olarak işaretlenir; “Meta’dan güncelle” o veriyi Meta’dan alabilirse günceller, alamazsa senin girdiğini silmez.</p>
+    ${i.accounts.length > 1 ? `<label>Hesap<select name="account_id">${i.accounts.map((a) => `<option value="${a.id}" ${a.id === acc?.id ? 'selected' : ''}>${esc(a.platform)} · @${esc(a.handle || '')}</option>`).join('')}</select></label>` : `<input type="hidden" name="account_id" value="${acc?.id || ''}">`}
+    <div class="row"><label>Takipçi${mk('followers', man.followers)}<input name="followers" inputmode="numeric" placeholder="${acc?.followers != null ? numf(acc.followers) : 'ör. 120.000'}"></label>
+    <label>Ort. Reels izlenme${mk('avg_views', man.avg_views)}<input name="avg_views" inputmode="numeric" placeholder="${acc?.avg_views != null ? numf(acc.avg_views) : 'ör. 85.000'}"></label>
+    <label>Etkileşim oranı %${mk('er', man.er)}<input name="er" inputmode="decimal" placeholder="${acc?.er != null ? String(acc.er).replace('.', ',') : 'ör. 4,5'}"></label></div>
+    <h4 style="margin:14px 0 0">Kitle cinsiyeti${mk('g', dm.manual?.gender)} <span class="muted" style="font-weight:400">${dm.gender ? `şu an %${dm.gender.female} kadın / %${dm.gender.male} erkek` : 'veri yok'}</span></h4>
+    <div class="row"><label>Kadın %<input name="g_female" inputmode="decimal"></label><label>Erkek %<input name="g_male" inputmode="decimal"></label></div>
+    <h4 style="margin:14px 0 0">Kitle yaşı (%)${mk('a', dm.manual?.age)} <span class="muted" style="font-weight:400">${dm.age ? 'şu an ' + AG.map(([k, l]) => `${l} %${dm.age[k] ?? 0}`).join(', ') : 'veri yok'}; toplam 100</span></h4>
+    <div class="row">${AG.map(([k, l]) => `<label>${l}<input name="a_${k}" inputmode="decimal"></label>`).join('')}</div>
+    <div class="row" style="margin-top:14px"><button class="btn p">Kaydet</button><button type="button" class="btn" data-x>Vazgeç</button></div></form>`;
+  document.body.appendChild(w);
+  const close = () => w.remove(); w.onclick = (e) => { if (e.target === w) close(); }; w.querySelector('[data-x]').onclick = close;
+  w.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+    const body = { account_id: +f.account_id || null, followers: f.followers, avg_views: f.avg_views, er: f.er, gender: { female: f.g_female, male: f.g_male }, age: Object.fromEntries(AG.map(([k]) => [k, f['a_' + k]])) };
+    await api(`/influencers/${id}/manual-stats`, { body }); close(); toast('İstatistikler kaydedildi'); route();
+  };
+  w.querySelector('input:not([type=hidden])')?.focus();
 };
 A.metaBatch = async (btn, force) => {
   if (!confirm('Instagram hesabı olan ve son 7 günde Meta’dan güncellenmemiş tüm profiller sırayla güncellenecek (takipçi, etkileşim, izlenme, kitle). Bu birkaç dakika sürebilir. Başlatılsın mı?')) return;

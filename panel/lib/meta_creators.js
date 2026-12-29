@@ -276,8 +276,12 @@ export function registerMetaCreators(ctx) {
       const snap = { date: today(), followers: d.followers, interaction_rate: d.interaction_rate, hook_rate: d.hook_rate, avg_views: d.avg_views, views_month: d.views_month };
       const history = [...(prev.history || (prev.fetched_at ? [{ date: String(prev.fetched_at).slice(0, 10), followers: prev.followers, interaction_rate: prev.interaction_rate, hook_rate: prev.hook_rate, avg_views: prev.avg_views, views_month: prev.views_month }] : [])).filter((x) => x.date !== snap.date), snap].slice(-36);
       const metaData = { ...d, history, fetched_at: now() }; delete metaData.warnings;
-      run('UPDATE accounts SET followers=COALESCE(?,followers), avg_views=COALESCE(?,avg_views), er=COALESCE(?,er), metric_source=?, metric_updated=?, meta_data=? WHERE id=?',
-        d.followers ?? null, d.avg_views ?? null, d.interaction_rate ?? d.follower_er ?? null, d.limited ? 'Instagram (Meta)' : SRC, today(), JSON.stringify(metaData), acc.id);
+      // Elle girilen değerler (accounts.manual): Meta o alanı veriyorsa Meta'nınki yazılır ve elle işareti kalkar; vermiyorsa elle girilen korunur
+      let man = {}; try { man = JSON.parse(acc.manual || '{}') || {}; } catch { man = {}; }
+      if (d.followers != null) delete man.followers; if (d.avg_views != null) delete man.avg_views;
+      let er = d.interaction_rate ?? null; if (er != null) delete man.er; else if (!man.er) er = d.follower_er ?? null; // takipçiye göre oran yalnız elle değer yoksa
+      run('UPDATE accounts SET followers=COALESCE(?,followers), avg_views=COALESCE(?,avg_views), er=COALESCE(?,er), metric_source=?, metric_updated=?, meta_data=?, manual=? WHERE id=?',
+        d.followers ?? null, d.avg_views ?? null, er, d.limited ? 'Instagram (Meta)' : SRC, today(), JSON.stringify(metaData), Object.keys(man).length ? JSON.stringify(man) : null, acc.id);
       out.accounts.push({ id: acc.id, handle: acc.handle, before: acc.followers, followers: d.followers ?? acc.followers, er: d.interaction_rate, avg_views: d.avg_views });
       out.warnings.push(...d.warnings.map((w) => `@${acc.handle}: ${w}`));
       if (!demo && (d.gender || d.age)) demo = d;
@@ -285,7 +289,8 @@ export function registerMetaCreators(ctx) {
     const cur = one('SELECT * FROM influencers WHERE id=?', inf.id); const sets = [], vals = [];
     if (demo) {
       let old = {}; try { old = JSON.parse(cur.demographics || '{}') || {}; } catch { /* bozuk kayıt */ }
-      sets.push('demographics=?'); vals.push(JSON.stringify({ ...old, gender: demo.gender || old.gender || null, age: demo.age || old.age || null, source: SRC, updated: today() })); out.demographics = true;
+      const man = { ...(old.manual || {}) }; if (demo.gender) delete man.gender; if (demo.age) delete man.age;
+      sets.push('demographics=?'); vals.push(JSON.stringify({ ...old, gender: demo.gender || old.gender || null, age: demo.age || old.age || null, source: SRC, updated: today(), manual: Object.keys(man).length ? man : undefined })); out.demographics = true;
       // Hedef kitle özeti: elle yazılmışsa ezilmez (kaynağı boş ya da Meta ise güncellenir)
       if (!cur.audience_source || /^Meta/.test(cur.audience_source) || !cur.audience) {
         const parts = [];
@@ -419,6 +424,37 @@ export function registerMetaCreators(ctx) {
     try { out = await refreshInfluencer(ws, inf); }
     catch (e) { if (e instanceof HttpErr) throw e; console.error('[meta-refresh]', e); throw new HttpErr(500, 'Meta verisi işlenirken hata: ' + String(e.message || e).slice(0, 200) + ' · ' + String(e.stack || '').split('\n')[1]?.trim().slice(0, 160)); }
     audit(u, ws, 'meta güncelle', 'influencer', inf.id, { followers: out.accounts.map((a) => a.followers), demographics: out.demographics });
+    return out;
+  });
+  // Eksik istatistiği elle gir: takipçi, ort. Reels izlenme, etkileşim oranı (hesap başına) ve kitle cinsiyet/yaş yüzdeleri.
+  // Elle girilen alan işaretlenir (accounts.manual / demographics.manual); Meta'dan güncellemede Meta o alanı vermezse silinmez.
+  if (!all('PRAGMA table_info(accounts)').some((c) => c.name === 'manual')) run('ALTER TABLE accounts ADD COLUMN manual TEXT');
+  R('POST', '/api/influencers/:id/manual-stats', ({ u, ws, p, body }) => {
+    need(u, 'inf.w'); const inf = owned('influencers', p.id, ws); const b = body || {};
+    const n = (v, lo, hi, label) => { if (v === undefined || v === null || v === '') return undefined; const x = Number(String(v).replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); if (!Number.isFinite(x) || x < lo || x > hi) throw new HttpErr(400, `${label} ${lo}–${hi} arasında olmalı`); return x; };
+    const out = { account: null, demographics: false };
+    if (b.account_id) {
+      const a = one('SELECT * FROM accounts WHERE id=? AND influencer_id=?', +b.account_id, inf.id); if (!a) throw new HttpErr(404, 'Hesap bulunamadı');
+      const f = { followers: n(b.followers, 0, 1e9, 'Takipçi'), avg_views: n(b.avg_views, 0, 1e10, 'Ortalama izlenme'), er: n(b.er, 0, 100, 'Etkileşim oranı (%)') };
+      let man = {}; try { man = JSON.parse(a.manual || '{}') || {}; } catch { man = {}; }
+      const sets = [], vals = [];
+      for (const [k, v] of Object.entries(f)) if (v !== undefined) { sets.push(`${k}=?`); vals.push(k === 'er' ? Math.round(v * 100) / 100 : Math.round(v)); man[k] = today(); }
+      if (sets.length) { run(`UPDATE accounts SET ${sets.join(', ')}, manual=?, metric_updated=? WHERE id=?`, ...vals, JSON.stringify(man), today(), a.id); out.account = Object.keys(f).filter((k) => f[k] !== undefined); }
+    }
+    const g = b.gender || {}, ag = b.age || {};
+    const gF = n(g.female, 0, 100, 'Kadın %'), gM = n(g.male, 0, 100, 'Erkek %');
+    const AG = ['u18', '18_24', '25_34', '35_44', '45p']; const ages = Object.fromEntries(AG.map((k) => [k, n(ag[k], 0, 100, `Yaş ${k} %`)]));
+    const hasG = gF !== undefined || gM !== undefined, hasA = AG.some((k) => ages[k] !== undefined);
+    if (hasG || hasA) {
+      let old = {}; try { old = JSON.parse(inf.demographics || '{}') || {}; } catch { old = {}; }
+      const man = { ...(old.manual || {}) }; const next = { ...old };
+      if (hasG) { const fe = gF ?? (gM !== undefined ? 100 - gM : 0), ma = gM ?? 100 - fe; if (Math.abs(fe + ma - 100) > 1) throw new HttpErr(400, 'Kadın + Erkek yüzdesi 100 olmalı'); next.gender = { female: Math.round(fe), male: Math.round(ma) }; man.gender = today(); }
+      if (hasA) { const sum = AG.reduce((a, k) => a + (ages[k] || 0), 0); if (sum < 95 || sum > 105) throw new HttpErr(400, `Yaş yüzdelerinin toplamı 100 olmalı (şu an ${Math.round(sum)})`); next.age = Object.fromEntries(AG.map((k) => [k, Math.round(ages[k] || 0)])); man.age = today(); }
+      next.manual = man; next.updated = today(); if (!old.source) next.source = 'Elle';
+      run('UPDATE influencers SET demographics=? WHERE id=?', JSON.stringify(next), inf.id); out.demographics = true;
+    }
+    if (!out.account && !out.demographics) throw new HttpErr(400, 'Girilen bir değer yok');
+    audit(u, ws, 'istatistik elle gir', 'influencer', inf.id, { fields: out.account, demographics: out.demographics });
     return out;
   });
   // Toplu: istemci döngüyle çağırır (4'erli), 7 gün içinde Meta'dan güncellenenler atlanır (force hariç)
