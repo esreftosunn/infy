@@ -77,6 +77,14 @@ function renderLogin() {
     $('#lerr').textContent = d.error || 'Giriş yapılamadı';
   };
 }
+// Yeni sürüm yayınlanınca açık sekmeye “Yenile” çubuğu (sekmeye dönünce ve 10 dakikada bir kontrol)
+let UIV = null;
+async function uiVersionCheck() {
+  try { const r = await fetch('/api/version', { cache: 'no-store' }).then((x) => x.json()); if (!UIV) { UIV = r.ui; return; }
+    if (r.ui && r.ui !== UIV && !document.getElementById('uiNew')) { const d = document.createElement('div'); d.id = 'uiNew'; d.className = 'uinew'; d.setAttribute('role', 'status');
+      d.innerHTML = 'Panel güncellendi: yeni özellikler için sayfayı yenile. <button class="btn p s" onclick="location.reload()">Yenile</button>'; document.body.appendChild(d); } } catch { /* çevrimdışı */ }
+}
+uiVersionCheck(); setInterval(uiVersionCheck, 10 * 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') uiVersionCheck(); });
 async function boot() { ME = await api('/me'); if (ME.user.must_change_pw) return renderPwChange(true); window.onhashchange = route; route(); }
 
 function shell(active, html) {
@@ -1926,7 +1934,7 @@ function renderProposalEditor() {
   shell('quotes', `<div class="row">
     <h1 class="grow" style="margin:0">${S.id ? `PDF sunum teklifi · ${esc(S.brand_name)} v${S.version}` : 'Yeni PDF sunum teklifi'}</h1>
     ${S.id ? `<a class="btn" target="_blank" rel="noopener" href="/api/proposals/${S.id}/preview">Tam ekran önizle</a><a class="btn p" href="/api/proposals/${S.id}/pdf">PDF İndir</a>` : ''}
-    ${S.quote_id ? `<a class="btn" href="#/quote/${S.quote_id}">Bağlı teklif</a>` : ''}<a class="btn" href="#/quotes">Tüm teklifler</a>
+    ${S.quote_id ? `${can('quote.w') ? `<button type="button" class="btn p" onclick="A.qwShare(${S.quote_id})">Teklif linki gönder</button>` : ''}<a class="btn" href="#/quote/${S.quote_id}">Bağlı teklif</a>` : ''}<a class="btn" href="#/quotes">Tüm teklifler</a>
   </div>
   ${S.id && !S.quote_id ? `<div class="row" style="margin:6px 0">${pStatusSel(S.id, S.status === 'onaylandi' ? 'onaylandı' : S.status)}${S.shoot_plan ? `<a class="btn s" href="#/shoot-plan/${S.shoot_plan.id}">Çekim planı${S.shoot_plan.undated ? ` <span class="pill w">${S.shoot_plan.undated} tarihsiz</span>` : ''}</a>` : ''}${S.report ? `<a class="btn s" href="#/report/${S.report.id}">Rapor${S.report.status === 'gonderildi' ? '' : ' <span class="pill w">taslak</span>'}</a>` : ''}${S.status === 'onaylandi' && (!S.shoot_plan || !S.report) ? `<button class="btn s p" onclick="A.propDrafts(${S.id},this)">Çekim planı ve rapor taslağını oluştur</button>` : ''}</div>` : ''}
   ${S.versions.length ? `<div class="row muted">Sürümler: ${S.versions.map((v) => `<a class="pill ${v.id === S.id ? 'g' : ''}" href="#/proposal/${v.id}">v${v.version} · ${new Date(v.created_at).toLocaleDateString('tr-TR')}</a>`).join('')}</div>` : ''}
@@ -2103,7 +2111,7 @@ async function quotes(_id, _sub, qs = {}) {
   const latestProps = [...pGroups.values()];
   const brandsSeen = new Map([...rows.map((q) => [q.brand_id, q.brand]), ...props.filter((p) => p.brand_id).map((p) => [p.brand_id, p.brand_name])]);
   const items = [
-    ...latestQuotes.map((q) => ({ kind: 'teklif', id: q.id, brand_id: q.brand_id, brand: q.brand, name: q.package_name, version: q.version, nver: q.nver, status: q.status, approved_at: q.approved_at, net: q.net, target: q.target_budget, currency: q.currency, at: q.created_at, href: '#/quote/' + q.id, extra: q.pdf ? `<a class="btn s" target="_blank" rel="noopener" href="/api/proposals/${q.pdf.id}/preview" title="Bu teklifin Infy PDF sunumu (son sürüm)" onclick="event.stopPropagation()">PDF teklif</a>` : '', influencers: q.influencers })),
+    ...latestQuotes.map((q) => ({ kind: 'teklif', id: q.id, brand_id: q.brand_id, brand: q.brand, name: q.package_name, version: q.version, nver: q.nver, status: q.status, approved_at: q.approved_at, net: q.net, target: q.target_budget, currency: q.currency, at: q.created_at, href: '#/quote/' + q.id, extra: (can('quote.w') ? `<button class="btn s p" onclick="event.stopPropagation();A.qwShare(${q.id})" title="Markanın tarayıcıda açacağı teklif linki">Teklif linki</button> ` : '') + (q.pdf ? `<a class="btn s" target="_blank" rel="noopener" href="/api/proposals/${q.pdf.id}/preview" title="Bu teklifin Infy PDF sunumu (son sürüm)" onclick="event.stopPropagation()">PDF teklif</a>` : ''), influencers: q.influencers })),
     ...latestProps.map((p) => ({ kind: 'sunum', id: p.id, brand_id: p.brand_id, brand: p.brand_name, name: p.title, version: p.version, status: p.quote_id && p.quote_status ? p.quote_status : p.status === 'onaylandi' ? 'onaylandı' : p.status === 'reddedildi' ? 'reddedildi' : 'bekliyor', pquote: p.quote_status ? p.quote_id : null, net: p.net_total, target: p.target_budget, currency: p.currency, at: p.created_at, href: '#/proposal/' + p.id, extra: `<a class="btn s" target="_blank" rel="noopener" href="/api/proposals/${p.id}/preview">Önizle</a> <a class="btn s" href="/api/proposals/${p.id}/pdf">PDF</a>${p.quote_id ? ` <a class="pill" href="#/quote/${p.quote_id}">teklif</a>` : ''}`, influencers: p.unique_influencers })),
   ].filter((x) => (!tur || (tur === 'sunum' ? x.kind === 'sunum' : x.kind === 'teklif')) && (!bid || +x.brand_id === +bid)).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   const go = (t, b) => { const q = [t ? 'tur=' + t : '', b ? 'marka=' + b : ''].filter(Boolean).join('&'); return '#/quotes' + (q ? '?' + q : ''); };

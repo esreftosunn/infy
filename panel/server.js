@@ -466,6 +466,9 @@ const routes = [];
 const R = (m, p, h, opts = {}) => routes.push({ m, re: new RegExp('^' + p.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), h, ...opts });
 
 R('GET', '/api/health', () => ({ ok: true, time: now() }), { pub: true });
+// Arayüz sürümü: açık sekmeler yeni sürümü fark edip “Yenile” gösterir (app.js + styles.css özeti, açılışta bir kez)
+const UI_VERSION = (() => { try { const h = crypto.createHash('sha1'); for (const f of ['app.js', 'styles.css', 'index.html']) h.update(fs.readFileSync(path.join(ROOT, 'public', f))); return h.digest('hex').slice(0, 12); } catch { return String(Date.now()); } })();
+R('GET', '/api/version', () => ({ ui: UI_VERSION }), { pub: true });
 // ---------- Giriş güvenliği: deneme sınırı, iki adımlı doğrulama (TOTP), zorunlu şifre değişimi ----------
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const b32enc = (buf) => { let bits = 0, val = 0, out = ''; for (const b of buf) { val = (val << 8) | b; bits += 8; while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; } val &= (1 << bits) - 1; } if (bits > 0) out += B32[(val << (5 - bits)) & 31]; return out; };
