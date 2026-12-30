@@ -84,3 +84,8 @@ Sahip, **Güvenlik → Kullanıcılar** ekranından gerçek e-postayla kullanıc
 - Günlük yedekler `/data/backups` altında, veritabanıyla aynı diskte tutulur. Disk arızasına karşı Güvenlik ekranından yedekleri düzenli olarak indirip başka bir yerde saklayın.
 - Sohbette paylaşılan OpenAI, Gmail ve Paraşüt gizli anahtarlarını kendi panellerinden yenileyip yalnızca canlı sunucunun **Environment / Secrets** ekranına girin.
 - İleride PostgreSQL / Supabase’e geçmek isterseniz rol tabanlı RLS şeması `db/supabase_schema.sql` dosyasında hazırdır.
+
+## Cloudflare Access (panelin önünde giriş)
+- Cloudflare › Zero Trust › Access › Uygulamalar: “Infy Panel” (panel.infy.com.tr, e-posta kodu) ve “Infy Panel - herkese açık yollar” (Bypass). DNS'te `panel` kaydı **Proxied** olmalı, SSL/TLS modu **Full**; “Always Use HTTPS” kapalı kalabilir (Caddy yönlendirir, sertifika yenileme `/.well-known` Bypass'ta).
+- Sunucuda ikinci kilit: `infy-ayar CF_ACCESS_TEAM_DOMAIN` (ör. `little-salad-c567.cloudflareaccess.com`) ve `infy-ayar CF_ACCESS_AUD` (Access uygulamasının AUD etiketi). Bunlar tanımlıyken sunucunun IP'sine doğrudan gelen panel istekleri 403 alır.
+- Teklif linkleri ayrı alan adındadır (`SHARE_URL=https://teklif.infy.com.tr`, DNS only) ve Access dışındadır.

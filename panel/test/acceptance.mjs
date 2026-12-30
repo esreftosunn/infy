@@ -131,7 +131,11 @@ function mcInsights(h, f) {
   if (b === 'top_cities') return [{ name: 'creator_engaged_accounts', total_value: { value: 530, ...bd([['Istanbul, Istanbul Province', 410], ['Ankara, Ankara Province', 120]]) } }];
   return [{ name: 'total_views', total_value: { value: 900000 } }, { name: 'creator_reach', total_value: { value: 300000 } }, { name: 'account_interactions', total_value: { value: 40000 } }, { name: 'creator_engaged_accounts', total_value: { value: 25000 } }];
 }
+// Cloudflare Access sahte anahtarları (JWKS)
+const CFKEY = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }); const CFJWK = { ...CFKEY.publicKey.export({ format: 'jwk' }), kid: 'cfk1', alg: 'RS256', use: 'sig' };
+const cfJwt = (claims, key = CFKEY.privateKey, kid = 'cfk1') => { const e = (o) => Buffer.from(JSON.stringify(o)).toString('base64url'); const h = e({ alg: 'RS256', kid, typ: 'JWT' }), p = e(claims); return h + '.' + p + '.' + crypto.sign('RSA-SHA256', Buffer.from(h + '.' + p), key).toString('base64url'); };
 const metaMock = http.createServer((req, res) => {
+  if (req.url === '/cdn-cgi/access/certs') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ keys: [CFJWK] })); }
   const j = (code, d) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(d)); };
   const mu = new URL(req.url, 'http://x'); const sp = mu.searchParams; const bearer = String(req.headers.authorization || '').replace(/^Bearer /, '');
   if (mu.pathname === '/v26.0/oauth/access_token') {
@@ -2635,6 +2639,28 @@ ok('Sunucu yeniden başlatıldıktan sonra kayıtlar korundu');
     assert.equal(IGSENT.length, n0 + 2, 'uygun olmayana gönderilmez'); }
 }
 ok('Hızlı ekle: profil bağlantısından platform/kullanıcı adı, Instagram’dan ad ve takipçi (Meta: sunucu anahtarı ya da Facebook ile bağlanan sayfa), havuz alanları + fiyatlar (alış/bütçe yalnızca inf.cost), tekrar eden hesap uyarısı');
+// 25b. Cloudflare Access ikinci kilidi: panele Cloudflare'i atlayarak gelen istek JWT olmadan 403; herkese açık yollar ve geçerli JWT geçer
+{
+  const AD = '/tmp/infy-cfa-test'; fs.rmSync(AD, { recursive: true, force: true }); fs.mkdirSync(AD);
+  const env = { ...process.env, PORT: 3986, DB_FILE: AD + '/infy.db', BACKUP_DISABLED: '1', AUTO_DIGEST: '0', AI_PROVIDER: 'none', CF_ACCESS_TEAM_DOMAIN: 'deneme.cloudflareaccess.com', CF_ACCESS_AUD: 'aud-panel', CF_ACCESS_CERTS_URL: 'http://localhost:3998/cdn-cgi/access/certs' };
+  const pc = await new Promise((ok2) => { const p9 = spawn('node', ['server.js'], { env, stdio: ['ignore', 'pipe', 'inherit'] }); p9.stdout.on('data', (d) => { if (String(d).includes('http')) ok2(p9); }); });
+  try {
+    const R0 = 'http://localhost:3986'; const now9 = Math.floor(Date.now() / 1000);
+    const good = cfJwt({ aud: ['aud-panel'], email: 'esref@infy.com.tr', exp: now9 + 600, iat: now9, iss: 'https://deneme.cloudflareaccess.com' });
+    const st = async (p, h = {}) => (await fetch(R0 + p, { headers: h })).status;
+    assert.equal(await st('/'), 403, 'JWT yok'); assert.equal(await st('/api/me'), 403);
+    assert.equal(await st('/', { 'cf-access-jwt-assertion': good }), 200); assert.equal(await st('/api/me', { 'cf-access-jwt-assertion': good }), 401, 'JWT geçti, panel oturumu ister');
+    assert.equal(await st('/', { 'cf-access-jwt-assertion': cfJwt({ aud: ['baska'], exp: now9 + 600, iss: 'https://deneme.cloudflareaccess.com' }) }), 403, 'yanlış aud');
+    assert.equal(await st('/', { 'cf-access-jwt-assertion': cfJwt({ aud: ['aud-panel'], exp: now9 - 3600, iss: 'https://deneme.cloudflareaccess.com' }) }), 403, 'süresi geçmiş');
+    const other = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+    assert.equal(await st('/', { 'cf-access-jwt-assertion': cfJwt({ aud: ['aud-panel'], exp: now9 + 600, iss: 'https://deneme.cloudflareaccess.com' }, other) }), 403, 'sahte imza');
+    assert.equal(await st('/api/health'), 200); assert.equal(await st('/portal.html'), 200); assert.equal(await st('/infy-logo.png'), 200);
+    assert.equal(await st('/s/' + 'x'.repeat(32)), 404, 'paylaşım yolu Access dışı (belge yok → 404)');
+    assert.equal(await st('/api/client/abc'), 404);
+    assert.equal(await st('/api/tasks', { authorization: 'Bearer infy_gecersiz' }), 401, 'API anahtarı kendi doğrulamasına gider');
+  } finally { pc.kill(); }
+}
+ok('Cloudflare Access ikinci kilit: JWT yoksa/yanlış aud/süresi geçmiş/sahte imza → 403; geçerli JWT ve herkese açık yollar (paylaşım, portal, sağlık, logo) geçer');
 // 26. Claude API anahtarını panelden girme (yalnızca sahip, şifre onayı, önce deneme isteği, şifreli saklama, tarayıcıya dönmez)
 {
   const AD = '/tmp/infy-aikey-test'; fs.rmSync(AD, { recursive: true, force: true }); fs.mkdirSync(AD);

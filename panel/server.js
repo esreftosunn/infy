@@ -26,6 +26,7 @@ import { registerPerformance } from './lib/performance.js';
 import { registerAssistant } from './lib/assistant.js';
 import { registerMetaCreators } from './lib/meta_creators.js';
 import { registerCmMessages, CM_MSG_SCOPE } from './lib/cm_messages.js';
+import { cfAccess } from './lib/cf_access.js';
 import { registerMetaInsight } from './lib/meta_insight.js';
 import { registerWatch } from './lib/watch.js';
 import { registerAgents } from './lib/agents.js';
@@ -4411,6 +4412,7 @@ function sameOriginWrite(req) {
 // Paylaşım bağlantıları için ayrı alan adı (isteğe bağlı): SHARE_URL=https://teklif.infy.com.tr → bağlantılar bu adresle verilir
 const SHARE_HOST = (() => { try { const u = new URL(process.env.SHARE_URL || ''); return /^https?:$/.test(u.protocol) ? u.hostname.toLowerCase() : ''; } catch { return ''; } })();
 const SHARE_HOME = (process.env.SHARE_HOME_URL || 'https://infy.com.tr').trim();
+const CFA = cfAccess(); // Cloudflare Access ikinci kilit (CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD tanımlıysa)
 http.createServer(async (req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { error: 'Geçersiz adres' }); }
@@ -4424,6 +4426,8 @@ http.createServer(async (req, res) => {
       if ((req.method !== 'GET' && req.method !== 'HEAD') || !okPath) return send(res, 404, 'Bulunamadı', 'text/plain');
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     }
+    // Cloudflare Access: panel adresine Cloudflare'i atlayarak (sunucu IP'sine doğrudan) gelen istek, herkese açık yollar dışında reddedilir
+    else if (CFA.enabled && !(await CFA.check(req, url.pathname))) return send(res, 403, 'Bu panel yalnızca Cloudflare Access girişiyle açılır.', 'text/plain');
     if (/^\/s\/[A-Za-z0-9_-]{32}(\/pdf)?$/.test(url.pathname)) url.pathname = '/api' + url.pathname; // markaya özel bağlantı
     if (url.pathname.startsWith('/uploads/')) {
       const f = path.join(UPLOADS_DIR, path.basename(url.pathname));
