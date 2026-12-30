@@ -858,3 +858,5 @@ i.spin{display:inline-block;vertical-align:-2px}
 .qwdlg .row{align-items:flex-end;gap:12px}.qwdlg .row label{flex:1;min-width:0}
 .qwdlg textarea{min-height:190px;line-height:1.45}
 .qst.revize{background:#eee9f0;color:#5d4a57;border-color:#d8ccd5}
+.qwh{display:flex;align-items:center;gap:4px;font-size:12px;margin-top:4px;white-space:nowrap}.qwh input{width:auto;min-height:0}
+.qrc{font-size:11.5px;line-height:1.35;margin-top:3px}

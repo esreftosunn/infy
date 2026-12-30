@@ -112,6 +112,7 @@ db.exec(fs.readFileSync(path.join(ROOT, 'db', 'schema.sqlite.sql'), 'utf8'));
   if (!cols('shoot_plans').has('proposal_group')) db.exec('ALTER TABLE shoot_plans ADD COLUMN proposal_group TEXT'); // onaylanan PDF sunumdan açılan taslak plan
   { const qc = cols('quotes'); for (const c of ['pres_campaign', 'pres_location', 'pres_maps_url', 'pres_price_mode']) if (!qc.has(c)) db.exec(`ALTER TABLE quotes ADD COLUMN ${c} TEXT`); }
   { const qc = cols('quotes'); if (!qc.has('rejected_at')) db.exec('ALTER TABLE quotes ADD COLUMN rejected_at TEXT'); if (!qc.has('target_budget')) db.exec('ALTER TABLE quotes ADD COLUMN target_budget REAL'); if (!qc.has('revised_to')) db.exec('ALTER TABLE quotes ADD COLUMN revised_to INTEGER'); if (!qc.has('inf_sort')) db.exec('ALTER TABLE quotes ADD COLUMN inf_sort TEXT'); }
+{ const lc = cols('quote_lines'); if (!lc.has('cost_incl_wh')) db.exec('ALTER TABLE quote_lines ADD COLUMN cost_incl_wh INTEGER DEFAULT 0'); }
   // Onaylı sürümden eski bekleyen kopyalar (eski “Yeni sürüm” düğmesiyle açılanlar) kapatılır
   db.exec("UPDATE quotes SET status='revize edildi', revised_to=(SELECT a.id FROM quotes a WHERE a.opportunity_id=quotes.opportunity_id AND a.package_name=quotes.package_name AND a.status='onaylandı' AND a.version>quotes.version ORDER BY a.version DESC LIMIT 1) WHERE status IN ('taslak','gönderildi','Fiyat teyidi bekliyor') AND EXISTS (SELECT 1 FROM quotes a WHERE a.opportunity_id=quotes.opportunity_id AND a.package_name=quotes.package_name AND a.status='onaylandı' AND a.version>quotes.version)"); // teklif sunum listesi
   const ucols = cols('users');
@@ -1200,8 +1201,11 @@ R('POST', '/api/quotes/compose', ({ u, ws, body }) => {
     if (!(qty >= 1)) throw new HttpErr(400, `${i + 1}. satırda adet en az 1 olmalı`);
     if (price < 0) throw new HttpErr(400, `${i + 1}. satırda fiyat negatif olamaz`);
     const listCost = inf ? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? AND buy_price IS NOT NULL ORDER BY created_at DESC LIMIT 1', inf, l.item_type)?.buy_price : null;
-    const cost = can(u, 'inf.cost') && l.unit_cost !== undefined && l.unit_cost !== '' ? num(l.unit_cost) : listCost;
-    return { inf, item_type: l.item_type, qty, price, cost: cost || 0, note: String(l.client_note || '').slice(0, 500) };
+    const rate = inf ? PAY_METHODS[one('SELECT payment_method FROM influencers WHERE id=?', inf)?.payment_method]?.stopaj || 0 : 0;
+    const fromClient = can(u, 'inf.cost') && l.unit_cost !== undefined && l.unit_cost !== '';
+    const incl = fromClient && rate && l.cost_incl_wh ? 1 : 0; // stopaj dahil girilen tutar brüttür → net saklanır
+    const cost = fromClient ? (incl ? r2(num(l.unit_cost) * (1 - rate)) : num(l.unit_cost)) : listCost;
+    return { inf, item_type: l.item_type, qty, price, cost: cost || 0, incl, note: String(l.client_note || '').slice(0, 500) };
   });
   const pkg = String(body.package_name || 'Paket A').trim().slice(0, 80) || 'Paket A';
   const fee = num(body.service_fee_pct) ?? 0, disc = num(body.discount) ?? 0, vat = num(body.vat_pct) ?? 20;
@@ -1215,7 +1219,7 @@ R('POST', '/api/quotes/compose', ({ u, ws, body }) => {
     const v = (one('SELECT MAX(version) v FROM quotes WHERE opportunity_id=? AND package_name=?', opp.id, pkg)?.v || 0) + 1;
     const id = run('INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at,target_budget) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       ws, b.id, opp.id, slId, pkg, v, ['TRY', 'EUR', 'USD'].includes(body.currency) ? body.currency : b.currency || 'TRY', fee, disc, vat, String(body.payment_term || '30 gün'), body.valid_until || addDays(15), num(body.ad_usage_months) ?? 3, String(body.client_notes || ''), String(body.internal_notes || ''), 'taslak', u.id, now(), targetBudget(body.target_budget)).lastInsertRowid;
-    for (const l of clean) run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) VALUES(?,?,?,?,?,?,?)', id, l.inf, l.item_type, l.qty, l.price, l.cost, l.note);
+    for (const l of clean) run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note,cost_incl_wh) VALUES(?,?,?,?,?,?,?,?)', id, l.inf, l.item_type, l.qty, l.price, l.cost, l.note, l.incl);
     run("UPDATE opportunities SET stage='teklif' WHERE id=?", opp.id);
     db.exec('COMMIT');
     const zero = clean.filter((l) => !l.price).length;
@@ -1310,10 +1314,15 @@ R('PUT', '/api/quotes/:id/sort', ({ u, ws, p, body }) => {
 function writeQuoteLines(u, ws, quoteId, lines, oldById = {}) {
   for (const l of lines) if (l.influencer_id && !one('SELECT 1 FROM influencers WHERE id=? AND ws=?', +l.influencer_id, ws)) throw new HttpErr(400, 'Influencer bulunamadı');
   const byKey = new Map(Object.values(oldById).map((o) => [`${o.influencer_id || 0}|${o.item_type}`, o.unit_cost])); // aynı influencer + tür önceki satırdaki alış
+  const byKeyIncl = new Map(Object.values(oldById).map((o) => [`${o.influencer_id || 0}|${o.item_type}`, o.cost_incl_wh]));
   run('DELETE FROM quote_lines WHERE quote_id=?', quoteId);
   for (const l of lines) {
-    const cost = can(u, 'inf.cost') && l.unit_cost != null && l.unit_cost !== '' ? num(l.unit_cost) : oldById[l.id]?.unit_cost ?? byKey.get(`${l.influencer_id || 0}|${l.item_type}`) ?? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? AND buy_price IS NOT NULL ORDER BY created_at DESC', l.influencer_id, l.item_type)?.buy_price;
-    run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) VALUES(?,?,?,?,?,?,?)', quoteId, l.influencer_id || null, l.item_type, num(l.qty) || 1, num(l.unit_price) || 0, cost || 0, l.client_note || '');
+    // “Stopaj dahil”: influencer fiyatı stopaj dahil verdiyse girilen tutar brüttür → net = brüt × (1 − oran) saklanır (istisna %15, gider pusulası %10)
+    const rate = l.influencer_id ? PAY_METHODS[one('SELECT payment_method FROM influencers WHERE id=?', +l.influencer_id)?.payment_method]?.stopaj || 0 : 0;
+    const clientCost = can(u, 'inf.cost') && l.unit_cost != null && l.unit_cost !== '';
+    const incl = rate && (clientCost ? !!l.cost_incl_wh : !!(oldById[l.id]?.cost_incl_wh ?? byKeyIncl.get(`${l.influencer_id || 0}|${l.item_type}`))) ? 1 : 0;
+    const cost = clientCost ? (incl ? r2(num(l.unit_cost) * (1 - rate)) : num(l.unit_cost)) : oldById[l.id]?.unit_cost ?? byKey.get(`${l.influencer_id || 0}|${l.item_type}`) ?? one('SELECT buy_price FROM prices WHERE influencer_id=? AND item_type=? AND buy_price IS NOT NULL ORDER BY created_at DESC', l.influencer_id, l.item_type)?.buy_price;
+    run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note,cost_incl_wh) VALUES(?,?,?,?,?,?,?,?)', quoteId, l.influencer_id || null, l.item_type, num(l.qty) || 1, num(l.unit_price) || 0, cost || 0, l.client_note || '', incl);
   }
   const ms = one('SELECT inf_sort FROM quotes WHERE id=?', quoteId)?.inf_sort; if (ms) sortQuoteLines(quoteId, ms); // seçili sıralama korunur
 }
@@ -1322,7 +1331,7 @@ R('POST', '/api/quotes/:id/version', ({ u, ws, p, body }) => {
   const pkg = body.package_name || q.package_name;
   const v = (one('SELECT MAX(version) v FROM quotes WHERE opportunity_id=? AND package_name=?', q.opportunity_id, pkg).v || 0) + 1;
   const id = run('INSERT INTO quotes(ws,brand_id,opportunity_id,shortlist_id,package_name,version,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,status,created_by,created_at,target_budget,inf_sort) SELECT ws,brand_id,opportunity_id,shortlist_id,?,?,currency,service_fee_pct,discount,vat_pct,payment_term,valid_until,ad_usage_months,client_notes,internal_notes,\'taslak\',?,?,target_budget,inf_sort FROM quotes WHERE id=?', pkg, v, u.id, now(), q.id).lastInsertRowid;
-  run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note) SELECT ?,influencer_id,item_type,qty,unit_price,unit_cost,client_note FROM quote_lines WHERE quote_id=?', id, q.id);
+  run('INSERT INTO quote_lines(quote_id,influencer_id,item_type,qty,unit_price,unit_cost,client_note,cost_incl_wh) SELECT ?,influencer_id,item_type,qty,unit_price,unit_cost,client_note,cost_incl_wh FROM quote_lines WHERE quote_id=?', id, q.id);
   audit(u, ws, 'yeni sürüm', 'teklif', id, { from: q.id, version: v }); return { id };
 });
 R('POST', '/api/quotes/:id/send', ({ u, ws, p }) => { need(u, 'quote.w'); const q = owned('quotes', p.id, ws); if (['taslak', 'Fiyat teyidi bekliyor'].includes(q.status)) run("UPDATE quotes SET status='gönderildi', sent_at=? WHERE id=?", now(), q.id); audit(u, ws, 'gönder', 'teklif', q.id); return { ok: true }; });

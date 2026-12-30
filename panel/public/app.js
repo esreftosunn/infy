@@ -2227,37 +2227,50 @@ function qMatrixModel(lines) {
   for (const l of lines) { // aynı influencer + tür ikinci kez geçerse ayrı satır açılır (veri kaybolmasın)
     let r = rows.find((x) => x.inf === (l.influencer_id ?? null) && !x.cells[l.item_type]);
     if (!r) { r = { inf: l.influencer_id ?? null, name: l.influencer, photo: l.influencer_photo, handle: l.influencer_handle, pm: l.influencer_pm || '', cells: {}, notes: [] }; rows.push(r); }
-    r.cells[l.item_type] = l; if (l.client_note && !r.notes.includes(l.client_note)) r.notes.push(l.client_note);
+    r.cells[l.item_type] = l; if (l.cost_incl_wh) r.wh = true; if (l.client_note && !r.notes.includes(l.client_note)) r.notes.push(l.client_note);
   }
   return { types, rows };
 }
 // Stopajlı ödeme yönteminde (istisna %15, gider pusulası %10) birim alışın ajansa gerçek maliyeti:
 // brüt = net ÷ (1 − oran); maliyet = brüt, stopaj = brüt − net (20.000 → 23.529,41; stopaj 3.529,41)
-function costNoteHtml(pm, cost, cur = 'TRY') {
+// incl (“Stopaj dahil”): girilen tutar brüttür → temel maliyet (net) = brüt × (1 − oran), stopaj = brüt − net
+const whSplit = (pm, cost, incl) => { const r = PAYM[pm]?.stopaj || 0; const c = +cost || 0; if (!r || !(c > 0)) return { net: c, stopaj: 0, gross: c }; if (incl) { const net = rr2(c * (1 - r)); return { net, stopaj: rr2(c - net), gross: c }; } const b = payCalc(pm, c); return { net: b.net, stopaj: b.stopaj, gross: b.cost }; };
+function costNoteHtml(pm, cost, cur = 'TRY', incl = false) {
   const m = PAYM[pm]; const c = +cost || 0;
   if (!m?.stopaj || !(c > 0)) return '';
+  if (incl) { const w = whSplit(pm, c, true); return `<div class="qcx" title="${esc(m.label)}: girilen tutar stopaj dahil (brüt)"><b>Temel maliyet ${money(w.net, cur)}</b><span class="muted">+ %${Math.round(m.stopaj * 100)} stopaj ${money(w.stopaj, cur)} = ${money(w.gross, cur)} (stopaj dahil)</span></div>`; }
   const b = payCalc(pm, c);
   return `<div class="qcx" title="${esc(m.label)}: influencer’a net alış ödenir, stopajla birlikte ajansa maliyet brüt tutardır"><b>Birim maliyet ${money(b.cost, cur)}</b><span class="muted">(alış ${money(b.net, cur)} + %${Math.round(m.stopaj * 100)} stopaj ${money(b.stopaj, cur)})</span></div>`;
 }
-A.qcxUpd = (inp) => { const td = inp.closest('td'); const box = td?.querySelector('.qcxbox'); if (box) box.innerHTML = costNoteHtml(box.dataset.pm, inp.value, box.dataset.cur); };
-function qCellHtml(type, l, ed, sc, c, pm) {
-  if (!ed) return `<td class="n qc" data-type="${type}" data-id="${l?.id || ''}">${l ? `<input type="hidden" name="qty" value="${l.qty}"><input type="hidden" name="unit_price" value="${l.unit_price}"><b>${numf(l.qty)}</b> <span class="muted">× ${money(l.unit_price, c)}</span>${sc && l.unit_cost ? `<div class="muted qcost">alış ${money(l.unit_cost, c)}</div>${costNoteHtml(pm, l.unit_cost, c)}` : ''}` : '<span class="muted">—</span>'}</td>`;
-  return `<td class="n qc" data-type="${type}" data-id="${l?.id || ''}"><div class="qcin"><input name="qty" type="number" min="0" step="1" value="${l ? l.qty : ''}" placeholder="0" aria-label="${ITEMS[type]} adet" title="Adet"><span class="muted">×</span><input name="unit_price" type="number" min="0" value="${l ? l.unit_price : ''}" placeholder="Birim satış" aria-label="${ITEMS[type]} birim satış" title="Birim satış"></div>${sc ? `<label class="qcostl"><span class="muted">alış</span><input name="unit_cost" type="number" min="0" value="${l ? l.unit_cost : ''}" placeholder="fiyat listesinden" class="qcost" aria-label="${ITEMS[type]} birim alış (iç)" title="Birim alış (iç, markaya gitmez)" oninput="A.qcxUpd(this)"></label><div class="qcxbox" data-pm="${esc(pm || '')}" data-cur="${c}">${costNoteHtml(pm, l?.unit_cost, c)}</div>` : ''}</td>`;
+A.qcxUpd = (inp) => { const td = inp.closest('td'); const box = td?.querySelector('.qcxbox'); if (box) box.innerHTML = costNoteHtml(box.dataset.pm, inp.value, box.dataset.cur, td.closest('tr')?.dataset.wh === '1'); qMatrixTotals(); };
+// Satırdaki “Stopaj dahil”: o influencerın alış kutularındaki tutarlar stopaj dahil (brüt) sayılır
+A.qWh = (cb) => { const tr = cb.closest('tr'); tr.dataset.wh = cb.checked ? '1' : ''; tr.querySelectorAll('[name=unit_cost]').forEach((i) => A.qcxUpd(i)); window.QE_DIRTY = true; qMatrixTotals(); };
+function qCellHtml(type, l, ed, sc, c, pm, wh = false) {
+  const shownCost = l && l.cost_incl_wh && PAYM[pm]?.stopaj ? rr2(l.unit_cost / (1 - PAYM[pm].stopaj)) : l?.unit_cost; // stopaj dahil girildiyse kutuda brüt görünür
+  if (!ed) return `<td class="n qc" data-type="${type}" data-id="${l?.id || ''}">${l ? `<input type="hidden" name="qty" value="${l.qty}"><input type="hidden" name="unit_price" value="${l.unit_price}"><b>${numf(l.qty)}</b> <span class="muted">× ${money(l.unit_price, c)}</span>${sc && l.unit_cost ? `<div class="muted qcost">alış ${money(shownCost, c)}${l.cost_incl_wh ? ' (stopaj dahil)' : ''}</div>${costNoteHtml(pm, shownCost, c, !!l.cost_incl_wh)}` : ''}` : '<span class="muted">—</span>'}</td>`;
+  return `<td class="n qc" data-type="${type}" data-id="${l?.id || ''}"><div class="qcin"><input name="qty" type="number" min="0" step="1" value="${l ? l.qty : ''}" placeholder="0" aria-label="${ITEMS[type]} adet" title="Adet"><span class="muted">×</span><input name="unit_price" type="number" min="0" value="${l ? l.unit_price : ''}" placeholder="Birim satış" aria-label="${ITEMS[type]} birim satış" title="Birim satış"></div>${sc ? `<label class="qcostl"><span class="muted">alış</span><input name="unit_cost" type="number" min="0" step="0.01" value="${l ? shownCost : ''}" placeholder="fiyat listesinden" class="qcost" aria-label="${ITEMS[type]} birim alış (iç)" title="Birim alış (iç, markaya gitmez)" oninput="A.qcxUpd(this)"></label><div class="qcxbox" data-pm="${esc(pm || '')}" data-cur="${c}">${costNoteHtml(pm, shownCost, c, wh)}</div>` : ''}</td>`;
 }
+const qWhBox = (pm, wh, ed, sc) => !sc || !PAYM[pm]?.stopaj ? '' : ed ? `<label class="ck qwh" title="Influencer fiyatı stopaj dahil verdiyse işaretle: yazdığın alıştan stopaj ayrılır, temel maliyet ve stopaj ayrı hesaplanır"><input type="checkbox" onchange="A.qWh(this)" ${wh ? 'checked' : ''}> Stopaj dahil</label>` : wh ? '<div class="muted" style="font-size:12px">Stopaj dahil fiyat</div>' : '';
 function qMatrixHtml(q, ed, sc, c) {
   const { types, rows } = qMatrixModel(q.lines);
   const who = (r) => r.inf ? `<div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar({ name: r.name, photo_url: r.photo })}<span><a href="#/influencer/${r.inf}">${esc(r.name || '—')}</a>${r.handle ? `<div>${hlink({ handle: r.handle, platform: 'instagram' })}</div>` : ''}</span></div>` : '<span class="muted">Üreticisiz kalem</span>';
   const addable = Object.keys(ITEMS).filter((k) => !types.includes(k));
   return `<div class="scroll"><table id="ql" class="qmx" data-cur="${c}"><thead><tr><th>Üretici</th>${types.map((t) => `<th class="n" data-type="${t}">${ITEMS[t]}<div class="muted qsub">adet × birim satış${sc ? ' · alış' : ''}</div></th>`).join('')}<th class="n">Toplam</th><th>Müşteri notu</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>
-  ${rows.map((r) => `<tr data-row="1" data-inf="${r.inf ?? ''}" data-pm="${esc(r.pm || '')}"><td>${who(r)}${sc && PAYM[r.pm] ? `<div class="muted" style="font-size:12px">${esc(PAYM[r.pm].short)}</div>` : ''}</td>${types.map((t) => qCellHtml(t, r.cells[t], ed, sc, c, r.pm)).join('')}<td class="n qrt"></td><td>${ed ? `<input name="row_note" value="${esc(r.notes.join(' · '))}" aria-label="Müşteri notu">` : `<span class="muted">${esc(r.notes.join(' · ')) || '—'}</span>`}</td>${ed ? `<td><button type="button" class="btn s" onclick="A.qRowDel(this)" title="Bu üreticinin tüm kalemlerini kaldır">×</button></td>` : ''}</tr>`).join('')}
+  ${rows.map((r) => `<tr data-row="1" data-inf="${r.inf ?? ''}" data-pm="${esc(r.pm || '')}" data-wh="${r.wh ? '1' : ''}"><td>${who(r)}${sc && PAYM[r.pm] ? `<div class="muted" style="font-size:12px">${esc(PAYM[r.pm].short)}</div>` : ''}${qWhBox(r.pm, r.wh, ed, sc)}</td>${types.map((t) => qCellHtml(t, r.cells[t], ed, sc, c, r.pm, r.wh)).join('')}<td class="n qrt"></td><td>${ed ? `<input name="row_note" value="${esc(r.notes.join(' · '))}" aria-label="Müşteri notu">` : `<span class="muted">${esc(r.notes.join(' · ')) || '—'}</span>`}</td>${ed ? `<td><button type="button" class="btn s" onclick="A.qRowDel(this)" title="Bu üreticinin tüm kalemlerini kaldır">×</button></td>` : ''}</tr>`).join('')}
   </tbody><tfoot><tr class="sum"><td>Toplam</td>${types.map((t) => `<td class="n qft" data-type="${t}"></td>`).join('')}<td class="n qgt"></td><td></td>${ed ? '<td></td>' : ''}</tr></tfoot></table></div>
   ${ed ? `<div class="row" style="margin:6px 0 0"><button type="button" class="btn s" onclick="A.qAddInf()">+ Influencer ekle</button>${addable.length ? `<span id="qAddTypeW" class="row" style="margin:0;gap:6px"><select id="qAddType" aria-label="Eklenecek içerik türü">${addable.map((k) => `<option value="${k}">${ITEMS[k]}</option>`).join('')}</select><button type="button" class="btn s" onclick="A.qAddType()">+ İçerik türü sütunu</button></span>` : ''}</div>` : ''}`;
 }
 function qMatrixTotals(cur) {
   const t = $('#ql'); if (!t) return; cur = cur || t.dataset.cur; let grand = 0;
-  t.querySelectorAll('tbody tr[data-row]').forEach((tr) => { let s = 0; tr.querySelectorAll('td.qc').forEach((td) => { const r = qCellRead(td); s += r.qty * r.unit_price; }); grand += s; tr.querySelector('.qrt').textContent = s ? money(s, cur) : '—'; });
+  let cNet = 0, cWh = 0; const sc = can('inf.cost');
+  t.querySelectorAll('tbody tr[data-row]').forEach((tr) => {
+    let s = 0, n = 0, w = 0; const incl = tr.dataset.wh === '1', pm = tr.dataset.pm;
+    tr.querySelectorAll('td.qc').forEach((td) => { const r = qCellRead(td); s += r.qty * r.unit_price; if (sc && r.qty > 0 && r.unit_cost > 0) { const x = whSplit(pm, r.unit_cost, incl); n += r.qty * x.net; w += r.qty * x.stopaj; } });
+    grand += s; cNet += n; cWh += w;
+    tr.querySelector('.qrt').innerHTML = (s ? money(s, cur) : '—') + (sc && n ? `<div class="muted qrc">maliyet ${money(n, cur)}${w ? ` + stopaj ${money(w, cur)}<br><b>= ${money(n + w, cur)}</b>` : ''}</div>` : '');
+  });
   t.querySelectorAll('tfoot td.qft').forEach((ft) => { let n = 0, a = 0; t.querySelectorAll(`tbody td.qc[data-type="${ft.dataset.type}"]`).forEach((td) => { const r = qCellRead(td); n += r.qty; a += r.qty * r.unit_price; }); ft.innerHTML = n ? `<b>${numf(n)}</b> ${ITEMS[ft.dataset.type]}<div class="muted">${money(a, cur)}</div>` : '<span class="muted">—</span>'; });
-  t.querySelector('tfoot .qgt').innerHTML = `<b>${money(grand, cur)}</b><div class="muted">ara toplam</div>`;
+  t.querySelector('tfoot .qgt').innerHTML = `<b>${money(grand, cur)}</b><div class="muted">ara toplam</div>${sc && cNet ? `<div class="muted qrc">temel maliyet ${money(cNet, cur)}${cWh ? `<br>+ stopaj ${money(cWh, cur)}<br><b>toplam maliyet ${money(cNet + cWh, cur)}</b>` : ''}</div>` : ''}`;
 }
 function qCollectLines() {
   const out = [];
@@ -2265,7 +2278,7 @@ function qCollectLines() {
     const note = tr.querySelector('[name=row_note]')?.value || '';
     tr.querySelectorAll('td.qc').forEach((td) => { const r = qCellRead(td); if (r.qty <= 0) return;
       const l = { id: td.dataset.id ? +td.dataset.id : undefined, influencer_id: tr.dataset.inf ? +tr.dataset.inf : null, item_type: td.dataset.type, qty: r.qty, unit_price: r.unit_price, client_note: note };
-      const ce = td.querySelector('[name=unit_cost]'); if (ce && ce.value !== '') l.unit_cost = r.unit_cost; out.push(l); }); // alış boşsa sunucu eski/fiyat listesindeki alışı kullanır
+      const ce = td.querySelector('[name=unit_cost]'); if (ce && ce.value !== '') { l.unit_cost = r.unit_cost; l.cost_incl_wh = tr.dataset.wh === '1' ? 1 : 0; } out.push(l); }); // alış boşsa sunucu eski/fiyat listesindeki alışı kullanır
   });
   return out;
 }
@@ -2297,7 +2310,7 @@ A.qAddInf = async () => {
     for (const iid of sel) {
       const i = pool.find((x) => x.id === iid); const h = i.accounts?.find((a) => a.platform === 'instagram')?.handle || i.accounts?.[0]?.handle;
       const x = document.createElement('tbody');
-      x.innerHTML = `<tr data-row="1" data-inf="${i.id}" data-pm="${esc(i.payment_method || '')}"><td><div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar(i)}<span><a href="#/influencer/${i.id}">${esc(i.name)}</a>${h ? `<div>${hlink({ handle: h, platform: 'instagram' })}</div>` : ''}<div class="pill">yeni</div></span></div></td>${types.map((t) => qCellHtml(t, null, true, sc, cur, i.payment_method)).join('')}<td class="n qrt"></td><td><input name="row_note" value="" aria-label="Müşteri notu"></td><td><button type="button" class="btn s" onclick="A.qRowDel(this)" title="Bu üreticinin tüm kalemlerini kaldır">×</button></td></tr>`;
+      x.innerHTML = `<tr data-row="1" data-inf="${i.id}" data-pm="${esc(i.payment_method || '')}" data-wh=""><td><div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${avatar(i)}<span><a href="#/influencer/${i.id}">${esc(i.name)}</a>${h ? `<div>${hlink({ handle: h, platform: 'instagram' })}</div>` : ''}<div class="pill">yeni</div></span></div>${sc && PAYM[i.payment_method] ? `<div class="muted" style="font-size:12px">${esc(PAYM[i.payment_method].short)}</div>` : ''}${qWhBox(i.payment_method, false, true, sc)}</td>${types.map((t) => qCellHtml(t, null, true, sc, cur, i.payment_method)).join('')}<td class="n qrt"></td><td><input name="row_note" value="" aria-label="Müşteri notu"></td><td><button type="button" class="btn s" onclick="A.qRowDel(this)" title="Bu üreticinin tüm kalemlerini kaldır">×</button></td></tr>`;
       tb.querySelector('tbody').appendChild(x.querySelector('tr'));
     }
     close(); qTbUpdate(); toast(`${sel.size} influencer eklendi; adet ve birim satışı girip kaydet`);
@@ -4196,8 +4209,8 @@ let QC = null; // oluşturucu durumu
 const qcTotals = () => {
   const sub = QC.lines.reduce((a, l) => a + (+l.qty || 0) * (+l.unit_price || 0), 0);
   const fee = sub * (+QC.service_fee_pct || 0) / 100; const net = sub + fee - (+QC.discount || 0); const vat = net * (+QC.vat_pct || 0) / 100;
-  let cost = QC.showCost ? QC.lines.reduce((a, l) => a + (+l.qty || 0) * (+l.unit_cost || 0), 0) : null;
-  let wh = 0; if (QC.showCost) { const per = {}; for (const l of QC.lines) if (l.influencer_id) per[l.influencer_id] = (per[l.influencer_id] || 0) + (+l.qty || 0) * (+l.unit_cost || 0); for (const [id, a] of Object.entries(per)) wh += payExtra(QC.infs.find((x) => x.id === +id)?.payment_method, a); cost += wh; }
+  let cost = QC.showCost ? QC.lines.reduce((a, l) => a + (+l.qty || 0) * qcNet(l), 0) : null;
+  let wh = 0; if (QC.showCost) { const per = {}; for (const l of QC.lines) if (l.influencer_id) per[l.influencer_id] = (per[l.influencer_id] || 0) + (+l.qty || 0) * qcNet(l); for (const [id, a] of Object.entries(per)) wh += payExtra(QC.infs.find((x) => x.id === +id)?.payment_method, a); cost += wh; }
   return { sub, fee, net, vat, total: net + vat, cost, wh };
 };
 const qcPrice = (inf, type, field) => inf?.prices?.find((p) => p.item_type === type && (!field || +p[field] > 0)) || null; // field: o alanı dolu en yeni satır (satışsız/alışsız fiyat satırı olabilir)
@@ -4256,7 +4269,7 @@ function renderComposer() {
     <td><select onchange="A.qcL(${i},'item_type',this.value)">${Object.entries(ITEMS).map(([k, v]) => `<option value="${k}" ${k === l.item_type ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
     <td class="n"><input type="number" min="1" value="${l.qty}" style="width:64px" oninput="A.qcL(${i},'qty',+this.value)"></td>
     <td class="n"><input type="number" min="0" step="100" value="${l.unit_price}" style="width:120px;${!+l.unit_price ? 'border-color:#e0a1ac' : ''}" oninput="A.qcL(${i},'unit_price',+this.value)">${!+l.unit_price ? '<div class="muted" style="color:#b0162f">fiyat listesinde yok</div>' : l.sale_src ? `<div class="muted">${esc(l.sale_src)}</div>` : ''}</td>
-    ${QC.showCost ? `<td class="n"><input type="number" min="0" step="100" value="${l.unit_cost ?? ''}" style="width:110px" oninput="A.qcL(${i},'unit_cost',+this.value)">${l.cost_src && l.cost_src !== 'fiyat listesi' ? `<div class="muted">${esc(l.cost_src)}</div>` : ''}<div id="qcx${i}">${costNoteHtml(qcPm(l), l.unit_cost, cur)}</div></td>` : ''}
+    ${QC.showCost ? `<td class="n"><input type="number" min="0" step="100" value="${l.unit_cost ?? ''}" style="width:110px" oninput="A.qcL(${i},'unit_cost',+this.value)">${l.cost_src && l.cost_src !== 'fiyat listesi' ? `<div class="muted">${esc(l.cost_src)}</div>` : ''}${PAYM[qcPm(l)]?.stopaj ? `<label class="ck qwh" title="Influencer fiyatı stopaj dahil verdiyse işaretle: yazdığın alıştan stopaj ayrılır"><input type="checkbox" ${l.cost_incl_wh ? 'checked' : ''} onchange="A.qcWh(${i},this.checked)"> Stopaj dahil</label>` : ''}<div id="qcx${i}">${costNoteHtml(qcPm(l), l.unit_cost, cur, !!l.cost_incl_wh)}</div></td>` : ''}
     <td class="n" id="qclt${i}">${money((+l.qty || 0) * (+l.unit_price || 0), cur)}</td>
     <td><button class="btn s" title="Satırı sil" onclick="A.qcDel(${i})">Sil</button></td></tr>`).join('')}</table></div>
   <div class="row"><button class="btn s" onclick="A.qcAddLine()">Satır ekle (ör. reklam kullanım hakkı)</button></div>
@@ -4302,7 +4315,7 @@ function qcListHtml(list) {
 // Maliyet kırılımı (inf.cost): temel maliyet (influencer'a net alış), gider pusulası ve istisna stopajları, toplu maliyet, toplu bütçeden kâr
 function qcCostBreak() {
   const per = {}; let general = 0;
-  for (const l of QC.lines) { const a = (+l.qty || 0) * (+l.unit_cost || 0); if (l.influencer_id) per[l.influencer_id] = (per[l.influencer_id] || 0) + a; else general += a; }
+  for (const l of QC.lines) { const a = (+l.qty || 0) * qcNet(l); if (l.influencer_id) per[l.influencer_id] = (per[l.influencer_id] || 0) + a; else general += a; }
   const R = { base: general, gp: 0, gpN: 0, ist: 0, istN: 0, fat: 0, fatN: 0, eld: 0, eldN: 0, unk: [], noCost: [] };
   for (const [id, a] of Object.entries(per)) {
     const inf = QC.infs.find((x) => x.id === +id); const m = inf?.payment_method; R.base += a;
@@ -4346,7 +4359,10 @@ A.qcLogoUrl = async () => { const v = prompt('Logo görselinin ya da markanın w
 A.qcF = (k, v, mode) => { QC[k] = v; if (mode === 'r') renderComposer(); else if (mode === 't') A.qcTot(); };
 A.qcType = (k, v) => { QC.types[k] = Math.max(0, +v || 0); const s = document.querySelector('.qcsel'); if (s) s.innerHTML = qcSelHtml(); A.qcList(); };
 const qcPm = (l) => l.influencer_id ? QC.infs.find((x) => x.id === l.influencer_id)?.payment_method : null;
-A.qcL = (i, k, v) => { QC.lines[i][k] = v; if (k === 'unit_cost') { const x = $('#qcx' + i); if (x) x.innerHTML = costNoteHtml(qcPm(QC.lines[i]), v, QC.currency); } A.qcTot(); };
+// Teklif oluşturucuda net alış: “Stopaj dahil” işaretli satırda girilen tutar brüttür
+const qcNet = (l) => l.cost_incl_wh ? whSplit(qcPm(l), l.unit_cost, true).net : (+l.unit_cost || 0);
+A.qcL = (i, k, v) => { QC.lines[i][k] = v; if (k === 'unit_cost') { const x = $('#qcx' + i); if (x) x.innerHTML = costNoteHtml(qcPm(QC.lines[i]), v, QC.currency, !!QC.lines[i].cost_incl_wh); } A.qcTot(); };
+A.qcWh = (i, on) => { QC.lines[i].cost_incl_wh = on ? 1 : 0; const x = $('#qcx' + i); if (x) x.innerHTML = costNoteHtml(qcPm(QC.lines[i]), QC.lines[i].unit_cost, QC.currency, on); A.qcTot(); };
 A.qcDel = (i) => { QC.lines.splice(i, 1); renderComposer(); };
 A.quoteToProposal = async (id, btn) => {
   btn.disabled = true; btn.textContent = 'Hazırlanıyor…';

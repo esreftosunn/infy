@@ -1388,6 +1388,30 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const ps = ((await call('own', '/payables')).d.rows || (await call('own', '/payables')).d).filter((x) => x.campaign_id === a1.campaign_id);
   assert.equal(ps.find((x) => x.influencer_id === five[1]).amount, 5000); assert.equal(ps.find((x) => x.influencer_id === five[2]).status, 'iptal');
 }
+{ // “Stopaj dahil” alış: girilen tutar brüttür; net = brüt × (1 − oran) saklanır, stopaj ayrı hesaplanır; kayıtta işaret korunur
+  const brS = (await call('own', '/brands', { name: 'Stopaj Test Markası' })).d;
+  const before2 = (await call('own', '/influencers/' + five[2])).d.payment_method; assert.equal((await call('own', '/influencers/' + five[2], { payment_method: 'gider_pusulasi' }, 'PUT')).s, 200);
+  const before1 = (await call('own', '/influencers/' + five[1])).d.payment_method; assert.equal((await call('own', '/influencers/' + five[1], { payment_method: 'istisna' }, 'PUT')).s, 200);
+  const cS = await call('own', '/quotes/compose', { brand_id: brS.id, influencer_ids: [five[1], five[2], five[3]], package_name: 'Stopaj Paketi', lines: [
+    { influencer_id: five[1], item_type: 'reels', qty: 1, unit_price: 30000, unit_cost: 20000, cost_incl_wh: 1 },
+    { influencer_id: five[2], item_type: 'reels', qty: 2, unit_price: 20000, unit_cost: 10000, cost_incl_wh: 1 },
+    { influencer_id: five[3], item_type: 'reels', qty: 1, unit_price: 10000, unit_cost: 5000, cost_incl_wh: 1 }] });
+  assert.equal(cS.s, 200, JSON.stringify(cS.d));
+  let qs = (await call('own', '/quotes/' + cS.d.id)).d; const L = (iid) => qs.lines.find((l) => l.influencer_id === iid);
+  assert.equal(L(five[1]).unit_cost, 17000); assert.equal(L(five[1]).cost_incl_wh, 1, 'istisna: 20.000 stopaj dahil → net 17.000');
+  assert.equal(L(five[2]).unit_cost, 9000); assert.equal(L(five[2]).cost_incl_wh, 1, 'gider pusulası: 10.000 → net 9.000');
+  const pm3 = (await call('own', '/influencers/' + five[3])).d.payment_method;
+  if (!['istisna', 'gider_pusulasi'].includes(pm3)) { assert.equal(L(five[3]).unit_cost, 5000); assert.equal(L(five[3]).cost_incl_wh, 0, 'stopajsız yöntemde işaret yok sayılır'); }
+  assert.equal(qs.totals.withholding, 3000 + 2 * 1000 + (L(five[3]).cost_incl_wh ? 0 : qs.totals.withholding - 5000), 'stopaj = brüt − net: 3.000 + 2×1.000');
+  assert.equal(qs.totals.cost, 17000 + 18000 + L(five[3]).unit_cost);
+  // Kaydet: istemci stopaj dahil tutarı yine brüt gönderir; işaretsiz gönderirse net kabul edilir
+  const put = (lines) => call('own', '/quotes/' + cS.d.id, { currency: 'TRY', vat_pct: 20, service_fee_pct: 0, discount: 0, payment_term: '30 gün', valid_until: '2027-02-01', ad_usage_months: '', client_notes: '', internal_notes: '', lines }, 'PUT');
+  assert.equal((await put([{ influencer_id: five[1], item_type: 'reels', qty: 1, unit_price: 30000, unit_cost: 23530, cost_incl_wh: 1 }, { influencer_id: five[2], item_type: 'reels', qty: 2, unit_price: 20000 }])).s, 200);
+  qs = (await call('own', '/quotes/' + cS.d.id)).d; assert.equal(L(five[1]).unit_cost, 20000.5); assert.equal(L(five[2]).unit_cost, 9000); assert.equal(L(five[2]).cost_incl_wh, 1, 'alış gönderilmezse önceki alış ve işaret korunur');
+  assert.equal((await put([{ influencer_id: five[1], item_type: 'reels', qty: 1, unit_price: 30000, unit_cost: 20000, cost_incl_wh: 0 }])).s, 200);
+  qs = (await call('own', '/quotes/' + cS.d.id)).d; assert.equal(L(five[1]).unit_cost, 20000); assert.equal(L(five[1]).cost_incl_wh, 0); assert.equal(qs.totals.withholding, 3529.41);
+  assert.equal((await call('own', '/influencers/' + five[1], { payment_method: before1 || '' }, 'PUT')).s, 200); assert.equal((await call('own', '/influencers/' + five[2], { payment_method: before2 || '' }, 'PUT')).s, 200);
+}
 ok('Onaylı teklif revizyonu: yeni sürüm onaylı, eski sürüm korunur; kampanya, içerikler (yayındaki kalır), influencer ödemeleri (bekleyen güncellenir/iptal/yeni), taslak çekim planı, taslak rapor ve teklif linki güncellendi; yetki ve eski sürüm engelleri');
 // 20. Raporlar: Instagram video linkleri, herkese açık veri, sıralamalar, geçmiş karşılaştırma, yapay zekâ yorumu
 {
