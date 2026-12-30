@@ -317,7 +317,7 @@ export function registerMetaCreators(ctx) {
     const state = crypto.randomBytes(32).toString('base64url');
     run('INSERT INTO oauth_states(state,provider,user_id,ws,code_verifier,created_at) VALUES(?,?,?,?,?,?)', state, 'meta', u.id, ws, null, Date.now());
     const qs = new URLSearchParams({ client_id: c.appId, redirect_uri: c.redirectUri, state, response_type: 'code' });
-    if (c.configId) qs.set('config_id', c.configId); else qs.set('scope', [...META_CM_SCOPES, ...META_MSG_SCOPES].join(','));
+    if (c.configId) qs.set('config_id', c.configId); else qs.set('scope', [...META_CM_SCOPES, ...META_MSG_SCOPES, 'instagram_creator_marketplace_messaging'].join(','));
     return { url: `${c.dialog}?${qs}`, redirect_uri: c.redirectUri };
   });
   R('GET', '/api/integrations/meta/callback', async ({ query }) => {

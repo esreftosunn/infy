@@ -883,9 +883,22 @@ A.infoCanva = async (id, btn) => {
 function shareList(list, W) {
   if (!list.length) return '';
   return `<div class="card"><h3 style="margin-top:0">Gönderilen bağlantılar</h3><table><tr><th>Belge</th><th>Oluşturma</th><th>Geçerlilik</th><th class="n">Açılma</th><th></th></tr>
-    ${list.map((x) => `<tr><td>${esc(x.kind)}${x.opts?.mode ? ` <span class="muted">· ${esc(QL_MODES[x.opts.mode] || x.opts.mode)}</span>` : ''}</td><td class="muted">${esc(new Date(x.created_at).toLocaleDateString('tr-TR'))}</td><td class="muted">${esc(new Date(x.expires_at).toLocaleDateString('tr-TR'))}</td><td class="n">${x.views || 0}${x.last_viewed_at ? `<div class="muted">son: ${esc(new Date(x.last_viewed_at).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div>` : ''}</td>
-    <td class="nw"><button class="btn s" onclick='A.copyLink(${jsAttr(x.url)})'>Kopyala</button> <a class="btn s" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">Aç</a>${W ? ` <button class="btn s" onclick='A.shareRevoke(${jsAttr(x.token)})'>İptal et</button>` : ''}</td></tr>`).join('')}</table></div>`;
+    ${list.map((x) => `<tr><td>${esc(x.kind)}${x.opts?.mode ? ` <span class="muted">· ${esc(QL_MODES[x.opts.mode] || x.opts.mode)}</span>` : ''}</td><td class="muted">${esc(new Date(x.created_at).toLocaleDateString('tr-TR'))}</td><td class="muted">${esc(new Date(x.expires_at).toLocaleDateString('tr-TR'))}</td><td class="n"><button type="button" class="linkbtn" onclick='A.shareViews(${jsAttr(x.token)})' title="Açılma geçmişi">${x.views || 0}</button>${x.pdf_downloads ? `<div class="muted">${x.pdf_downloads} PDF indirme</div>` : ''}${x.last_viewed_at ? `<div class="muted">son: ${esc(new Date(x.last_viewed_at).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div>` : ''}</td>
+    <td class="nw"><button class="btn s" onclick='A.copyLink(${jsAttr(x.url)})'>Kopyala</button> <a class="btn s" href="${esc(safeUrl(x.url + '?onizle=1'))}" target="_blank" rel="noopener" title="Önizleme olarak açılır; açılma sayısına eklenmez">Aç</a>${W ? ` <button class="btn s" onclick='A.shareRevoke(${jsAttr(x.token)})'>İptal et</button>` : ''}</td></tr>`).join('')}</table></div>`;
 }
+A.shareViews = async (token) => {
+  const d = await api('/shares/' + encodeURIComponent(token) + '/views');
+  document.querySelector('.dlgwrap')?.remove();
+  const w = document.createElement('div'); w.className = 'dlgwrap';
+  const when = (t) => new Date(t).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const real = d.rows.filter((r) => !r.bot);
+  w.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="svT" style="max-width:520px"><h3 id="svT" style="margin-top:0">Açılma geçmişi</h3>
+    <div class="kpi"><div>Açılma<b>${d.views}</b></div><div>Farklı cihaz<b>${d.visitors}</b></div><div>PDF indirme<b>${d.pdf}</b></div></div>
+    <p class="muted">Panelden “Aç” ile yapılan önizlemeler ve WhatsApp / e-posta bağlantı önizlemeleri sayılmaz${d.previews ? ` (${d.previews} önizleme ayrıldı)` : ''}. Bağlantı açıldığında zil simgesine bildirim düşer.</p>
+    ${real.length ? `<div class="scroll" style="max-height:320px"><table><tr><th>Zaman</th><th>Ne</th><th>Cihaz</th><th>Ziyaretçi</th></tr>${real.map((r) => `<tr><td>${esc(when(r.at))}</td><td>${r.what === 'pdf' ? 'PDF indirdi' : 'Sayfayı açtı'}</td><td>${esc(r.device || '')}</td><td class="muted">#${esc(String(r.visitor || '').slice(0, 5))}</td></tr>`).join('')}</table></div>` : '<p class="muted">Henüz açılmadı.</p>'}
+    <div class="row"><button class="btn" id="svClose">Kapat</button></div></div>`;
+  document.body.appendChild(w); const close = () => w.remove(); w.onclick = (e) => { if (e.target === w) close(); }; w.querySelector('#svClose').onclick = close;
+};
 A.copyLink = async (url) => { try { await navigator.clipboard.writeText(url); toast('Bağlantı kopyalandı'); } catch { prompt('Bağlantıyı kopyalayın', url); } };
 A.shareRevoke = async (token) => { if (!confirm('Bağlantı iptal edilsin mi? Markada açık olsa bile bir daha açılmaz.')) return; await api('/shares/' + token, { method: 'DELETE' }); toast('Bağlantı iptal edildi'); document.querySelector('.dlgwrap')?.remove(); route(); };
 A.docShare = async (kind, refId, opts = {}, title = '') => {
@@ -896,7 +909,7 @@ A.docShare = async (kind, refId, opts = {}, title = '') => {
   w.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT"><h3 id="dlgT" style="margin-top:0">Markaya özel bağlantı</h3>
     <p class="muted" style="margin-top:0">${esc(title)} — bağlantıyı açan kişi yalnızca bu belgeyi görür ve “PDF indir” ile indirebilir. ${esc(new Date(r.expires_at).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' }))} tarihine kadar geçerli; plan ya da teklif değişirse bağlantıda güncel hali görünür.${r.reused ? ' Bu belge için daha önce oluşturulan bağlantı kullanılıyor.' : ''}</p>
     <div class="row"><input readonly id="dlgUrl" class="grow" value="${esc(r.url)}" aria-label="Bağlantı"><button class="btn p" id="dlgCopy">Kopyala</button></div>
-    <div class="row"><a class="btn s" href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener">Aç</a><a class="btn s" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp’a aktar</a><a class="btn s" href="mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(msg)}">E-postaya aktar</a><span class="grow"></span><button class="btn s" id="dlgRev">Bağlantıyı iptal et</button><button class="btn s" id="dlgClose">Kapat</button></div></div>`;
+    <div class="row"><a class="btn s" href="${esc(safeUrl(r.url + '?onizle=1'))}" target="_blank" rel="noopener" title="Önizleme: açılma sayısına eklenmez">Aç</a><a class="btn s" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp’a aktar</a><a class="btn s" href="mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(msg)}">E-postaya aktar</a><span class="grow"></span><button class="btn s" id="dlgRev">Bağlantıyı iptal et</button><button class="btn s" id="dlgClose">Kapat</button></div></div>`;
   document.body.appendChild(w);
   const close = () => { w.remove(); document.removeEventListener('keydown', esc_); route(); };
   const esc_ = (e) => { if (e.key === 'Escape') close(); };
@@ -1793,6 +1806,7 @@ async function influencer(id, sub) {
   ${infTabs(i.id, '')}
   ${i.accounts.some((a) => a.platform === 'instagram') ? `<div class="card igref"><div class="grow">${i.accounts.filter((a) => a.platform === 'instagram').map((a) => `<div><b>@${esc(a.handle)}</b> · ${numf(a.followers)} takipçi${a.avg_views != null ? ` · ort. izlenme ${numf(a.avg_views)}${manOf(a).avg_views ? ' <span class="pill">elle</span>' : ''}` : ''}${a.er != null ? ` · ER %${String(a.er).replace('.', ',')}${manOf(a).er ? ' <span class="pill">elle</span>' : ''}` : ''}${a.metric_updated ? ` <span class="muted">· ${esc(a.metric_source || 'kaynak yok')} · ${esc(parseD(a.metric_updated).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' }))}</span>` : ''}</div>`).join('')}<div class="muted" id="igRefMsg"></div></div>${can('inf.w') ? `<button class="btn s" id="igRefF" onclick="A.igRefresh(${i.id},'followers')">↻ Takipçiyi güncelle</button><button class="btn s" id="igRefP" onclick="A.igRefresh(${i.id},'photo')">↻ Fotoğrafı güncelle</button>` : ''}</div>` : ''}
   ${metaProfileCard(i, metaS)}
+  ${can('inf.w') && i.accounts.some((a) => a.platform === 'instagram') ? `<div class="card" id="cmCard"><b>Creator Marketplace mesajı</b> <span class="muted">yükleniyor…</span></div>` : ''}
   ${i.blacklisted ? `<div class="warn"><b>Kara listede.</b> ${esc(i.blacklist_reason || '')} Teklif ve kısa listelere eklenirken uyarı verilir.</div>` : ''}
   <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">${scorecardCard(sc)}${perfCard(perfR.rows[i.id])}</div>
   <form class="card form" id="ie">${['name:Ad', 'city:Şehir', 'language:Dil', 'manager:Menajer', 'contact_email:E-posta', 'contact_phone:Telefon', 'portfolio:Portfolyo linki', 'availability:Müsaitlik', 'audience:Hedef kitle özeti', 'audience_source:Kitle verisi kaynağı'].map((s) => { const [k, t] = s.split(':'); return `<label>${t}<input name="${k}" value="${esc(i[k] || '')}"></label>`; }).join('')}
@@ -1844,7 +1858,32 @@ async function influencer(id, sub) {
   };
   $('#ac') && ($('#ac').onsubmit = async (e) => { e.preventDefault(); await api(`/influencers/${id}/accounts`, { body: formData(e.target) }); route(); });
   $('#pf') && ($('#pf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); if (!(+f.sell_price > 0) && !(+f.buy_price > 0)) return toast(showCost ? 'Alış ya da satış fiyatından en az birini gir' : 'Satış fiyatını gir'); await api(`/influencers/${id}/prices`, { body: f }); route(); });
+  if ($('#cmCard')) A.cmLoad(i.id);
 }
+// ---------- Creator Marketplace mesajı (Meta; tek tek, onaylı) ----------
+const CM_TPL = (name) => `Merhaba ${name || ''}, ben Infy Influencer Agency’den Eşref. Yeme-içme ve yaşam markalarıyla iş birlikleri yürütüyoruz; içeriklerini çok beğendik. Önümüzdeki dönemdeki bir kampanyamız için seninle çalışmak isteriz. Uygunsan fiyat ve müsaitlik bilgini paylaşabilir misin?`.replace(/\s+,/, ',');
+A.cmLoad = async (iid) => {
+  const el = $('#cmCard'); if (!el) return;
+  let d; try { d = await api(`/influencers/${iid}/cm-message`); } catch (e) { el.innerHTML = `<b>Creator Marketplace mesajı</b><p class="muted">${esc(e.message)}</p>`; return; }
+  const when = (t) => new Date(t).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const name = (document.querySelector('main h1')?.textContent || '').trim().split(/\s+/)[0];
+  el.innerHTML = `<div class="row" style="margin:0"><b class="grow">Creator Marketplace mesajı</b>${d.handle ? `<span class="muted">@${esc(d.handle)}</span>` : ''}</div>
+    <p class="muted" style="margin:6px 0">Mesaj içerik üreticisinin Instagram’daki <b>İş ortaklığı</b> klasörüne Infy hesabından gider. Yalnızca tek tek ve onayınla gönderilir; yanıt gelmeden aynı kişiye 30 günde en çok 2 mesaj (bu kişi: ${d.sent_30d}/2), günde en çok ${d.daily_cap} kişiye ilk mesaj (bugün ${d.today}).</p>
+    ${d.hint ? `<div class="warn">${esc(d.hint)}</div>` : `<textarea id="cmText" rows="4" maxlength="1000" style="width:100%">${esc(CM_TPL(name))}</textarea>
+    <div class="row"><button type="button" class="btn s" onclick="A.cmCheck(${iid},this)">Uygunluğu kontrol et</button><button type="button" class="btn s p" onclick="A.cmSend(${iid},this)" ${d.sent_30d >= 2 ? 'disabled title="30 günlük sınır doldu"' : ''}>Gönder…</button><button type="button" class="btn s" onclick="A.cmThread(${iid},this)">Yanıtları göster</button><span id="cmMsg" class="muted"></span></div><div id="cmThread"></div>`}
+    ${d.history.length ? `<details style="margin-top:8px"><summary>Gönderilenler (${d.history.length})</summary><table><tr><th>Zaman</th><th>Mesaj</th><th>Durum</th><th>Gönderen</th></tr>${d.history.map((h) => `<tr><td class="nw">${esc(when(h.created_at))}</td><td>${esc(h.text)}</td><td>${h.status === 'gonderildi' ? '<span class="pill g">gönderildi</span>' : `<span class="pill r">hata</span><div class="muted">${esc(h.error || '')}</div>`}</td><td>${esc(h.sent_by_name || '')}</td></tr>`).join('')}</table></details>` : ''}`;
+};
+A.cmCheck = async (iid, b) => { b.disabled = true; try { const r = await api(`/influencers/${iid}/cm-message/check`, { body: {} }); $('#cmMsg').textContent = r.eligible ? `✓ @${r.handle} Creator Marketplace mesajı alabiliyor` : r.reason; } finally { b.disabled = false; } };
+A.cmSend = async (iid, b) => {
+  const text = ($('#cmText')?.value || '').trim(); if (text.length < 10) return toast('Mesaj çok kısa');
+  if (!confirm(`Bu mesaj Instagram’da İş ortaklığı klasörüne gönderilecek:\n\n${text}\n\nGönderilsin mi?`)) return;
+  b.disabled = true; try { await api(`/influencers/${iid}/cm-message`, { body: { text, confirm: true } }); toast('Mesaj gönderildi'); A.cmLoad(iid); } finally { b.disabled = false; }
+};
+A.cmThread = async (iid, b) => {
+  b.disabled = true; try { const r = await api(`/influencers/${iid}/cm-thread`); const el = $('#cmThread'); if (!el) return;
+    el.innerHTML = r.messages?.length ? `<div class="card" style="margin:8px 0 0;max-height:280px;overflow:auto">${r.messages.map((m) => `<div style="margin:4px 0;text-align:${m.from_me ? 'right' : 'left'}"><span class="pill ${m.from_me ? '' : 'g'}">${m.from_me ? 'Infy' : 'Üretici'}</span> ${esc(m.text)} <span class="muted">${esc(new Date(m.at).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span></div>`).join('')}</div>` : `<p class="muted">${esc(r.hint || 'İş ortaklığı klasöründe bu kişiyle konuşma yok.')}</p>`;
+  } finally { b.disabled = false; }
+};
 A.folSet = async (accId, el) => {
   const raw = el.value.trim(); const m = /^([\d.,]+)\s*([kKmM])?$/.exec(raw.replace(/\s/g, ''));
   let n = null;
@@ -3946,7 +3985,7 @@ const PAYROWS = {};
 function payablesTable(rows, { showCampaign = true } = {}) {
   const w = can('finance.w'); for (const r of rows) PAYROWS[r.id] = r;
   return `<div class="scroll"><table><tr><th>Üretici</th>${showCampaign ? '<th>Kampanya</th>' : ''}<th class="n">Tutar (net)</th><th>Ödeme yöntemi</th><th>Vade</th><th>Belge</th><th>Durum</th><th></th></tr>
-  ${rows.map((p) => `<tr><td>${esc(p.influencer)}</td>${showCampaign ? `<td><a href="#/campaign/${p.campaign_id}/finance">${esc(p.brand)} · ${esc(p.campaign)}</a></td>` : ''}<td class="n">${money(p.amount, p.currency)}${p.breakdown && p.breakdown.bank_out !== p.amount ? `<div class="muted">hesaptan çıkacak ${money(p.breakdown.bank_out, p.currency)}</div>` : ''}${p.breakdown?.bank_withholding ? `<div class="muted">stopajı banka keser ${money(p.breakdown.bank_withholding, p.currency)}</div>` : ''}${p.breakdown?.to_state ? `<div class="muted">muhtasar/KDV ile ${money(p.breakdown.to_state, p.currency)}</div>` : ''}${p.parasut_tx_ext ? '<div><span class="pill g">Paraşüt’te</span></div>' : ''}</td>
+  ${rows.map((p) => `<tr><td>${esc(p.influencer)}${p.status === 'bekliyor' && (p.pm_missing || p.doc_missing) ? `<div>${p.pm_missing ? '<span class="pill r">ödeme yöntemi yok</span> ' : ''}${p.doc_missing ? '<span class="pill w">belge eksik</span>' : ''}</div>` : ''}</td>${showCampaign ? `<td><a href="#/campaign/${p.campaign_id}/finance">${esc(p.brand)} · ${esc(p.campaign)}</a></td>` : ''}<td class="n">${money(p.amount, p.currency)}${p.breakdown && p.breakdown.bank_out !== p.amount ? `<div class="muted">hesaptan çıkacak ${money(p.breakdown.bank_out, p.currency)}</div>` : ''}${p.breakdown?.bank_withholding ? `<div class="muted">stopajı banka keser ${money(p.breakdown.bank_withholding, p.currency)}</div>` : ''}${p.breakdown?.to_state ? `<div class="muted">muhtasar/KDV ile ${money(p.breakdown.to_state, p.currency)}</div>` : ''}${p.parasut_tx_ext ? '<div><span class="pill g">Paraşüt’te</span></div>' : ''}</td>
   <td>${w && p.status === 'bekliyor' ? `<select onchange="A.payUpd(${p.id},{payment_method:this.value},true)" aria-label="Ödeme yöntemi"><option value="">— yöntem —</option>${Object.entries(PAYM).map(([k, v]) => `<option value="${k}" ${k === p.payment_method ? 'selected' : ''}>${v.short}</option>`).join('')}</select>` : esc(PAYM[p.payment_method]?.short || '—')}</td>
   <td>${w && p.status === 'bekliyor' ? `<input type="date" value="${esc(p.due_date || '')}" onchange="A.payUpd(${p.id},{due_date:this.value})">` : esc(p.due_date || '—')}${p.overdue ? ' <span class="pill r">gecikti</span>' : ''}</td>
   <td>${w && p.status === 'bekliyor' ? `<select onchange="A.payUpd(${p.id},{doc_type:this.value})">${Object.entries(PDOC_TR).map(([k, v]) => `<option value="${k}" ${k === p.doc_type ? 'selected' : ''}>${v}</option>`).join('')}</select> <label><input type="checkbox" ${p.doc_received ? 'checked' : ''} onchange="A.payUpd(${p.id},{doc_received:this.checked})"> geldi</label> <input placeholder="belge no" size="9" value="${esc(p.doc_no || '')}" onchange="A.payUpd(${p.id},{doc_no:this.value})">` : `${PDOC_TR[p.doc_type]}${p.doc_no ? ' · ' + esc(p.doc_no) : ''}`}${p.doc_missing ? ' <span class="pill w">belge yok</span>' : ''}</td>
@@ -3954,11 +3993,23 @@ function payablesTable(rows, { showCampaign = true } = {}) {
   <td>${w && p.status === 'bekliyor' ? `<button class="btn s p" onclick="A.payDo(${p.id},${p.doc_missing ? 1 : 0})">Ödendi</button><button class="btn s" onclick="A.payUpd(${p.id},{status:'iptal'},true)">İptal</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="8" class="muted">Kayıt yok</td></tr>`}</table></div>`;
 }
 async function payablesPage(_id, _sub, qs = {}) {
-  const d = await api('/payables' + (qs.status ? '?status=' + qs.status : ''));
-  const f = (k, t) => `<a class="btn s ${qs.status === k || (!qs.status && !k) ? 'p' : ''}" href="#/payables${k ? '?status=' + k : ''}">${t}</a>`;
+  if (qs.view === 'hafta') return payablesWeekPage();
+  const d = await api('/payables' + (qs.status || qs.warn ? '?' + new URLSearchParams({ ...(qs.status ? { status: qs.status } : {}), ...(qs.warn ? { warn: qs.warn } : {}) }) : ''));
+  const f = (k, t) => `<a class="btn s ${!qs.warn && (qs.status === k || (!qs.status && !k)) ? 'p' : ''}" href="#/payables${k ? '?status=' + k : ''}">${t}</a>`;
+  const fw = (k, t) => `<a class="btn s ${qs.warn === k ? 'p' : ''}" href="#/payables?warn=${k}">${t}</a>`;
   shell('payables', `<h1>Influencer ödemeleri</h1><p class="muted">Teklif “Onaylandı” yapılınca teklifteki influencer alışları buraya “bekliyor” olarak kendiliğinden düşer (eski kampanyalar için Finans sekmesindeki “Tekliften ödenecekleri oluştur”). Kasa ve Bankalar eşitlenince, Paraşüt’te o influencerın kullanıcı adı ya da ad soyadıyla aynı tutarda bir ödeme çıkışı varsa kayıt “Ödendi” olur; belgesi gelmemişse “belge eksik” uyarısı kalır. Ödeme yapıldığında influencer’a giden tutar ve vergi dairesine ödenecek stopaj/tevkifat ayrı fiilî ödeme kayıtları olarak finansa işlenir; beklenen brüt kâr değişmez. Tutar influencer’ın istediği net tutardır; ödeme yöntemi influencer profilinden gelir.</p>
   <div class="kpi">${Object.entries(d.totals).map(([c, t]) => `<div>Bekleyen (${c})<b>${money(t.bekliyor, c)}</b></div><div>Geciken (${c})<b>${money(t.geciken, c)}</b></div><div>Ödenen (${c})<b>${money(t.odendi, c)}</b></div>${t.vergi_bekliyor ? `<div>Bekleyen stopaj/tevkifat (${c})<b>${money(t.vergi_bekliyor, c)}</b><span class="muted">vergi dairesine</span></div>` : ''}`).join('') || '<div>Kayıt yok<b>—</b></div>'}<div>Belgesi gelmeyen<b>${d.doc_missing}</b></div></div>
-  <div class="row">${f('', 'Tümü')}${f('bekliyor', 'Bekleyen')}${f('odendi', 'Ödenen')}${f('iptal', 'İptal')}</div>${payablesTable(d.rows)}`);
+  <div class="row"><a class="btn s" href="#/payables?view=hafta">Haftalık liste</a>${f('', 'Tümü')}${f('bekliyor', 'Bekleyen')}${f('odendi', 'Ödenen')}${f('iptal', 'İptal')}${fw('belge', 'Belgesi eksik')}${fw('yontem', 'Ödeme yöntemi yok')}</div>${payablesTable(d.rows)}`);
+}
+// Haftalık ödeme listesi: vadeye göre gruplar, her grupta hesaptan çıkacak toplam ve uyarı sayıları
+async function payablesWeekPage() {
+  const d = await api('/payables/weekly');
+  const dt = (x) => new Date(x + 'T00:00:00').toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
+  const tot = (t) => Object.entries(t).map(([c, v]) => money(v, c)).join(' + ') || '—';
+  shell('payables', `<h1>Haftalık ödeme listesi</h1><p class="muted">Bu hafta: ${esc(dt(d.week.start))} – ${esc(dt(d.week.end))}. Bekleyen ${d.pending} ödeme vadeye göre gruplandı; tutarlar hesaptan çıkacak tutardır (stopaj/tevkifat düşülmüş). Her pazartesi sabah bu liste zil simgesine bildirim olarak da düşer.</p>
+  <div class="kpi">${d.groups.slice(0, 3).map((g) => `<div>${esc(g.label)} (${g.rows.length})<b>${tot(g.totals)}</b></div>`).join('')}<div>Belgesi eksik<b>${d.doc_missing}</b><a class="muted" href="#/payables?warn=belge">listele</a></div><div>Ödeme yöntemi yok<b>${d.pm_missing}</b><a class="muted" href="#/payables?warn=yontem">listele</a></div></div>
+  <div class="row"><a class="btn s p" href="#/payables?view=hafta">Haftalık liste</a><a class="btn s" href="#/payables">Tümü</a><a class="btn s" href="#/payables?warn=belge">Belgesi eksik</a><a class="btn s" href="#/payables?warn=yontem">Ödeme yöntemi yok</a></div>
+  ${d.groups.filter((g) => g.rows.length).map((g) => `<h2>${esc(g.label)} <span class="muted" style="font-size:14px;font-weight:500">${g.rows.length} ödeme · ${tot(g.totals)}${g.doc_missing ? ` · ${g.doc_missing} belge eksik` : ''}${g.pm_missing ? ` · ${g.pm_missing} yöntem yok` : ''}</span></h2>${payablesTable(g.rows)}`).join('') || '<p class="muted">Bekleyen ödeme yok.</p>'}`);
 }
 A.payUpd = async (id, patch, reload) => { await api('/payables/' + id, { method: 'PUT', body: patch }); toast('Güncellendi'); if (reload || patch.doc_received !== undefined || patch.doc_type) route(); };
 // "Ödendi": tarih, Paraşüt hesabı ve açıklama sorulur; istenirse ödeme Paraşüt'e para çıkışı olarak işlenir

@@ -537,6 +537,6 @@ ${pg.map((r) => `<tr><td>${fmtN(r.followers)}</td><td>${handleCell(r)}</td>${r.d
   });
   // Markaya özel bağlantılar
   const shareCheck = (u, ws, id, read) => { if (!read) needW(u); owned('shoot_plans', id, ws); };
-  ctx.shareKind?.('shoot_plan', { label: 'çekim planı', check: shareCheck, render: (ws, id, o) => planHtml(ws, { plan_id: id }, o) });
+  ctx.shareKind?.('shoot_plan', { label: 'çekim planı', link: (id) => '#/shoot-plan/' + id, check: shareCheck, render: (ws, id, o) => planHtml(ws, { plan_id: id }, o) });
   ctx.shareKind?.('shoot_info', { label: 'çekim bilgisi', check: shareCheck, render: (ws, id, o) => infoDoc(ws, id, o) });
 }

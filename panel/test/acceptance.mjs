@@ -143,7 +143,7 @@ const metaMock = http.createServer((req, res) => {
   if (bearer === 'long-user-tok') {
     if (/^\/v26\.0\/1234567890\/insights$/.test(mu.pathname)) return j(200, { data: [{ campaign_name: 'Anadolu Sofrası Reklam', spend: '1500.50', impressions: '200000', reach: '90000', clicks: '2500', account_currency: 'TRY', date_start: '2026-11-01', date_stop: '2026-11-20' }] });
     if (mu.pathname === '/v26.0/me') return j(200, { id: 'u1', name: 'Eşref Test' });
-    if (mu.pathname === '/v26.0/me/permissions') return j(200, { data: ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management', 'instagram_manage_insights', 'pages_read_engagement'].map((permission) => ({ permission, status: 'granted' })) });
+    if (mu.pathname === '/v26.0/me/permissions') return j(200, { data: ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management', 'instagram_manage_insights', 'pages_read_engagement', 'instagram_creator_marketplace_messaging'].map((permission) => ({ permission, status: 'granted' })) });
     if (mu.pathname === '/v26.0/me/accounts') return j(200, { data: [{ id: 'p0', name: 'Kişisel', access_token: 'x-tok' }, { id: 'p1', name: 'Infy', access_token: 'page-tok', instagram_business_account: { id: '17841499999', username: 'infyagency' } }] });
   }
   if (mu.pathname === '/v26.0/17841499999/creator_marketplace_creators') {
@@ -153,6 +153,7 @@ const metaMock = http.createServer((req, res) => {
     const f = sp.get('fields') || ''; const h = sp.get('username');
     if (h === 'yasak') return j(403, { error: { message: 'Permissions error', code: 10 } });
     if (h === 'gorunmez' || h === 'markax') return j(400, { error: { message: 'User not visible', code: 100 } });
+    if (h && f === 'messaging_id') return j(200, { data: h === 'cmyok' ? [] : [{ messaging_id: 'MSG_' + h }] });
     if (h) {
       if (f.startsWith('insights.')) return j(200, { data: [{ id: MC_CREATORS[h]?.id, insights: { data: mcInsights(h, f) } }] });
       return j(200, { data: MC_CREATORS[h] ? [MC_CREATORS[h]] : [] });
@@ -163,6 +164,8 @@ const metaMock = http.createServer((req, res) => {
   }
   // Business Discovery, Facebook ile bağlanan sayfanın anahtarıyla (META_ACCESS_TOKEN yokken yedek yol)
   // Instagram mesajlaşma (Messenger Platform) + yorumlar
+  if (bearer === 'page-tok' && mu.pathname === '/v26.0/p1/conversations' && sp.get('folder') === 'partnership') return j(200, { data: [{ id: 'pconv1', updated_time: new Date().toISOString(), participants: { data: [{ username: 'infyagency', id: '17841499999' }, { username: 'sayfaile', id: 'MSG_sayfaile' }] } }] });
+  if (bearer === 'page-tok' && mu.pathname === '/v26.0/pconv1/messages') return j(200, { data: [{ id: 'pm2', created_time: '2026-12-30T10:05:00+0000', from: { username: 'sayfaile', id: 'MSG_sayfaile' }, message: 'Merhaba, fiyatımı iletiyorum' }, { id: 'pm1', created_time: '2026-12-30T10:00:00+0000', from: { username: 'infyagency', id: '17841499999' }, message: 'Merhaba, kampanya için yazıyoruz.' }] });
   if (bearer === 'page-tok' && mu.pathname === '/v26.0/p1/conversations') {
     const t = (h) => new Date(Date.now() - h * 36e5).toISOString();
     return j(200, { data: [
@@ -555,7 +558,14 @@ ok('Çekim takvimi: ekle/düzenle/sil, toplu çekim planı (satır satır, payla
     const qd2 = (await call('own', '/quotes/' + qid)).d; const fmtq = (n) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: qd2.currency || 'TRY', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(n);
     for (const c of costs) { const sells = (qd2.lines || []).map((l) => l.unit_price); if (!sells.includes(c)) assert.ok(!wv.includes(fmtq(c)), 'alış fiyatı linkte yok: ' + c); }
     assert.ok(wv2.includes('Toplu satış bütçesi') && !wv2.includes('<small>KDV hariç</small></div>') && wv2.includes('Özel koşul') && !wv2.includes('Proje boyunca'), 'toplu görünümde influencer fiyatı yok, toplu bütçe ve kendi koşulları');
-    assert.ok(!/<script/i.test(wv)); }
+    assert.ok(!/<script/i.test(wv));
+    // Açılma takibi: ilk açılış bildirim düşer; WhatsApp önizleme botu ve panelden ?onizle=1 sayılmaz; PDF indirme ayrı sayılır
+    const vw0 = (await call('own', `/shares/${wl.d.token}/views`)).d; assert.equal(vw0.views, 1); assert.equal(vw0.rows[0].what, 'web');
+    const nb = (await call('own', '/notifications')).d.items.filter((n) => n.kind === 'bag_acildi' && n.ref_id === qid); assert.ok(nb.length >= 1 && nb[0].link === '#/quote/' + qid && /Teklif linki açıldı/.test(nb[0].title), JSON.stringify(nb[0]));
+    await fetch(`${ROOT}/s/${wl.d.token}`, { headers: { 'user-agent': 'WhatsApp/2.23.20.0' } }); await getRaw(`${ROOT}/s/${wl.d.token}?onizle=1`); await getRaw(`${ROOT}/s/${wl.d.token}`);
+    const vw1 = (await call('own', `/shares/${wl.d.token}/views`)).d; assert.equal(vw1.views, 2, 'bot ve iç önizleme sayılmaz'); assert.equal(vw1.previews, 1);
+    assert.equal((await call('own', '/notifications')).d.items.filter((n) => n.kind === 'bag_acildi' && n.ref_id === qid).length, nb.length, 'aynı kişinin 2 saat içindeki tekrar açılışı yeni bildirim üretmez');
+    const sl = (await call('own', `/shares?kind=quote_web&ref_id=${qid}`)).d.find((x) => x.token === wl.d.token); assert.equal(sl.views, 2); }
   { // Influencer sırası: satırlar seçilen ölçüte göre yeniden yazılır; teklif linki ve sunum listesi aynı sırayı izler, kayıtta korunur
     const names = async () => { const L = (await call('own', '/quotes/' + qid)).d.lines; return [...new Set(L.filter((l) => l.influencer_id).map((l) => l.influencer_id))]; };
     const infAll = (await call('own', '/influencers')).d; const nm = (id) => infAll.find((x) => x.id === id).name; const fol = (id) => { const ac = infAll.find((x) => x.id === id).accounts; const ig = ac.filter((a) => a.platform === 'instagram'); return Math.max(...(ig.length ? ig : ac).map((a) => a.followers || 0)); }; // sıralama Instagram hesabını esas alır
@@ -928,7 +938,14 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('fin', '/payables', { campaign_id: camp, influencer_id: five[1], amount: 100, currency: 'EUR' })).s, 400);
   const cf = (await call('fin', '/campaigns/' + camp)).d.finance; assert.equal(cf.gross_profit, 60000); assert.equal(cf.paid_out, 24000);
   pay = (await call('fin', '/payables')).d; assert.equal(pay.totals.TRY.odendi, 24000); assert.equal(pay.totals.TRY.bekliyor, 96000);
-  ok('Influencer ödemeleri: tekliften 5 kayıt (120.000 TL), tekrar üretimde mükerrer yok, belgesiz ödeme engellendi, ödeme sonrası brüt kâr 60.000 TL kaldı, PM göremiyor');
+  { // Haftalık ödeme listesi: vadeye göre gruplar, belge eksik / ödeme yöntemi yok uyarıları ve süzgeçleri
+    assert.equal((await call('pm', '/payables/weekly')).s, 403);
+    const wk = (await call('fin', '/payables/weekly')).d; assert.equal(wk.groups.length, 5); assert.equal(wk.pending, pay.rows.filter((r) => r.status === 'bekliyor').length);
+    assert.equal(wk.groups.reduce((a, g) => a + g.rows.length, 0), wk.pending); assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(wk.week.start) && new Date(wk.week.start + 'T00:00:00Z').getUTCDay() === 1, 'hafta pazartesi başlar');
+    assert.equal(wk.doc_missing, wk.groups.reduce((a, g) => a + g.doc_missing, 0)); assert.equal(wk.pm_missing, pay.rows.filter((r) => r.pm_missing).length);
+    const fb = (await call('fin', '/payables?warn=belge')).d; assert.ok(fb.rows.length && fb.rows.every((r) => r.doc_missing));
+    const fy = (await call('fin', '/payables?warn=yontem')).d; assert.ok(fy.rows.every((r) => r.pm_missing)); }
+  ok('Influencer ödemeleri: tekliften 5 kayıt (120.000 TL), tekrar üretimde mükerrer yok, belgesiz ödeme engellendi, ödeme sonrası brüt kâr 60.000 TL kaldı, PM göremiyor; haftalık liste ve uyarılar');
 
   // 12b. Ödeme yöntemi ve vergi hesabı (net tutardan brütleştirme)
   { let b = payBreakdown('istisna', 20000); assert.equal(b.gross, 23529.41); assert.equal(b.stopaj, 3529.41); assert.equal(b.to_influencer, 20000); assert.equal(b.cost, 23529.41); assert.equal(b.bank_out, 23529.41); assert.equal(b.to_state, 0);
@@ -2590,6 +2607,22 @@ ok('Sunucu yeniden başlatıldıktan sonra kayıtlar korundu');
   // Meta Ads harcaması da META_ACCESS_TOKEN olmadan, Meta bağlantısının kullanıcı anahtarıyla eşitlenir
   { const mst = (await call('fin', `/campaigns/${camp}/meta`)).d; assert.equal(mst.configured, true); assert.equal(mst.via_connection, true);
     const msy = await call('fin', `/campaigns/${camp}/meta/sync`, {}); assert.equal(msy.s, 200, JSON.stringify(msy.d)); assert.equal(msy.d.totals.spend, 1500.5); }
+  // Creator Marketplace mesajı: tek tek, açık onayla, İş ortaklığı klasörüne; 30 günde 2 mesaj sınırı; uygun olmayan üretici
+  { const iid = sr2.id; const T1 = 'Merhaba, kampanyamız için seninle çalışmak isteriz.';
+    const st = (await call('own', `/influencers/${iid}/cm-message`)).d; assert.equal(st.granted, true, JSON.stringify(st)); assert.equal(st.handle, 'sayfaile'); assert.equal(st.sent_30d, 0);
+    assert.equal((await call('own', `/influencers/${iid}/cm-message`, { text: T1 })).s, 400, 'onaysız gönderilmez');
+    assert.equal((await call('own', `/influencers/${iid}/cm-message/check`, {})).d.eligible, true);
+    const n0 = IGSENT.length; const s1 = await call('own', `/influencers/${iid}/cm-message`, { text: T1, confirm: true }); assert.equal(s1.s, 200, JSON.stringify(s1.d));
+    assert.equal(IGSENT[n0].folder, 'partnership'); assert.equal(IGSENT[n0].recipient.id, 'MSG_sayfaile'); assert.equal(IGSENT[n0].message.text, T1);
+    assert.equal((await call('own', `/influencers/${iid}/cm-message`, { text: T1, confirm: true })).s, 409, 'aynı mesaj tekrar gitmez');
+    assert.equal((await call('own', `/influencers/${iid}/cm-message`, { text: T1 + ' Fiyatını paylaşır mısın?', confirm: true })).s, 200);
+    const s3 = await call('own', `/influencers/${iid}/cm-message`, { text: 'Üçüncü mesaj denemesi burada.', confirm: true }); assert.equal(s3.s, 409); assert.match(s3.d.error, /30 günde en çok 2/);
+    assert.equal(IGSENT.length, n0 + 2);
+    const th = (await call('own', `/influencers/${iid}/cm-thread`)).d; assert.equal(th.messages.length, 2); assert.equal(th.messages[1].from_me, false); assert.match(th.messages[1].text, /fiyatımı/);
+    const ny = await call('own', '/influencers', { name: 'CM Yok', handle: 'cmyok' }); assert.equal(ny.s, 200, JSON.stringify(ny.d));
+    assert.equal((await call('own', `/influencers/${ny.d.id}/cm-message/check`, {})).d.eligible, false);
+    assert.equal((await call('own', `/influencers/${ny.d.id}/cm-message`, { text: T1, confirm: true })).s, 409);
+    assert.equal(IGSENT.length, n0 + 2, 'uygun olmayana gönderilmez'); }
 }
 ok('Hızlı ekle: profil bağlantısından platform/kullanıcı adı, Instagram’dan ad ve takipçi (Meta: sunucu anahtarı ya da Facebook ile bağlanan sayfa), havuz alanları + fiyatlar (alış/bütçe yalnızca inf.cost), tekrar eden hesap uyarısı');
 // 26. Claude API anahtarını panelden girme (yalnızca sahip, şifre onayı, önce deneme isteği, şifreli saklama, tarayıcıya dönmez)

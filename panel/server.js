@@ -25,6 +25,7 @@ import { registerProfit } from './lib/profit.js';
 import { registerPerformance } from './lib/performance.js';
 import { registerAssistant } from './lib/assistant.js';
 import { registerMetaCreators } from './lib/meta_creators.js';
+import { registerCmMessages, CM_MSG_SCOPE } from './lib/cm_messages.js';
 import { registerMetaInsight } from './lib/meta_insight.js';
 import { registerWatch } from './lib/watch.js';
 import { registerAgents } from './lib/agents.js';
@@ -2592,7 +2593,7 @@ R('POST', '/api/applications/import-site', async ({ u, ws }) => {
 
 R('GET', '/api/notifications', ({ u, ws }) => {
   const rows = all(`SELECT n.*, r.read_at FROM notifications n LEFT JOIN notification_reads r ON r.notification_id=n.id AND r.user_id=? WHERE n.ws=? ORDER BY n.id DESC LIMIT 200`, u.id, ws)
-    .filter((n) => !n.kind?.startsWith('app_') || appPerm(u, n.kind.slice(4), false));
+    .filter((n) => (!n.kind?.startsWith('app_') || appPerm(u, n.kind.slice(4), false)) && (n.kind !== 'odeme_haftalik' || can(u, 'inf.cost')));
   return { unread: rows.filter((n) => !n.read_at).length, items: rows.slice(0, 40) };
 });
 R('POST', '/api/notifications/read', ({ u, ws, body }) => {
@@ -4308,7 +4309,7 @@ R('POST', '/api/client/:token/deliverables/:id/decision', ({ p, body }) => {
 }, { pub: true });
 
 // ---------- Kampanya sonrası özellikler (lib/features.js) ----------
-const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, logError, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
+const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, logError, notify, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
 registerFeatures(FEAT);
 registerShares({ ...FEAT, CSP_SHARE, shareTo: FEAT }); // FEAT.shareKind: markaya özel bağlantılar (/s/<token>)
 { const CASH = registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll }); FEAT.parasutCashOut = CASH.cashOut; FEAT.cashSync = CASH.cashSync; }
@@ -4365,7 +4366,7 @@ const FININS = registerFinanceInsights({ ...FEAT });
 registerProfit({ ...FEAT });
 registerPerformance(FEAT); // FEAT.influencerPerformance
 const METACM = registerMetaCreators({ ...FEAT, encryptToken, decryptToken, safeFetchImage, sniffImage, UPLOADS_DIR, PORT });
-FEAT.metaGraph = METACM.metaGraph; FEAT.metaDiscoveryWs = METACM.metaDiscoveryWs; // Meta Ads harcama eşitleme, bağlantı anahtarıyla
+FEAT.metaGraph = METACM.metaGraph; FEAT.metaDiscoveryWs = METACM.metaDiscoveryWs; registerCmMessages({ ...FEAT, METACM }); // Creator Marketplace mesajı (tek tek, onaylı) // Meta Ads harcama eşitleme, bağlantı anahtarıyla
 registerMetaInsight({ ...FEAT }); // Meta verisinden iş birliği değerlendirmesi (sinyaller + yapay zekâ yorumu)
 registerWatch({ ...FEAT, METACM, parseProfileLink, safeFetchImage }); // Satış › Marka / profil inceleme
 const AGENTX = registerAgents({ ...FEAT, FININS, quoteInvoicePlan, postParasutSalesInvoice, METACM }); // Sanal Yönetim (ajan masası)

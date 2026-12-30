@@ -101,7 +101,7 @@ export function registerFeatures(ctx) {
     need(u, 'inf.cost');
     const t = today();
     let rows = all(`SELECT p.*, i.name influencer, c.name campaign, c.currency campaign_currency, b.name brand FROM influencer_payables p JOIN campaigns c ON c.id=p.campaign_id JOIN brands b ON b.id=c.brand_id LEFT JOIN influencers i ON i.id=p.influencer_id WHERE p.ws=? ORDER BY CASE p.status WHEN 'bekliyor' THEN 0 WHEN 'odendi' THEN 1 ELSE 2 END, COALESCE(p.due_date,'9999'), p.id`, ws)
-      .map((p) => ({ ...p, breakdown: payBreakdown(p.payment_method, p.amount), overdue: p.status === 'bekliyor' && p.due_date && p.due_date < t, doc_missing: p.status === 'bekliyor' && !p.doc_received && p.doc_type !== 'yok' }));
+      .map((p) => ({ ...p, breakdown: payBreakdown(p.payment_method, p.amount), overdue: p.status === 'bekliyor' && p.due_date && p.due_date < t, doc_missing: p.status === 'bekliyor' && !p.doc_received && p.doc_type !== 'yok', pm_missing: p.status === 'bekliyor' && !p.payment_method }));
     if (query.status) rows = rows.filter((r) => r.status === query.status);
     if (query.campaign_id) rows = rows.filter((r) => r.campaign_id === +query.campaign_id);
     const totals = {};
@@ -111,8 +111,40 @@ export function registerFeatures(ctx) {
       if (r.overdue) totals[k].geciken = r2(totals[k].geciken + r.amount);
       if (r.status === 'bekliyor') { totals[k].vergi_bekliyor = r2((totals[k].vergi_bekliyor || 0) + r.breakdown.to_state); totals[k].odenecek_bekliyor = r2((totals[k].odenecek_bekliyor || 0) + r.breakdown.bank_out); }
     }
-    return { rows, totals, doc_missing: rows.filter((r) => r.doc_missing).length };
+    if (query.warn === 'belge') rows = rows.filter((r) => r.doc_missing);
+    if (query.warn === 'yontem') rows = rows.filter((r) => r.pm_missing);
+    return { rows, totals, doc_missing: rows.filter((r) => r.doc_missing).length, pm_missing: rows.filter((r) => r.pm_missing).length };
   });
+  // Haftalık ödeme listesi: bekleyen ödemeler vadeye göre Gecikmiş / Bu hafta / Gelecek hafta / Daha sonra / Vadesiz; her satırda belge ve ödeme yöntemi uyarısı
+  const trDay = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10); // İstanbul (UTC+3) günü
+  const weekStart = (d) => { const wd = (new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7; return shiftDate(d, -wd); }; // pazartesi
+  function weeklyPayables(ws) {
+    const t = trDay(); const w0 = weekStart(t); const w1 = shiftDate(w0, 7); const w2 = shiftDate(w0, 14);
+    const rows = all(`SELECT p.*, i.name influencer, c.name campaign, b.name brand FROM influencer_payables p JOIN campaigns c ON c.id=p.campaign_id JOIN brands b ON b.id=c.brand_id LEFT JOIN influencers i ON i.id=p.influencer_id WHERE p.ws=? AND p.status='bekliyor' ORDER BY COALESCE(p.due_date,'9999'), p.id`, ws)
+      .map((p) => ({ ...p, breakdown: payBreakdown(p.payment_method, p.amount), overdue: !!(p.due_date && p.due_date < t), doc_missing: !p.doc_received && p.doc_type !== 'yok', pm_missing: !p.payment_method }));
+    const G = [['gecikmis', 'Gecikmiş', (d) => d && d < t], ['bu_hafta', 'Bu hafta', (d) => d && d >= t && d < w1], ['gelecek_hafta', 'Gelecek hafta', (d) => d && d >= w1 && d < w2], ['sonra', 'Daha sonra', (d) => d && d >= w2], ['vadesiz', 'Vadesi girilmemiş', (d) => !d]];
+    const groups = G.map(([key, label, f]) => { const r = rows.filter((x) => f(x.due_date)); const tot = {}; for (const x of r) tot[x.currency] = r2((tot[x.currency] || 0) + (x.breakdown?.bank_out ?? x.amount)); return { key, label, rows: r, totals: tot, doc_missing: r.filter((x) => x.doc_missing).length, pm_missing: r.filter((x) => x.pm_missing).length }; });
+    return { week: { start: w0, end: shiftDate(w1, -1), today: t }, groups, doc_missing: rows.filter((x) => x.doc_missing).length, pm_missing: rows.filter((x) => x.pm_missing).length, pending: rows.length };
+  }
+  R('GET', '/api/payables/weekly', ({ u, ws }) => { need(u, 'inf.cost'); return weeklyPayables(ws); });
+  // Her pazartesi 09:00'dan sonra (İstanbul) bu haftanın ödeme listesi bildirimi — hafta başına bir kez, yalnızca alış yetkisi olanlara görünür
+  function weeklyPayNotice(force) {
+    const t = trDay(); const hr = new Date(Date.now() + 3 * 3600_000).getUTCHours();
+    if (!force && (new Date(t + 'T00:00:00Z').getUTCDay() !== 1 || hr < 9)) return 0;
+    const ref = +weekStart(t).replace(/-/g, ''); let n = 0;
+    for (const { ws } of all("SELECT DISTINCT ws FROM influencer_payables WHERE status='bekliyor'")) {
+      if (one("SELECT id FROM notifications WHERE ws=? AND kind='odeme_haftalik' AND ref_id=?", ws, ref)) continue;
+      const w = weeklyPayables(ws); const due = [...w.groups[0].rows, ...w.groups[1].rows]; if (!due.length && !w.doc_missing && !w.pm_missing) continue;
+      const tot = {}; for (const x of due) tot[x.currency] = r2((tot[x.currency] || 0) + (x.breakdown?.bank_out ?? x.amount));
+      const parts = [`${due.length} ödeme (gecikmiş + bu hafta): ${Object.entries(tot).map(([c, v]) => money(v, c)).join(' + ') || '—'}`];
+      if (w.doc_missing) parts.push(`${w.doc_missing} ödemede belge eksik`); if (w.pm_missing) parts.push(`${w.pm_missing} ödemede ödeme yöntemi yok`);
+      ctx.notify?.(ws, 'odeme_haftalik', `Bu haftanın ödeme listesi (${w.week.start} – ${w.week.end})`, parts.join(' · '), '#/payables?view=hafta', ref); n++;
+    }
+    return n;
+  }
+  ctx.weeklyPayNotice = weeklyPayNotice;
+  setTimeout(() => { try { weeklyPayNotice(); } catch { /* bildirim bir sonraki saatte denenir */ } }, 5000).unref?.();
+  setInterval(() => { try { weeklyPayNotice(); } catch { /* sonraki saat */ } }, 3600_000).unref();
   R('POST', '/api/campaigns/:id/payables/generate', ({ u, ws, p, body }) => { need(u, 'finance.w'); need(u, 'inf.cost'); return genQuotePayables(u, ws, p.id, body || {}); });
   // Onaylı tekliften influencer ödemeleri (teklif onayında otomatik de çağrılır; UNIQUE ile tekrar etmez, alış yetkisi gerekmez çünkü tutar sunucuda hesaplanır)
   function genQuotePayables(u, ws, campaignId, body) {

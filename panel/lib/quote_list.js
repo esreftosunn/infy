@@ -136,7 +136,7 @@ ${q.client_notes ? `<div class="note">${esc(q.client_notes)}</div>` : ''}
     return { __pdf: pdf, filename: fileName(title) };
   });
   ctx.shareKind?.('quote_list', {
-    label: 'teklif', opts: (o) => ({ mode: PRICE_MODES[o?.mode] ? o.mode : 'satir_toplam' }),
+    label: 'teklif', link: (id) => '#/quote/' + id, opts: (o) => ({ mode: PRICE_MODES[o?.mode] ? o.mode : 'satir_toplam' }),
     check: (u, ws, id, read) => { if (!read) need(u, 'quote.w'); owned('quotes', id, ws); },
     render: (ws, id, o) => listHtml(ws, id, o),
   });

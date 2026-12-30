@@ -28,7 +28,7 @@ export function registerShares(ctx) {
   out.shareKind = (kind, def) => { KINDS[kind] = def; };
   // Markaya giden bağlantı: SHARE_URL tanımlıysa ayrı alan adı (panel adresi bağlantıda görünmez), yoksa APP_URL
   const appUrl = (req) => { for (const k of ['SHARE_URL', 'APP_URL']) { const a = (process.env[k] || '').trim().replace(/\/$/, ''); if (/^https?:\/\//.test(a)) return a; } const h = req?.headers?.host; return h ? `http://${h}` : ''; };
-  const pub = (s, req) => ({ token: s.token, url: `${appUrl(req)}/s/${s.token}`, created_at: s.created_at, expires_at: s.expires_at, views: s.views || 0, last_viewed_at: s.last_viewed_at, opts: JSON.parse(s.opts || '{}') });
+  const pub = (s, req) => ({ token: s.token, url: `${appUrl(req)}/s/${s.token}`, created_at: s.created_at, expires_at: s.expires_at, views: s.views || 0, last_viewed_at: s.last_viewed_at, pdf_downloads: one("SELECT COUNT(*) n FROM doc_share_views WHERE token=? AND what='pdf' AND bot=0", s.token)?.n || 0, opts: JSON.parse(s.opts || '{}') });
   const kindOf = (k) => { const d = KINDS[k]; if (!d) throw new HttpErr(400, 'Bilinmeyen belge türü'); return d; };
   const active = (ws, kind, refId) => all("SELECT * FROM doc_shares WHERE ws=? AND kind=? AND ref_id=? AND revoked=0 AND expires_at>? ORDER BY created_at DESC", ws, kind, refId, now());
 
@@ -79,15 +79,46 @@ export function registerShares(ctx) {
     return s;
   };
   const docOf = (s, viewer) => { try { return KINDS[s.kind].render(s.ws, s.ref_id, { ...JSON.parse(s.opts || '{}'), viewer }); } catch (e) { if (e.code === 404 || e.code === 400) throw new HttpErr(404, 'Bu belge artık paylaşılmıyor'); throw e; } };
-  R('GET', '/api/s/:token', ({ p }) => {
+  // ---- Açılma takibi: kim/ne zaman (ziyaretçi = IP+tarayıcı özetinin karması; IP saklanmaz), bağlantı önizleme botları ve panelden "Aç" sayılmaz ----
+  run(`CREATE TABLE IF NOT EXISTS doc_share_views(id INTEGER PRIMARY KEY, token TEXT NOT NULL, ws INTEGER NOT NULL, at TEXT NOT NULL, what TEXT DEFAULT 'web', visitor TEXT, device TEXT, bot INTEGER DEFAULT 0)`);
+  run('CREATE INDEX IF NOT EXISTS doc_share_views_tok ON doc_share_views(token, at)');
+  const BOT_RE = /bot|crawl|spider|preview|facebookexternalhit|meta-externalagent|whatsapp|telegram|slack|discord|skype|linkedin|embedly|pinterest|twitter|curl|wget|python|node-fetch|undici|headless|lighthouse/i;
+  const SALT = process.env.SESSION_SECRET || process.env.TOKEN_KEY || 'infy-share-views';
+  const deviceOf = (ua) => /ipad|tablet/i.test(ua) ? 'tablet' : /mobi|iphone|android/i.test(ua) ? 'mobil' : 'bilgisayar';
+  function recordView(s, req, what, d) {
+    const ua = String(req?.headers?.['user-agent'] || '').slice(0, 300);
+    const bot = !ua || BOT_RE.test(ua);
+    const ip = String(req?.headers?.['cf-connecting-ip'] || req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || '').split(',')[0].trim();
+    const visitor = crypto.createHash('sha256').update(SALT + '|' + ip + '|' + ua).digest('hex').slice(0, 12);
+    const t = now();
+    const prev = bot ? null : one('SELECT at FROM doc_share_views WHERE token=? AND bot=0 ORDER BY id DESC LIMIT 1', s.token);
+    run('INSERT INTO doc_share_views(token,ws,at,what,visitor,device,bot) VALUES(?,?,?,?,?,?,?)', s.token, s.ws, t, what, visitor, bot ? 'önizleme' : deviceOf(ua), bot ? 1 : 0);
+    run('DELETE FROM doc_share_views WHERE token=? AND id NOT IN (SELECT id FROM doc_share_views WHERE token=? ORDER BY id DESC LIMIT 300)', s.token, s.token);
+    if (bot || what !== 'web') return;
+    run('UPDATE doc_shares SET views=COALESCE(views,0)+1, last_viewed_at=? WHERE token=?', t, s.token);
+    // Bildirim: ilk açılışta ve 2 saatten uzun aradan sonra tekrar açıldığında (aynı oturumdaki yenilemeler bildirim üretmez)
+    if (!prev || Date.parse(t) - Date.parse(prev.at) > 2 * 3600_000) {
+      const n = one('SELECT views FROM doc_shares WHERE token=?', s.token)?.views || 1; const def = KINDS[s.kind];
+      out.notify?.(s.ws, 'bag_acildi', `${def.label ? def.label[0].toLocaleUpperCase('tr-TR') + def.label.slice(1) : 'Bağlantı'} açıldı: ${d.title || ''}`.slice(0, 200), `${n === 1 ? 'İlk kez açıldı' : n + '. açılış'} · ${deviceOf(ua)}`, def.link ? def.link(s.ref_id) : null, s.ref_id);
+    }
+  }
+  R('GET', '/api/shares/:token/views', ({ u, ws, p }) => {
+    const s = one('SELECT * FROM doc_shares WHERE token=? AND ws=?', p.token, ws); if (!s) throw new HttpErr(404, 'Bağlantı bulunamadı');
+    kindOf(s.kind).check(u, ws, s.ref_id, true);
+    const rows = all('SELECT at, what, visitor, device, bot FROM doc_share_views WHERE token=? ORDER BY id DESC LIMIT 100', s.token);
+    const real = rows.filter((r) => !r.bot);
+    return { views: s.views || 0, last_viewed_at: s.last_viewed_at, pdf_downloads: one("SELECT COUNT(*) n FROM doc_share_views WHERE token=? AND what='pdf' AND bot=0", s.token)?.n || 0, visitors: new Set(real.filter((r) => r.what === 'web').map((r) => r.visitor)).size, pdf: real.filter((r) => r.what === 'pdf').length, previews: rows.length - real.length, rows };
+  });
+  R('GET', '/api/s/:token', ({ p, req, query }) => {
     const s = shareOf(p.token); const d = docOf(s, true);
-    run('UPDATE doc_shares SET views=COALESCE(views,0)+1, last_viewed_at=? WHERE token=?', now(), s.token);
-    const html = d.html.replace(/<body([^>]*)>/i, (m) => m + shareBar(d.title, `/s/${s.token}/pdf`));
+    if (query.onizle !== '1') recordView(s, req, 'web', d); // panelden "Aç" ile açılan iç önizleme sayılmaz
+    const html = d.html.replace(/<body([^>]*)>/i, (m) => m + shareBar(d.title, `/s/${s.token}/pdf${query.onizle === '1' ? '?onizle=1' : ''}`));
     return { __html: html, csp: CSP_SHARE };
   }, { pub: true });
   const cache = new Map(); // belirteç → { hash, pdf } (aynı içerik için Chromium'u tekrar çalıştırmaz)
-  R('GET', '/api/s/:token/pdf', async ({ p }) => {
+  R('GET', '/api/s/:token/pdf', async ({ p, req, query }) => {
     const s = shareOf(p.token); const d = docOf(s, false);
+    if (query.onizle !== '1') recordView(s, req, 'pdf', d);
     const hash = crypto.createHash('sha1').update(d.html).digest('hex');
     let c = cache.get(s.token);
     if (!c || c.hash !== hash) { c = { hash, pdf: await renderHtmlToPdf(d.html) }; cache.set(s.token, c); if (cache.size > 40) cache.delete(cache.keys().next().value); }

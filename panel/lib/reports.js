@@ -431,7 +431,7 @@ export function registerReports(ctx) {
 
   // Markaya gönder: PDF ya da markaya özel web bağlantısı (/s/<token>); ikisi de raporu "gönderildi" yapar
   const clientHtml = (ws, id) => { const r = repOf(id, ws); const v = reportView(r, { client: true }); return { html: reportHtml(v).replace('<button onclick="print()">PDF olarak kaydet</button>', ''), title: `${v.brand?.name || ''} · ${v.title}` }; };
-  ctx.shareKind?.('report', { label: 'rapor', check: (u, ws, id, read) => { if (!read) need(u, 'deliv.w'); repOf(id, ws); }, render: (ws, id) => clientHtml(ws, id), onShare: (u, ws, id) => markSent(u, ws, repOf(id, ws), 'bağlantı') });
+  ctx.shareKind?.('report', { label: 'rapor', link: (id) => '#/report/' + id, check: (u, ws, id, read) => { if (!read) need(u, 'deliv.w'); repOf(id, ws); }, render: (ws, id) => clientHtml(ws, id), onShare: (u, ws, id) => markSent(u, ws, repOf(id, ws), 'bağlantı') });
   R('POST', '/api/reports/:id/status', ({ u, ws, p, body }) => {
     need(u, 'deliv.w'); const r = repOf(p.id, ws); const st = body?.status === 'gonderildi' ? 'gonderildi' : body?.status === 'taslak' ? 'taslak' : null;
     if (!st) throw new HttpErr(400, 'Durum taslak ya da gonderildi olmalı');
