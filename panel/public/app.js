@@ -23,6 +23,7 @@ async function api(path, opts = {}) {
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== '/login') { renderLogin(); throw new Error('Oturum açın'); }
   if (r.status === 403 && d.must_change_pw) { renderPwChange(true); throw new Error(d.error); }
+  if (r.status === 403 && d.must_setup_2fa) { renderTfaForce(); throw new Error(d.error); }
   // Bu arada başka sayfaya geçildiyse eski sayfanın okuma yanıtı bırakılır (eski sayfa yenisinin üstüne çizilmez)
   if (isGet && seq !== RSEQ && !opts.keep) return new Promise(() => {});
   if (!r.ok) { toast(d.error || 'Hata'); const e = new Error(d.error); e.data = d; e.status = r.status; throw e; }
@@ -94,7 +95,7 @@ async function uiVersionCheck() {
       d.innerHTML = 'Panel güncellendi: yeni özellikler için sayfayı yenile. <button class="btn p s" onclick="location.reload()">Yenile</button>'; document.body.appendChild(d); } } catch { /* çevrimdışı */ }
 }
 uiVersionCheck(); setInterval(uiVersionCheck, 10 * 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') uiVersionCheck(); });
-async function boot() { ME = await api('/me'); if (ME.user.must_change_pw) return renderPwChange(true); window.onhashchange = route; route(); }
+async function boot() { ME = await api('/me'); if (ME.user.must_change_pw) return renderPwChange(true); if (ME.user.must_setup_2fa) return renderTfaForce(); window.onhashchange = route; route(); }
 
 function shell(active, html) {
   // İş akışına göre gruplanmış menü
@@ -4133,6 +4134,11 @@ function scorecardCard(sc) {
 }
 
 // ---------- Güvenlik ----------
+// İki adımlı doğrulama zorunluyken kurulum ekranı (panelin geri kalanı açılmaz)
+async function renderTfaForce() {
+  $('#app').innerHTML = `<div class="login card" style="max-width:460px"><img src="/infy-logo.png" alt="Infy" class="logo-img"><h1 style="margin:0 0 4px;font-size:18px;color:var(--m)">İki adımlı doğrulamayı aç</h1>
+  <p class="muted">Ajans sahibi panel için iki adımlı doğrulamayı zorunlu yaptı. Google Authenticator, Microsoft Authenticator ya da 1Password gibi bir uygulamayla kurup devam et.</p><div id="tfs"><button class="btn p" onclick="A.tfaSetup()">Kurulumu başlat</button></div><a href="#" class="muted" onclick="A.logout()">Çıkış</a></div>`;
+}
 function renderPwChange(forced) {
   $('#app').innerHTML = `<form class="login card" id="pwf"><img src="/infy-logo.png" alt="Infy" class="logo-img"><h1 style="margin:0 0 4px;font-size:18px;color:var(--m)">Şifreni değiştir</h1>
   <p class="muted">${forced ? 'Hesabın varsayılan ya da geçici bir şifre kullanıyor. Devam etmek için yeni bir şifre belirle.' : ''} En az 10 karakter, en az bir harf ve bir rakam.</p>
@@ -4158,13 +4164,15 @@ async function systemPage() {
 A.sysClear = async () => { if (!confirm('Hata listesi temizlensin mi?')) return; await api('/admin/system/errors', { method: 'DELETE' }); toast('Temizlendi'); route(); };
 async function securityPage() {
   const owner = ME.user.role === 'owner';
-  const [users, bk] = owner ? await Promise.all([api('/users'), api('/admin/backups')]) : [null, null];
+  const [users, bk, sec] = owner ? await Promise.all([api('/users'), api('/admin/backups'), api('/admin/security')]) : [null, null, null];
   const fmtB = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.ceil(n / 1024) + ' KB';
   shell('security', `<h1>Güvenlik</h1><div class="cards">
   <form class="card" id="pwc"><h3>Şifre değiştir</h3><input name="current" type="password" placeholder="Mevcut şifre" required style="width:100%;margin:3px 0"><input name="new" type="password" placeholder="Yeni şifre (en az 10 karakter, harf + rakam)" required style="width:100%;margin:3px 0"><button class="btn p">Kaydet</button><p class="muted">Şifre değişince diğer cihazlardaki oturumların kapanır.</p></form>
   <div class="card"><h3>İki adımlı doğrulama ${ME.user.totp_enabled ? '<span class="pill g">Açık</span>' : '<span class="pill w">Kapalı</span>'}</h3>
   ${ME.user.totp_enabled ? `<p class="muted">Girişte şifreye ek olarak doğrulama uygulamasındaki 6 haneli kod istenir.</p><form id="tfd" class="row"><input name="password" type="password" placeholder="Şifre" required><input name="code" placeholder="6 haneli kod" required size="8" inputmode="numeric"><button class="btn">Kapat</button></form>`
     : `<p class="muted">Google Authenticator, Microsoft Authenticator veya 1Password gibi bir uygulamayla çalışır.</p><button class="btn p" onclick="A.tfaSetup()">Kurulumu başlat</button><div id="tfs"></div>`}</div>
+  ${owner ? `<div class="card"><h3>Herkes için zorunlu ${sec.require_2fa ? '<span class="pill g">Açık</span>' : '<span class="pill w">Kapalı</span>'}</h3><p class="muted">Açıkken iki adımlı doğrulaması olmayan kullanıcı girişten sonra yalnızca kurulum ekranını görür; kurmadan panele giremez.${sec.users_without_2fa.length ? ` Şu an kapalı olanlar: ${sec.users_without_2fa.map((x) => esc(x.name)).join(', ')}.` : ' Tüm etkin kullanıcılarda açık.'}</p>
+    <button class="btn ${sec.require_2fa ? '' : 'p'}" onclick="A.tfaRequire(${sec.require_2fa ? 0 : 1})" ${!sec.require_2fa && !ME.user.totp_enabled ? 'disabled title="Önce kendi hesabında aç"' : ''}>${sec.require_2fa ? 'Zorunluluğu kaldır' : 'Herkes için zorunlu yap'}</button></div>` : ''}
   ${owner ? `<div class="card"><h3>Veritabanı yedekleri</h3><p class="muted">Her gün otomatik yedek alınır, son ${bk.keep} kopya saklanır (<code>${esc(bk.dir)}</code>). Yedekler aynı diskte durur; düzenli olarak bilgisayarına ya da bulut depolamaya indir. Gmail/Paraşüt tokenlarını çözmek için aynı <code>TOKEN_ENCRYPTION_KEY</code> gerekir.</p><button class="btn p" onclick="A.backupNow()">Şimdi yedekle</button>
   <table style="margin-top:8px">${bk.backups.map((b) => `<tr><td><a href="/api/admin/backups/${encodeURIComponent(b.name)}">${esc(b.name)}</a></td><td class="muted">${new Date(b.created_at).toLocaleString('tr-TR')}</td><td class="n muted">${fmtB(b.bytes)}</td></tr>`).join('') || '<tr><td class="muted">Henüz yedek yok</td></tr>'}</table></div>` : ''}
   </div>
@@ -4191,8 +4199,9 @@ async function securityPage() {
 A.tfaSetup = async () => {
   const r = await api('/me/2fa/setup', { body: {} });
   $('#tfs').innerHTML = `<ol class="muted" style="padding-left:18px"><li>Uygulamada “Kurulum anahtarı gir” seç ve şu anahtarı yaz:<br><code style="font-size:14px;user-select:all">${esc(r.secret.replace(/(.{4})/g, '$1 ').trim())}</code></li><li>Ya da telefondan bu bağlantıyı aç: <a href="${esc(safeUrl(r.otpauth))}">otpauth bağlantısı</a></li><li>Uygulamanın gösterdiği 6 haneli kodu gir:</li></ol><form class="row" id="tfe"><input name="code" placeholder="123456" required size="8" inputmode="numeric" autocomplete="one-time-code"><button class="btn p">Doğrula ve aç</button></form>`;
-  $('#tfe').onsubmit = async (e) => { e.preventDefault(); await api('/me/2fa/enable', { body: formData(e.target) }); ME = await api('/me'); toast('İki adımlı doğrulama açıldı'); route(); };
+  $('#tfe').onsubmit = async (e) => { e.preventDefault(); await api('/me/2fa/enable', { body: formData(e.target) }); toast('İki adımlı doğrulama açıldı'); if (!document.querySelector('main')) return boot(); ME = await api('/me'); route(); };
 };
+A.tfaRequire = async (on) => { if (on && !confirm('İki adımlı doğrulama tüm kullanıcılar için zorunlu olsun mu? Kurmamış olanlar bir sonraki işlemde kurulum ekranına yönlendirilir.')) return; await api('/admin/security', { method: 'PUT', body: { require_2fa: !!on } }); toast(on ? 'Zorunlu yapıldı' : 'Zorunluluk kaldırıldı'); route(); };
 const ROLE_LABEL = { owner: 'Ajans sahibi', pm: 'Proje yöneticisi', ir: 'Influencer ilişkileri', finance: 'Finans' };
 A.userSave = async (id) => {
   const v = (f) => document.querySelector(`[data-u="${id}"][data-f="${f}"]`)?.value;

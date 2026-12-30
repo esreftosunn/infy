@@ -566,6 +566,17 @@ R('POST', '/api/me/password', ({ u, ws, sid, body }) => {
   run('UPDATE api_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', now(), u.id); // Claude bağlantısı anahtarları da iptal
   audit(u, ws || 1, 'şifre değiştir', 'kullanıcı', u.id, {}); return { ok: true };
 }, { pwFree: true });
+// İki adımlı doğrulama zorunluluğu (Güvenlik › “Tüm kullanıcılar için zorunlu”): açıkken 2FA'sı olmayan kullanıcı yalnızca kurulum ekranına erişir
+db.exec('CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY, value TEXT)');
+const require2fa = () => one("SELECT value FROM app_settings WHERE key='require_2fa'")?.value === '1';
+R('GET', '/api/admin/security', ({ u }) => { if (u.role !== 'owner') throw new HttpErr(403, 'Bu işlem yalnızca ajans sahibine açık'); return { require_2fa: require2fa(), users_without_2fa: all('SELECT id,name,email FROM users WHERE COALESCE(disabled,0)=0 AND COALESCE(totp_enabled,0)=0') }; });
+R('PUT', '/api/admin/security', ({ u, ws, body }) => {
+  if (u.role !== 'owner') throw new HttpErr(403, 'Bu işlem yalnızca ajans sahibine açık');
+  const on = body?.require_2fa === true || body?.require_2fa === 1 || body?.require_2fa === '1';
+  if (on && !u.totp_enabled) throw new HttpErr(409, 'Önce kendi hesabında iki adımlı doğrulamayı aç; sonra herkes için zorunlu yapabilirsin.');
+  run("INSERT INTO app_settings(key,value) VALUES('require_2fa',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", on ? '1' : '0');
+  audit(u, ws || 1, on ? 'iki adımlı doğrulamayı zorunlu yap' : 'iki adımlı doğrulama zorunluluğunu kaldır', 'güvenlik', null, {}); return { ok: true, require_2fa: on };
+});
 R('POST', '/api/me/2fa/setup', ({ u, ws }) => {
   const full = one('SELECT * FROM users WHERE id=?', u.id);
   if (full.totp_enabled) throw new HttpErr(409, 'İki adımlı doğrulama zaten açık');
@@ -573,13 +584,13 @@ R('POST', '/api/me/2fa/setup', ({ u, ws }) => {
   run('UPDATE users SET totp_secret_enc=? WHERE id=?', encryptToken(secret), u.id);
   const label = encodeURIComponent(`Infy Panel:${full.email}`);
   return { secret, otpauth: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent('Infy Panel')}&algorithm=SHA1&digits=6&period=30` };
-});
+}, { tfaFree: true });
 R('POST', '/api/me/2fa/enable', ({ u, ws, body }) => {
   const full = one('SELECT * FROM users WHERE id=?', u.id);
   if (!full.totp_secret_enc) throw new HttpErr(400, 'Önce kurulum anahtarı oluşturun');
   if (!verifyTotp(u.id, decryptToken(full.totp_secret_enc), body.code)) throw new HttpErr(400, 'Kod doğrulanamadı; uygulamadaki güncel 6 haneli kodu girin');
   run('UPDATE users SET totp_enabled=1 WHERE id=?', u.id); audit(u, ws, 'iki adımlı doğrulama aç', 'kullanıcı', u.id, {}); return { ok: true };
-});
+}, { tfaFree: true });
 R('POST', '/api/me/2fa/disable', ({ u, ws, body }) => {
   const full = one('SELECT * FROM users WHERE id=?', u.id);
   if (!full.totp_enabled) return { ok: true };
@@ -775,7 +786,7 @@ R('POST', '/api/admin/import', ({ u, ws, req, rawBody }) => {
   } finally { fs.rmSync(tmp, { force: true }); }
 }, { rawBody: true, maxBody: 400e6 });
 R('POST', '/api/logout', ({ sid, res }) => { run('DELETE FROM sessions WHERE token=?', sid); res.setHeader('Set-Cookie', `sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${IS_HTTPS() ? '; Secure' : ''}`); return { ok: true }; }, { pwFree: true });
-R('GET', '/api/me', ({ u, ws }) => ({ user: { id: u.id, name: u.name, email: u.email, role: u.role, role_tr: ROLE_TR[u.role], perms: PERMS[u.role], must_change_pw: !!u.must_change_pw, totp_enabled: !!u.totp_enabled }, ws: one('SELECT * FROM workspaces WHERE id=?', ws), workspaces: all('SELECT * FROM workspaces'), users: all('SELECT id,name,role FROM users') }), { pwFree: true });
+R('GET', '/api/me', ({ u, ws }) => ({ user: { id: u.id, name: u.name, email: u.email, role: u.role, role_tr: ROLE_TR[u.role], perms: PERMS[u.role], must_change_pw: !!u.must_change_pw, totp_enabled: !!u.totp_enabled, must_setup_2fa: !u.totp_enabled && require2fa() }, ws: one('SELECT * FROM workspaces WHERE id=?', ws), workspaces: all('SELECT * FROM workspaces'), users: all('SELECT id,name,role FROM users') }), { pwFree: true });
 R('POST', '/api/workspace', ({ body, sid }) => { if (!one('SELECT id FROM workspaces WHERE id=?', +body.ws)) throw new HttpErr(404, 'Çalışma alanı bulunamadı'); run('UPDATE sessions SET ws=? WHERE token=?', +body.ws, sid); return { ok: true }; });
 
 // Bugün
@@ -4472,6 +4483,7 @@ http.createServer(async (req, res) => {
     const u = sess ? one('SELECT id,name,email,role,must_change_pw,totp_enabled FROM users WHERE id=? AND COALESCE(disabled,0)=0', sess.user_id) : null; req.__uid = u?.id || null;
     if (!rt.pub && !u) throw new HttpErr(401, 'Oturum açın');
     if (!rt.pub && u.must_change_pw && !rt.pwFree) throw new HttpErr(403, 'Devam etmeden önce şifreni değiştirmelisin', { must_change_pw: true });
+    if (!rt.pub && u && !u.totp_enabled && !rt.pwFree && !rt.tfaFree && !sess?.via_token && require2fa()) throw new HttpErr(403, 'Devam etmeden önce iki adımlı doğrulamayı açmalısın', { must_setup_2fa: true });
     const out = await rt.h({ req, res, u, ws: sess?.ws, sid, ip, rawBody: rt.rawBody ? rawBody : undefined, p: url.pathname.match(rt.re).groups || {}, query: Object.fromEntries(url.searchParams), body });
     if (res.writableEnded) return; // işleyici yanıtı kendisi yazdı (ör. Meta webhook doğrulaması)
     if (out?.__redirect) { res.writeHead(302, { Location: out.__redirect, 'Cache-Control': 'no-store', ...baseHeaders(IS_HTTPS()) }); return res.end(); }

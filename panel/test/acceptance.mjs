@@ -1102,6 +1102,16 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   assert.equal((await call('pm', '/brands')).s, 403);
   await call('pm', '/me/password', { current: reset.temp_password, new: 'YeniPmSifre2026' });
   assert.equal((await call('pm', '/brands')).s, 200);
+  { // İki adımlı doğrulama zorunluluğu: yalnız sahip açar (önce kendisinde açık olmalı), 2FA'sız kullanıcı yalnız kurulum uçlarına erişir
+    assert.equal((await call('pm', '/admin/security', { require_2fa: true }, 'PUT')).s, 403);
+    assert.equal((await call('own', '/admin/security', { require_2fa: true }, 'PUT')).s, 200);
+    assert.ok((await call('own', '/admin/security')).d.users_without_2fa.some((x) => x.email === 'pm@infy.local'));
+    const blk = await call('pm', '/brands'); assert.equal(blk.s, 403); assert.equal(blk.d.must_setup_2fa, true);
+    assert.equal((await call('pm', '/me')).d.user.must_setup_2fa, true); assert.equal((await call('own', '/brands')).s, 200, 'sahipte 2FA açık');
+    const ps = (await call('pm', '/me/2fa/setup', {})).d; const st2 = Math.floor(Date.now() / 30000);
+    assert.equal((await call('pm', '/me/2fa/enable', { code: totp(ps.secret, st2) })).s, 200);
+    assert.equal((await call('pm', '/brands')).s, 200);
+    assert.equal((await call('own', '/admin/security', { require_2fa: false }, 'PUT')).s, 200); }
   const bk = (await call('own', '/admin/backups', {})).d; assert.ok(bk.name.startsWith('infy-'));
   const bl = (await call('own', '/admin/backups')).d; assert.ok(bl.backups.length >= 2); // açılıştaki günlük + manuel
   assert.equal((await call('pm', '/admin/backups')).s, 403);
