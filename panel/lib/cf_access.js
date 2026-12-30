@@ -12,7 +12,7 @@ export const CF_PUBLIC_RE = /^\/(s\/|api\/s\/|portal\.html$|styles\.css$|infy-lo
 export function cfAccess({ team = process.env.CF_ACCESS_TEAM_DOMAIN, aud = process.env.CF_ACCESS_AUD, fetchImpl = fetch } = {}) {
   team = String(team || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   const auds = String(aud || '').split(',').map((s) => s.trim()).filter(Boolean);
-  const enabled = !!(team && auds.length);
+  const enabled = !!team; // CF_ACCESS_AUD isteğe bağlı: verilmezse yalnız bu takımın (Cloudflare hesabının) imzası, süresi ve yayıncısı denetlenir
   let keys = null, keysAt = 0, loading = null;
   async function loadKeys(force) {
     if (!force && keys && Date.now() - keysAt < 3600_000) return keys;
@@ -41,8 +41,8 @@ export function cfAccess({ team = process.env.CF_ACCESS_TEAM_DOMAIN, aud = proce
     const now = Math.floor(Date.now() / 1000);
     if (!(p.exp > now - 30) || (p.nbf && p.nbf > now + 30)) return null;
     const pa = Array.isArray(p.aud) ? p.aud : [p.aud];
-    if (!pa.some((a) => auds.includes(a))) return null;
-    if (p.iss && p.iss !== `https://${team}`) return null;
+    if (auds.length && !pa.some((a) => auds.includes(a))) return null;
+    if (p.iss !== `https://${team}`) return null;
     return { email: p.email || null, sub: p.sub || null };
   }
   // true → istek geçebilir; false → 403

@@ -2660,6 +2660,11 @@ ok('Hızlı ekle: profil bağlantısından platform/kullanıcı adı, Instagram�
     assert.equal(await st('/api/tasks', { authorization: 'Bearer infy_gecersiz' }), 401, 'API anahtarı kendi doğrulamasına gider');
   } finally { pc.kill(); }
 }
+{ const { cfAccess } = await import('./../lib/cf_access.js'); const now9 = Math.floor(Date.now() / 1000); process.env.CF_ACCESS_CERTS_URL = 'http://localhost:3998/cdn-cgi/access/certs';
+  const c2 = cfAccess({ team: 'deneme.cloudflareaccess.com', aud: '' }); assert.equal(c2.enabled, true);
+  assert.ok(await c2.verify(cfJwt({ aud: ['herhangi'], exp: now9 + 600, iss: 'https://deneme.cloudflareaccess.com' })), 'AUD yoksa takım imzası yeter');
+  assert.equal(await c2.verify(cfJwt({ aud: ['herhangi'], exp: now9 + 600, iss: 'https://baska.cloudflareaccess.com' })), null, 'başka takım reddedilir');
+  delete process.env.CF_ACCESS_CERTS_URL; }
 ok('Cloudflare Access ikinci kilit: JWT yoksa/yanlış aud/süresi geçmiş/sahte imza → 403; geçerli JWT ve herkese açık yollar (paylaşım, portal, sağlık, logo) geçer');
 // 26. Claude API anahtarını panelden girme (yalnızca sahip, şifre onayı, önce deneme isteği, şifreli saklama, tarayıcıya dönmez)
 {
