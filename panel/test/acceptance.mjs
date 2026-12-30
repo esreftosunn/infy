@@ -1388,6 +1388,22 @@ ok('Influencer Teklifi Oluştur: yeni marka/logo, 3 influencer (3 Reels, 2 Story
   const ps = ((await call('own', '/payables')).d.rows || (await call('own', '/payables')).d).filter((x) => x.campaign_id === a1.campaign_id);
   assert.equal(ps.find((x) => x.influencer_id === five[1]).amount, 5000); assert.equal(ps.find((x) => x.influencer_id === five[2]).status, 'iptal');
 }
+{ // Sistem durumu: yalnız sahip; arka plan işleri ve hata kaydı
+  const sy = await call('own', '/admin/system'); assert.equal(sy.s, 200, JSON.stringify(sy.d)); assert.ok(Array.isArray(sy.d.errors) && sy.d.jobs.some((j) => j.name === 'Günlük yedek'));
+  assert.equal((await call('pm', '/admin/system')).s, 403); assert.equal((await call('pm', '/admin/system/errors', {}, 'DELETE')).s, 403);
+  assert.equal((await call('own', '/admin/system/errors', {}, 'DELETE')).s, 200);
+}
+{ // Havuz listesi toplu sorgularla: hesaplar/fiyatlar/belgeler profil uç noktasıyla aynı (meta_data yerine yalnız `meta: 1`), alış yetkisizde yok
+  const L = (await call('own', '/influencers')).d; assert.ok(L.length >= 5);
+  for (const li of L.filter((x) => five.includes(x.id) || x.accounts.some((a) => a.meta)).slice(0, 8)) {
+    const d = (await call('own', '/influencers/' + li.id)).d;
+    const accD = d.accounts.map(({ meta_data, ...a }) => ({ ...a, ...(meta_data ? { meta: 1 } : {}) }));
+    assert.deepEqual(li.accounts.map((a) => ({ ...a })).sort((a, b) => a.id - b.id), accD.sort((a, b) => a.id - b.id), 'hesaplar aynı: ' + li.name);
+    assert.deepEqual(li.prices, d.prices, 'fiyatlar aynı'); assert.deepEqual(li.files, d.files, 'belgeler aynı');
+    assert.ok(!li.accounts.some((a) => 'meta_data' in a));
+  }
+  const Lp = (await call('pm', '/influencers')).d; assert.ok(Lp.length && Lp.every((i) => !('list_budget' in i) && i.prices.every((p) => !('buy_price' in p))), 'alış görmeyen rolde bütçe/alış yok');
+}
 { // “Stopaj dahil” alış: girilen tutar brüttür; net = brüt × (1 − oran) saklanır, stopaj ayrı hesaplanır; kayıtta işaret korunur
   const brS = (await call('own', '/brands', { name: 'Stopaj Test Markası' })).d;
   const before2 = (await call('own', '/influencers/' + five[2])).d.payment_method; assert.equal((await call('own', '/influencers/' + five[2], { payment_method: 'gider_pusulasi' }, 'PUT')).s, 200);

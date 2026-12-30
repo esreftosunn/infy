@@ -422,7 +422,7 @@ export function registerMetaCreators(ctx) {
     if (limited('r:' + u.id)) throw new HttpErr(429, 'Çok fazla güncelleme isteği; birkaç dakika sonra tekrar deneyin');
     let out;
     try { out = await refreshInfluencer(ws, inf); }
-    catch (e) { if (e instanceof HttpErr) throw e; console.error('[meta-refresh]', e); throw new HttpErr(500, 'Meta verisi işlenirken hata: ' + String(e.message || e).slice(0, 200) + ' · ' + String(e.stack || '').split('\n')[1]?.trim().slice(0, 160)); }
+    catch (e) { if (e instanceof HttpErr) throw e; if (ctx.logError) ctx.logError('meta güncelle', e, { path: 'influencer#' + p.id, user_id: u.id }); else console.error('[meta-refresh]', e); throw new HttpErr(500, 'Meta verisi işlenirken hata: ' + String(e.message || e).slice(0, 200) + ' · ' + String(e.stack || '').split('\n')[1]?.trim().slice(0, 160)); }
     audit(u, ws, 'meta güncelle', 'influencer', inf.id, { followers: out.accounts.map((a) => a.followers), demographics: out.demographics });
     return out;
   });

@@ -8,8 +8,17 @@ const jsAttr = (v) => esc(JSON.stringify(v));
 const money = (n, c = 'TRY') => n == null ? '—' : new Intl.NumberFormat('tr-TR', { style: 'currency', currency: c, maximumFractionDigits: 2 }).format(n);
 const numf = (n) => n == null || n === '' ? '—' : new Intl.NumberFormat('tr-TR').format(n);
 const toast = (m, ms = 3000) => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = 'none'), ms); };
+// Havuz listesi (/influencers, süzgeçsiz) birçok sayfada seçici olarak yüklenir: 60 sn bellekte tutulur, herhangi bir kayıt/silme isteğinde boşaltılır
+const API_CACHE = new Map(); const API_CACHE_MS = 60000; const API_CACHEABLE = new Set(['/influencers']);
 async function api(path, opts = {}) {
   const seq = RSEQ, isGet = !opts.method && !opts.body;
+  if (!isGet) API_CACHE.clear();
+  else if (API_CACHEABLE.has(path)) {
+    const stale = () => seq !== RSEQ && !opts.keep; // bu arada başka sayfaya geçildiyse eski sayfa çizilmez
+    let c = API_CACHE.get(path);
+    if (!c || Date.now() - c.t >= API_CACHE_MS) { const p = (async () => { const r = await fetch('/api' + path); if (!r.ok) throw new Error('liste'); return r.json(); })(); c = { t: Date.now(), p }; API_CACHE.set(path, c); p.catch(() => API_CACHE.get(path) === c && API_CACHE.delete(path)); }
+    try { const d = structuredClone(await c.p); return stale() ? new Promise(() => {}) : d; } catch { API_CACHE.delete(path); } // hata: aşağıdaki normal istek (oturum/hata mesajı) çalışır
+  }
   const r = await fetch('/api' + path, { method: opts.method || (opts.body ? 'POST' : 'GET'), headers: { 'Content-Type': 'application/json' }, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== '/login') { renderLogin(); throw new Error('Oturum açın'); }
@@ -95,7 +104,7 @@ function shell(active, html) {
     ['Kampanya', [['campaigns', 'Kampanyalar'], ['shoots', 'Çekim takvimi'], ['posts', 'Paylaşım takvimi'], ['reports', 'Raporlar']]],
     ...(can('finance.r') || can('inf.cost') ? [['Finans', [...(can('finance.r') ? [['finance', 'Finans']] : []), ...(can('finance.r') ? [['cash', 'Kasa ve Bankalar'], ['receivables', 'Tahsilat takibi']] : []), ...(can('finance.r') && can('inf.cost') ? [['profit', 'Kârlılık']] : []), ...(can('finance.r') && can('inf.cost') ? [['ledger', 'Gelir / Gider']] : []), ...(can('inf.cost') ? [['payables', 'Influencer ödemeleri']] : [])]]] : []),
     ['Hukuk', [...(can('brand.w') || can('inf.w') ? [['legal', 'Sözleşmeler']] : []), ['rights', 'Kullanım hakları']]],
-    ['Ayarlar', [['integrations', 'Entegrasyonlar'], ['claude', 'Claude bağlantısı'], ['security', 'Güvenlik'], ...(can('team.view') ? [['audit', 'İşlem geçmişi']] : [])]],
+    ['Ayarlar', [['integrations', 'Entegrasyonlar'], ['claude', 'Claude bağlantısı'], ['security', 'Güvenlik'], ...(can('team.view') ? [['audit', 'İşlem geçmişi']] : []), ...(ME?.user?.role === 'owner' || ME?.role === 'owner' ? [['system', 'Sistem durumu']] : [])]],
   ];
   const flat = G.flatMap(([, items]) => items);
   const title = (flat.find(([k]) => k === active) || [, ''])[1];
@@ -223,7 +232,7 @@ async function route() {
   }
 }
 // Sayfa adı → çizim işlevi (işlevler aşağıda tanımlı; çağrı anında çözülür)
-const PAGES = () => ({ today, watch: watchPage, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, 'shoot-plan': shootPlanPage, legal: legalPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, receivables: receivablesPage, profit: profitPage, ledger: ledgerPage, security: securityPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage, office: officePage});
+const PAGES = () => ({ today, watch: watchPage, tasks: tasksPage, proposals: (a, b, qs) => quotes(a, b, { ...qs, tur: 'sunum' }), proposal: proposalPage, assistant: assistantPage, mail, brands, brand, influencers, influencer, import: importPage, shortlists, shortlist, quotes, quote, campaigns, campaign, finance, integrations, audit, calendar: calendarPage, shoots: shootsPage, 'shoot-plan': shootPlanPage, legal: legalPage, posts: postsPage, rights: rightsPage, payables: payablesPage, cash: cashPage, receivables: receivablesPage, profit: profitPage, ledger: ledgerPage, security: securityPage, system: systemPage , reports, report, 'report-new': reportNew, claude: claudePage, ask: askPage, office: officePage});
 
 const TSTAT_TR = { yapilacak: 'Yapılacak', yapiliyor: 'Yapılıyor', yapildi: 'Yapıldı' };
 function archiveCountdown(completedAt) {
@@ -4080,6 +4089,22 @@ function renderPwChange(forced) {
   <button class="btn p">Şifreyi kaydet</button><a href="#" class="muted" onclick="A.logout()">Çıkış</a></form>`;
   $('#pwf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); if (f.new !== f.new2) return toast('Yeni şifreler eşleşmiyor'); await api('/me/password', { body: { current: f.current, new: f.new } }); toast('Şifre güncellendi'); boot(); };
 }
+// Ayarlar › Sistem durumu (yalnız sahip): entegrasyonlar, arka plan işleri, son hatalar (kayıt no ile)
+async function systemPage() {
+  const [d, integ] = await Promise.all([api('/admin/system'), api('/integrations')]);
+  const when = (x) => (x ? `${ago(x)} · ${new Date(x).toLocaleString('tr-TR')}` : '—');
+  const ok = (b) => `<span class="pill ${b ? '' : 'w'}">${b ? 'Çalışıyor' : 'Sorun var'}</span>`;
+  const INT = { ai: 'Yapay zekâ', meta_creators: 'Meta (Instagram)', meta: 'Meta Ads (reklam harcaması)', parasut: 'Paraşüt', gmail: 'Gmail', canva: 'Canva' };
+  const ints = Object.entries(INT).filter(([k]) => integ[k]).map(([k, l]) => { const x = integ[k]; const good = x.connected || (k === 'ai' && x.configured); return `<tr><td>${l}</td><td>${good ? '<span class="pill">Bağlı</span>' : '<span class="pill wait">Bağlı değil</span>'}</td><td class="muted">${esc(x.status || '')}${x.last_error ? ` · <span style="color:#b0162f">${esc(x.last_error)}</span>` : ''}</td></tr>`; }).join('');
+  shell('system', `<div class="row"><h1 class="grow">Sistem durumu</h1><button class="btn" onclick="route()">↻ Yenile</button></div>
+  <div class="grid3"><div class="card kpi"><div class="muted">Son 24 saatte hata</div><b>${d.counts.errors_24h}</b></div><div class="card kpi"><div class="muted">Son 7 günde hata</div><b>${d.counts.errors_7d}</b></div><div class="card kpi"><div class="muted">Arka plan işleri</div><b>${d.jobs.filter((j) => j.ok).length}/${d.jobs.length}</b><span class="muted">sorunsuz</span></div></div>
+  <div class="card"><h2>Entegrasyonlar</h2><div class="scroll"><table>${ints}</table></div></div>
+  <div class="card"><h2>Arka plan işleri</h2><div class="scroll"><table><tr><th>İş</th><th>Durum</th><th>Son çalışma</th><th>Not</th></tr>${d.jobs.map((j) => `<tr><td>${esc(j.name)}</td><td>${ok(j.ok)}</td><td class="muted">${when(j.last)}</td><td class="muted">${esc(j.note || '')}</td></tr>`).join('')}</table></div></div>
+  <div class="card"><div class="row"><h2 class="grow">Son hatalar</h2>${d.errors.length ? '<button class="btn s" onclick="A.sysClear()">Listeyi temizle</button>' : ''}</div>
+  <p class="muted" style="margin-top:0">Beklenmeyen hatalar ve arka plan işlerinin hataları burada saklanır (son 500). Ekranda “kayıt no” gördüğünde buradan ayrıntısına bakabilirsin. Gizli anahtarlar kayda yazılmaz.</p>
+  ${d.errors.length ? `<div class="scroll"><table><tr><th>Zaman</th><th>Kaynak</th><th>Kayıt no</th><th>Nerede</th><th>Hata</th></tr>${d.errors.map((e) => `<tr><td class="nw muted">${new Date(e.at).toLocaleString('tr-TR')}</td><td>${esc(e.source)}</td><td><code>${esc(e.ref || '')}</code></td><td class="muted">${esc(e.path || '')}${e.user ? ` · ${esc(e.user)}` : ''}</td><td>${esc(e.message)}${e.stack ? `<details><summary class="muted">ayrıntı</summary><pre style="white-space:pre-wrap;font-size:11px">${esc(e.stack)}</pre></details>` : ''}</td></tr>`).join('')}</table></div>` : '<p class="muted">Kayıtlı hata yok. 🎉</p>'}</div>`);
+}
+A.sysClear = async () => { if (!confirm('Hata listesi temizlensin mi?')) return; await api('/admin/system/errors', { method: 'DELETE' }); toast('Temizlendi'); route(); };
 async function securityPage() {
   const owner = ME.user.role === 'owner';
   const [users, bk] = owner ? await Promise.all([api('/users'), api('/admin/backups')]) : [null, null];

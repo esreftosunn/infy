@@ -178,7 +178,7 @@ export function registerAssistant(ctx) {
           const d = await makeDigest(null, b.ws, b.id);
           run('INSERT OR IGNORE INTO tasks(ws,title,assignee_id,due_date,status,done,source_key,created_at) VALUES(?,?,?,?,?,?,?,?)', b.ws, `Haftalık özet taslağı hazır: ${b.name} — kontrol edip gönder`, b.owner_id, t, 'yapilacak', 0, `digest:${b.id}:${ws0}`, now());
           void d;
-        } catch (e) { console.error('Haftalık özet üretilemedi:', b.name, e.message); }
+        } catch (e) { if (ctx.logError) ctx.logError('haftalık marka özeti', e, { path: b.name }); else console.error('Haftalık özet üretilemedi:', b.name, e.message); }
       }
     } finally { digestRunning = false; }
   }

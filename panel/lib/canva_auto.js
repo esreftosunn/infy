@@ -5,7 +5,7 @@
 // Canva'daki düzenlemeler panele geri gelmez; markaya giden bağlantı her zaman paneldeki güncel hali gösterir.
 import crypto from 'node:crypto';
 
-export function makeCanvaAuto({ CANVA, one, run, all, now, renderHtmlToPdf }) {
+export function makeCanvaAuto({ CANVA, one, run, all, now, renderHtmlToPdf, logError }) {
   const busy = new Set();
   const hashOf = (html) => crypto.createHash('sha1').update(String(html)).digest('hex');
   const enabled = (ws) => process.env.CANVA_AUTOSAVE !== '0' && !!CANVA?.canvaConnected?.(ws);
@@ -31,7 +31,7 @@ export function makeCanvaAuto({ CANVA, one, run, all, now, renderHtmlToPdf }) {
       ws, doc.campaign_id || null, 'in_progress', String(doc.title || 'Infy').slice(0, 255), 1, 1, 'oto:' + doc.kind, doc.kind, doc.refId, hash, u?.id || null, now(), now()).lastInsertRowid);
     const p = doImport(u, ws, doc, hash, rowId);
     if (wait) return p;
-    p.catch((e) => console.error('[canva otomatik kayıt]', doc.kind, doc.refId, e.message));
+    p.catch((e) => (logError ? logError('canva otomatik kayıt', e, { path: `${doc.kind}#${doc.refId}` }) : console.error('[canva otomatik kayıt]', doc.kind, doc.refId, e.message)));
     return { started: true, row: rowId };
   };
 }

@@ -146,5 +146,7 @@ export function registerInfluencerFiles(ctx) {
     return { matches: names.map((n) => { const m = matchDocName(n, list); return { file: n, ...m, influencer: info(m.influencer_id), candidates: m.candidates.map((c) => ({ ...c, ...info(c.id) })) }; }) };
   });
 
-  return { docAccess, filesFor: (u, id) => docAccess(u) ? all('SELECT * FROM influencer_files WHERE influencer_id=? ORDER BY created_at DESC', id).map(pub) : undefined };
+  // Liste için tek sorgu: çalışma alanındaki tüm influencer belgeleri influencer'a göre gruplanır
+  const filesForMany = (u, ws) => { if (!docAccess(u)) return null; const m = new Map(); for (const f of all('SELECT f.* FROM influencer_files f JOIN influencers i ON i.id=f.influencer_id WHERE i.ws=? ORDER BY f.created_at DESC', ws)) { if (!m.has(f.influencer_id)) m.set(f.influencer_id, []); m.get(f.influencer_id).push(pub(f)); } return m; };
+  return { docAccess, filesForMany, filesFor: (u, id) => docAccess(u) ? all('SELECT * FROM influencer_files WHERE influencer_id=? ORDER BY created_at DESC', id).map(pub) : undefined };
 }

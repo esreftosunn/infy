@@ -648,8 +648,39 @@ function backupDb(manual = false) {
   for (const old of listBackups().slice(BACKUP_KEEP)) fs.rmSync(path.join(BACKUP_DIR, old.name), { force: true });
   return name;
 }
-const autoBackup = () => { try { const n = backupDb(false); if (n) console.log('Yedek alındı:', n); } catch (e) { console.error('Yedekleme hatası:', e.message); } };
+// Hata kaydı: beklenmeyen API hataları ve arka plan işlerinin hataları veritabanına da yazılır (son 500), Ayarlar › Sistem durumu'nda görünür.
+db.exec('CREATE TABLE IF NOT EXISTS error_log(id INTEGER PRIMARY KEY, at TEXT, ref TEXT, source TEXT, path TEXT, user_id INTEGER, message TEXT, stack TEXT)');
+const SECRET_RE = /(access_token|refresh_token|client_secret|api[_-]?key|password|authorization|bearer)\s*[=:]\s*["']?[\w.\-~+/]{6,}/gi;
+function logError(source, e, { ref = null, path = null, user_id = null } = {}) {
+  const msg = String(e?.message || e).replace(SECRET_RE, '$1=***').slice(0, 1000);
+  const stack = String(e?.stack || '').replace(SECRET_RE, '$1=***').split('\n').slice(0, 8).join('\n').slice(0, 2000);
+  console.error(`[${source}${ref ? ' ' + ref : ''}]`, e);
+  try { db.prepare('INSERT INTO error_log(at,ref,source,path,user_id,message,stack) VALUES(?,?,?,?,?,?,?)').run(new Date().toISOString(), ref, source, path, user_id, msg, stack); db.exec('DELETE FROM error_log WHERE id <= (SELECT id FROM error_log ORDER BY id DESC LIMIT 1 OFFSET 500)'); } catch { /* kayıt yazılamazsa sessiz */ }
+}
+process.on('unhandledRejection', (e) => logError('arka plan', e));
+const autoBackup = () => { try { const n = backupDb(false); if (n) console.log('Yedek alındı:', n); } catch (e) { logError('yedekleme', e); console.error('Yedekleme hatası:', e.message); } };
 if (process.env.BACKUP_DISABLED !== '1') { autoBackup(); setInterval(autoBackup, 3600_000).unref(); }
+// Sistem durumu (yalnız sahip): son hatalar, arka plan işlerinin son çalışması
+R('GET', '/api/admin/system', ({ u, ws }) => {
+  if (u.role !== 'owner') throw new HttpErr(403, 'Yalnızca ajans sahibi');
+  const errors = all('SELECT e.id, e.at, e.ref, e.source, e.path, e.message, e.stack, us.name user FROM error_log e LEFT JOIN users us ON us.id=e.user_id ORDER BY e.id DESC LIMIT 60');
+  const lastBackup = (() => { try { const d = path.join(path.dirname(DB_FILE), 'backups'); const f = fs.readdirSync(d).filter((x) => x.endsWith('.db')).sort().pop(); return f ? { name: f, at: fs.statSync(path.join(d, f)).mtime.toISOString() } : null; } catch { return null; } })();
+  const soc = one('SELECT last_sync_at, last_ok_at, last_error FROM social_settings WHERE ws=?', ws) || {};
+  const meta = one('SELECT last_ok_at, last_error FROM meta_connections WHERE ws=?', ws) || {};
+  const par = one('SELECT last_sync_at, last_error FROM parasut_connections WHERE ws=?', ws) || {};
+  const fin = (() => { try { return one('SELECT last_at at, result FROM finance_refresh WHERE ws=?', ws) || null; } catch { return null; } })();
+  const can_ = one('SELECT last_error FROM canva_connections WHERE ws=?', ws) || {};
+  const jobs = [
+    { name: 'Günlük yedek', last: lastBackup?.at || null, ok: !!lastBackup && Date.now() - Date.parse(lastBackup.at) < 36 * 3600e3, note: lastBackup?.name || 'yedek yok' },
+    { name: 'Instagram gelen kutusu eşitleme', last: soc.last_ok_at || soc.last_sync_at || null, ok: !soc.last_error, note: soc.last_error || '' },
+    { name: 'Meta bağlantısı', last: meta.last_ok_at || null, ok: !meta.last_error, note: meta.last_error || '' },
+    { name: 'Paraşüt eşitleme', last: par.last_sync_at || null, ok: !par.last_error, note: par.last_error || '' },
+    { name: 'Finans yenileme (son)', last: fin?.at || null, ok: !fin || !(() => { try { return (JSON.parse(fin.result || '{}').steps || []).some((x) => x.ok === false); } catch { return false; } })(), note: '' },
+    { name: 'Canva', last: null, ok: !can_.last_error, note: can_.last_error || '' },
+  ];
+  return { errors, jobs, counts: { errors_24h: one("SELECT COUNT(*) n FROM error_log WHERE at >= ?", new Date(Date.now() - 864e5).toISOString()).n, errors_7d: one("SELECT COUNT(*) n FROM error_log WHERE at >= ?", new Date(Date.now() - 7 * 864e5).toISOString()).n } };
+});
+R('DELETE', '/api/admin/system/errors', ({ u }) => { if (u.role !== 'owner') throw new HttpErr(403, 'Yalnızca ajans sahibi'); run('DELETE FROM error_log'); return { ok: true }; });
 R('GET', '/api/admin/backups', ({ u }) => { ownerOnly(u); const rel = path.relative(ROOT, BACKUP_DIR); return { dir: rel && !rel.startsWith('..') ? rel : BACKUP_DIR, keep: BACKUP_KEEP, backups: listBackups() }; });
 R('POST', '/api/admin/backups', ({ u, ws }) => { ownerOnly(u); const name = backupDb(true); audit(u, ws, 'manuel yedek', 'sistem', null, { name }); return { ok: true, name }; });
 R('GET', '/api/admin/backups/:name', ({ u, ws, p }) => {
@@ -890,8 +921,22 @@ function infFull(u, i) {
   if (!can(u, 'inf.cost')) { i = { ...i }; delete i.list_budget; delete i.barter; }
   return { ...i, accounts: all('SELECT * FROM accounts WHERE influencer_id=?', i.id), prices: stripCost(u, all('SELECT * FROM prices WHERE influencer_id=? ORDER BY created_at DESC', i.id)), files: IFILES?.filesFor(u, i.id) };
 }
+// Havuz listesi: hesaplar, fiyatlar ve belgeler toplu sorgularla (influencer başına ayrı sorgu yok); büyük meta_data hiç okunmaz, yalnız `meta: 1` işareti
+let ACC_LIST_COLS = null;
+function infListAll(u, ws) {
+  if (!ACC_LIST_COLS) ACC_LIST_COLS = all('PRAGMA table_info(accounts)').map((c) => c.name).filter((c) => c !== 'meta_data').map((c) => 'a.' + c).join(',');
+  const group = (rows) => { const m = new Map(); for (const r of rows) { if (!m.has(r.influencer_id)) m.set(r.influencer_id, []); m.get(r.influencer_id).push(r); } return m; };
+  const accs = group(all(`SELECT ${ACC_LIST_COLS}, CASE WHEN a.meta_data IS NOT NULL THEN 1 END AS meta FROM accounts a JOIN influencers i ON i.id=a.influencer_id WHERE i.ws=? ORDER BY a.id`, ws).map((a) => { if (!a.meta) delete a.meta; return a; }));
+  const prices = group(stripCost(u, all('SELECT p.* FROM prices p JOIN influencers i ON i.id=p.influencer_id WHERE i.ws=? ORDER BY p.created_at DESC', ws)));
+  const files = IFILES?.filesForMany ? IFILES.filesForMany(u, ws) : null;
+  const hideBudget = !can(u, 'inf.cost');
+  return all('SELECT * FROM influencers WHERE ws=? ORDER BY name', ws).map((i) => {
+    const o = { ...i }; if (hideBudget) { delete o.list_budget; delete o.barter; }
+    return { ...o, accounts: accs.get(i.id) || [], prices: prices.get(i.id) || [], files: files ? files.get(i.id) || [] : undefined };
+  });
+}
 R('GET', '/api/influencers', ({ u, ws, query }) => {
-  let rows = all('SELECT * FROM influencers WHERE ws=? ORDER BY name', ws).map((i) => infFull(u, i));
+  let rows = infListAll(u, ws);
   // Arama: “@kullanıcı”, profil bağlantısı, kullanıcı adı, ad soyad (boşluk/nokta/alt çizgi önemsiz: “Sude Ilgın Şak” → sudeilginsak),
   // şehir, kategori, menajer, ajans, e-posta; birden çok kelime hepsi geçmeli. Türkçe karakter ve büyük/küçük harf önemsiz.
   let q = String(query.q || '').trim();
@@ -914,8 +959,7 @@ R('GET', '/api/influencers', ({ u, ws, query }) => {
   if (query.gender) rows = rows.filter((i) => trNorm(i.gender) === trNorm(query.gender));
   if (query.agency) rows = rows.filter((i) => (i.agency || '') === (query.agency === 'yok' ? 'yok' : i.agency && i.agency !== 'yok' ? i.agency : '__'));
   if (query.bl === 'gizle') rows = rows.filter((i) => !i.blacklisted); else if (query.bl === 'sadece') rows = rows.filter((i) => i.blacklisted);
-  for (const i of rows) for (const a of i.accounts) if (a.meta_data) { a.meta = 1; delete a.meta_data; } // ayrıntı yalnızca profilde
-  return rows;
+  return rows; // meta_data (ayrıntı) yalnızca profilde; listede `meta: 1`
 });
 // Havuzdaki kategoriler (seçim listeleri için): virgül/; ile ayrılmış değerler tekilleştirilir, en çok kullanılan önce
 R('GET', '/api/influencer-categories', ({ ws }) => {
@@ -4264,7 +4308,7 @@ R('POST', '/api/client/:token/deliverables/:id/decision', ({ p, body }) => {
 }, { pub: true });
 
 // ---------- Kampanya sonrası özellikler (lib/features.js) ----------
-const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
+const FEAT = { R, all, one, run, now, today, addDays, J, r2, num, need, can, owned, audit, HttpErr, logError, quoteTotals, campaignFinance, callOpenAIResponses, getOpenAIClient, callAI, aiProvider, renderHtmlToPdf, trNorm, ROOT };
 registerFeatures(FEAT);
 registerShares({ ...FEAT, CSP_SHARE, shareTo: FEAT }); // FEAT.shareKind: markaya özel bağlantılar (/s/<token>)
 { const CASH = registerParasutCash({ ...FEAT, getParasutAccessToken, parasutCfg, parasutFetchAll }); FEAT.parasutCashOut = CASH.cashOut; FEAT.cashSync = CASH.cashSync; }
@@ -4307,7 +4351,7 @@ R('POST', '/api/finance/refresh', async ({ u, ws, body }) => {
 let MAILX; { const LEDGER = registerLedger({ ...FEAT, parseXlsxSheets }); const MAIL = registerLedgerMail({ ...FEAT, LEDGER, DOCS_DIR, UPLOADS_DIR, getGmailAccessToken }); MAILX = MAIL; registerReceivables({ ...FEAT, MAIL }); }
 const CANVA = { R, all, one, run, now, need, owned, audit, HttpErr, encryptToken, decryptToken, buildCanvaProfiles, quoteTotals, ITEM_TR, UPLOADS_DIR, PORT };
 registerCanva(CANVA);
-FEAT.canvaAuto = makeCanvaAuto({ CANVA, one, run, all, now, renderHtmlToPdf }); FEAT.canvaDocs = (ws, kind, refId, html) => canvaDocs({ all }, ws, kind, refId, html); FEAT.canvaConnected = (ws) => !!CANVA.canvaConnected?.(ws);
+FEAT.canvaAuto = makeCanvaAuto({ CANVA, one, run, all, now, renderHtmlToPdf, logError }); FEAT.canvaDocs = (ws, kind, refId, html) => canvaDocs({ all }, ws, kind, refId, html); FEAT.canvaConnected = (ws) => !!CANVA.canvaConnected?.(ws);
 const SHOOTS = { ...FEAT, CANVA };
 registerShoots(SHOOTS);
 const QLIST = registerQuoteList({ ...FEAT, ITEM_TR }); // teklif sunum listesi + özel bağlantı
@@ -4423,7 +4467,7 @@ http.createServer(async (req, res) => {
     if (raw) { try { body = JSON.parse(raw); } catch { throw new HttpErr(400, 'İstek gövdesi geçerli JSON değil'); } }
     if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
     for (const [k, label] of Object.entries(LINK_FIELDS)) if (typeof body[k] === 'string' || body[k] === null) body[k] = cleanLink(body[k], label);
-    const u = sess ? one('SELECT id,name,email,role,must_change_pw,totp_enabled FROM users WHERE id=? AND COALESCE(disabled,0)=0', sess.user_id) : null;
+    const u = sess ? one('SELECT id,name,email,role,must_change_pw,totp_enabled FROM users WHERE id=? AND COALESCE(disabled,0)=0', sess.user_id) : null; req.__uid = u?.id || null;
     if (!rt.pub && !u) throw new HttpErr(401, 'Oturum açın');
     if (!rt.pub && u.must_change_pw && !rt.pwFree) throw new HttpErr(403, 'Devam etmeden önce şifreni değiştirmelisin', { must_change_pw: true });
     const out = await rt.h({ req, res, u, ws: sess?.ws, sid, ip, rawBody: rt.rawBody ? rawBody : undefined, p: url.pathname.match(rt.re).groups || {}, query: Object.fromEntries(url.searchParams), body });
@@ -4441,7 +4485,7 @@ http.createServer(async (req, res) => {
     send(res, 200, out);
   } catch (e) {
     const known = typeof e.code === 'number' && e.code >= 400 && e.code < 600;
-    if (!known) { const ref = crypto.randomBytes(4).toString('hex'); console.error(`[hata ${ref}]`, e); return send(res, 500, { error: `Beklenmeyen bir hata oluştu (kayıt no: ${ref}). Tekrar dene; sürerse yöneticine bu numarayı ilet.` }); }
+    if (!known) { const ref = crypto.randomBytes(4).toString('hex'); logError('api', e, { ref, path: `${req.method} ${url.pathname}`, user_id: req.__uid || null }); return send(res, 500, { error: `Beklenmeyen bir hata oluştu (kayıt no: ${ref}). Tekrar dene; sürerse yöneticine bu numarayı ilet.` }); }
     send(res, e.code, { error: e.message, ...(e.extra || {}) });
   }
 }).listen(PORT, () => console.log(`Infy Ajans Paneli: http://localhost:${PORT}`));
