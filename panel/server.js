@@ -1821,7 +1821,7 @@ R('GET', '/api/integrations', ({ u, ws }) => {
       status: pc ? `bağlı (${pc.company_name || 'Firma #' + pc.company_id})` : pConfigured ? `yapılandırıldı (${pcfg.env}) — bağlanmaya hazır` : 'bağlı değil (ortam değişkeni eksik)',
       need: 'PARASUT_ENV (staging/production), PARASUT_CLIENT_ID, PARASUT_CLIENT_SECRET, PARASUT_REDIRECT_URI, PARASUT_COMPANY_ID (isteğe bağlı)',
     },
-    meta: { ...(FEAT.metaStatus ? FEAT.metaStatus() : { configured: false }), status: process.env.META_ACCESS_TOKEN ? `yapılandırıldı (Marketing API ${process.env.META_API_VERSION || 'v26.0'})` : 'bağlı değil (ortam değişkeni eksik)', need: 'META_ACCESS_TOKEN (Business Manager sistem kullanıcısı, ads_read izni), META_API_VERSION (isteğe bağlı, varsayılan v26.0)' },
+    meta: { ...(FEAT.metaStatus ? FEAT.metaStatus() : { configured: false }), status: process.env.META_ACCESS_TOKEN ? `yapılandırıldı (Marketing API ${process.env.META_API_VERSION || 'v26.0'})` : (FEAT.metaDiscoveryWs && FEAT.metaDiscoveryWs() ? 'Meta bağlantısı üzerinden (bağlantıda ads_read izni olmalı)' : 'bağlı değil'), need: 'Ayarlar › Meta bağlantısı (Business Login yapılandırmasına ads_read ekleyip yeniden bağlanın) ya da META_ACCESS_TOKEN (Business Manager sistem kullanıcısı, ads_read izni)' },
     canva: CANVA.canvaStatus ? CANVA.canvaStatus(ws) : { configured: false },
     meta_creators: METACM?.metaCreatorStatus ? METACM.metaCreatorStatus(ws) : { configured: false },
     outlook: { status: 'sonraki aşama', need: 'Microsoft Entra uygulama kaydı' },
@@ -4365,6 +4365,7 @@ const FININS = registerFinanceInsights({ ...FEAT });
 registerProfit({ ...FEAT });
 registerPerformance(FEAT); // FEAT.influencerPerformance
 const METACM = registerMetaCreators({ ...FEAT, encryptToken, decryptToken, safeFetchImage, sniffImage, UPLOADS_DIR, PORT });
+FEAT.metaGraph = METACM.metaGraph; FEAT.metaDiscoveryWs = METACM.metaDiscoveryWs; // Meta Ads harcama eşitleme, bağlantı anahtarıyla
 registerMetaInsight({ ...FEAT }); // Meta verisinden iş birliği değerlendirmesi (sinyaller + yapay zekâ yorumu)
 registerWatch({ ...FEAT, METACM, parseProfileLink, safeFetchImage }); // Satış › Marka / profil inceleme
 const AGENTX = registerAgents({ ...FEAT, FININS, quoteInvoicePlan, postParasutSalesInvoice, METACM }); // Sanal Yönetim (ajan masası)

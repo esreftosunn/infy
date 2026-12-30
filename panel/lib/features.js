@@ -396,7 +396,9 @@ ${rep.notes.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></html>
   // 6) Meta Ads harcama eşitleme (Marketing API insights)
   // ======================================================================
   const metaCfg = () => ({ token: process.env.META_ACCESS_TOKEN || '', version: process.env.META_API_VERSION || 'v26.0', base: (process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, '') });
-  ctx.metaStatus = () => ({ configured: !!metaCfg().token, api_version: metaCfg().version });
+  // META_ACCESS_TOKEN yoksa panelin Meta bağlantısı (kullanıcı anahtarı) kullanılır; bunun için bağlantıda ads_read izni gerekir.
+  const metaAdsWs = () => (ctx.metaDiscoveryWs ? ctx.metaDiscoveryWs() : null);
+  ctx.metaStatus = () => ({ configured: !!metaCfg().token || !!metaAdsWs(), via_connection: !metaCfg().token && !!metaAdsWs(), api_version: metaCfg().version });
   R('GET', '/api/campaigns/:id/meta', ({ u, ws, p }) => {
     need(u, 'finance.r'); const c = campOf(p.id, ws);
     const l = one('SELECT * FROM meta_ad_links WHERE campaign_id=?', c.id);
@@ -417,16 +419,26 @@ ${rep.notes.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}</body></html>
     need(u, 'finance.w'); const c = campOf(p.id, ws);
     const l = one('SELECT * FROM meta_ad_links WHERE campaign_id=?', c.id);
     if (!l) throw new HttpErr(400, 'Önce bu kampanyaya Meta kampanya kimliği bağlayın');
-    const cfg = metaCfg(); if (!cfg.token) throw new HttpErr(400, 'META_ACCESS_TOKEN tanımlı değil (Business Manager › Sistem kullanıcısı erişim belirteci, ads_read izni)');
+    const cfg = metaCfg(); const viaWs = !cfg.token ? metaAdsWs() : null;
+    if (!cfg.token && !viaWs) throw new HttpErr(400, 'Meta Ads bağlı değil: Ayarlar › Meta bağlantısını kurun (ads_read izniyle) ya da sunucuya META_ACCESS_TOKEN ekleyin');
     const results = []; const tot = { spend: 0, impressions: 0, reach: 0, clicks: 0, currency: null };
     try {
       for (const mid of l.meta_campaign_ids.split(',')) {
         const url = `${cfg.base}/${cfg.version}/${mid}/insights?` + new URLSearchParams({ fields: 'campaign_name,spend,impressions,reach,clicks,account_currency,date_start,date_stop', date_preset: 'maximum' });
-        let r;
-        try { r = await fetch(url, { headers: { Authorization: `Bearer ${cfg.token}` }, signal: AbortSignal.timeout(20_000) }); }
-        catch { throw new HttpErr(502, 'Meta API’ye ulaşılamadı. İnternet bağlantısını kontrol edip tekrar deneyin.'); }
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) { const e = d.error || {}; throw new HttpErr(e.code === 190 ? 401 : 502, `Meta API hatası (${mid}): ${e.message || r.status}${e.code === 190 ? ' — erişim belirtecini yenileyin' : ''}`); }
+        let r, d;
+        if (viaWs) {
+          try { d = await ctx.metaGraph(viaWs, `/${mid}/insights`, { token: 'user', params: { fields: 'campaign_name,spend,impressions,reach,clicks,account_currency,date_start,date_stop', date_preset: 'maximum' } }); }
+          catch (e) {
+            if (e instanceof HttpErr) throw e;
+            const m = e.meta || {}; const perm = m.code === 10 || m.code === 200 || m.code === 100 && /permission|ads_read|ads_management/i.test(m.message || '');
+            throw new HttpErr(m.code === 190 ? 401 : 502, perm ? `Meta bağlantısında reklam okuma izni (ads_read) yok. Meta uygulamasına ads_read ekleyip Ayarlar › Meta bağlantısını yeniden bağlayın. (${mid})` : `Meta API hatası (${mid}): ${e.message}${m.code === 190 ? ' — Meta bağlantısını yenileyin' : ''}`);
+          }
+        } else {
+          try { r = await fetch(url, { headers: { Authorization: `Bearer ${cfg.token}` }, signal: AbortSignal.timeout(20_000) }); }
+          catch { throw new HttpErr(502, 'Meta API’ye ulaşılamadı. İnternet bağlantısını kontrol edip tekrar deneyin.'); }
+          d = await r.json().catch(() => ({}));
+          if (!r.ok) { const e = d.error || {}; throw new HttpErr(e.code === 190 ? 401 : 502, `Meta API hatası (${mid}): ${e.message || r.status}${e.code === 190 ? ' — erişim belirtecini yenileyin' : ''}`); }
+        }
         const row = d.data?.[0] || {};
         const m = { id: mid, name: row.campaign_name || null, spend: r2(+row.spend || 0), impressions: +row.impressions || 0, reach: +row.reach || 0, clicks: +row.clicks || 0, currency: row.account_currency || c.currency, from: row.date_start || null, to: row.date_stop || null };
         if (tot.currency && tot.currency !== m.currency) throw new HttpErr(400, 'Bağlı Meta kampanyaları farklı para birimlerinde; ayrı kampanyalara bağlayın');

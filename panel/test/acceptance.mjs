@@ -141,6 +141,7 @@ const metaMock = http.createServer((req, res) => {
     return j(400, { error: { message: 'Invalid verification code', code: 100 } });
   }
   if (bearer === 'long-user-tok') {
+    if (/^\/v26\.0\/1234567890\/insights$/.test(mu.pathname)) return j(200, { data: [{ campaign_name: 'Anadolu Sofrası Reklam', spend: '1500.50', impressions: '200000', reach: '90000', clicks: '2500', account_currency: 'TRY', date_start: '2026-11-01', date_stop: '2026-11-20' }] });
     if (mu.pathname === '/v26.0/me') return j(200, { id: 'u1', name: 'Eşref Test' });
     if (mu.pathname === '/v26.0/me/permissions') return j(200, { data: ['instagram_creator_marketplace_discovery', 'instagram_basic', 'pages_show_list', 'pages_manage_metadata', 'business_management', 'instagram_manage_insights', 'pages_read_engagement'].map((permission) => ({ permission, status: 'granted' })) });
     if (mu.pathname === '/v26.0/me/accounts') return j(200, { data: [{ id: 'p0', name: 'Kişisel', access_token: 'x-tok' }, { id: 'p1', name: 'Infy', access_token: 'page-tok', instagram_business_account: { id: '17841499999', username: 'infyagency' } }] });
@@ -2586,6 +2587,9 @@ ok('Sunucu yeniden başlatıldıktan sonra kayıtlar korundu');
     assert.notEqual(rp.d.fetch.configured, false, JSON.stringify(rp.d.fetch)); assert.equal(rp.d.fetch.updated, 1, JSON.stringify(rp.d.fetch));
     const rv = (await call('own', '/reports/' + rp.d.id)).d; assert.equal(rv.ig.configured, true); assert.equal(rv.posts[0].views, 7000); assert.equal(rv.posts[0].likes, 300);
     assert.ok(IGCALLS.some((c) => c.handle === 'raporkisi' && c.via === 'page')); }
+  // Meta Ads harcaması da META_ACCESS_TOKEN olmadan, Meta bağlantısının kullanıcı anahtarıyla eşitlenir
+  { const mst = (await call('fin', `/campaigns/${camp}/meta`)).d; assert.equal(mst.configured, true); assert.equal(mst.via_connection, true);
+    const msy = await call('fin', `/campaigns/${camp}/meta/sync`, {}); assert.equal(msy.s, 200, JSON.stringify(msy.d)); assert.equal(msy.d.totals.spend, 1500.5); }
 }
 ok('Hızlı ekle: profil bağlantısından platform/kullanıcı adı, Instagram’dan ad ve takipçi (Meta: sunucu anahtarı ya da Facebook ile bağlanan sayfa), havuz alanları + fiyatlar (alış/bütçe yalnızca inf.cost), tekrar eden hesap uyarısı');
 // 26. Claude API anahtarını panelden girme (yalnızca sahip, şifre onayı, önce deneme isteği, şifreli saklama, tarayıcıya dönmez)

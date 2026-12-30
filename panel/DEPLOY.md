@@ -29,7 +29,7 @@ Canlı alan adınız örneğin `https://panel.infy.com.tr` ise:
 | `PARASUT_CLIENT_SECRET` | `...` | Paraşüt OAuth gizli anahtarı |
 | `PARASUT_REDIRECT_URI` | `https://panel.infy.com.tr/api/integrations/parasut/callback` | Paraşüt DevHub’a da aynen ekleyin |
 | `PARASUT_COMPANY_ID` | *(isteğe bağlı)* | Birden fazla firma varsa hedef firma ID |
-| `META_ACCESS_TOKEN` | `EAAG...` | Meta Business Manager sistem kullanıcısı belirteci (`ads_read`) |
+| `META_ACCESS_TOKEN` | `EAAG...` | Meta Business Manager sistem kullanıcısı belirteci (`ads_read`). İsteğe bağlı: tanımlı değilse Meta Ads harcama eşitleme Ayarlar › Meta bağlantısının kullanıcı anahtarını kullanır (Business Login yapılandırmasında `ads_read` olmalı) |
 | `META_API_VERSION` | `v26.0` | *(isteğe bağlı)* Marketing API sürümü |
 | `BACKUP_KEEP` | `14` | *(isteğe bağlı)* Saklanacak günlük yedek sayısı |
 
